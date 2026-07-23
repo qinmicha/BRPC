@@ -1480,6 +1480,381 @@ Here `P_t^- = Q_t + A_t C_{t-1} A_t^T` is the transported predictive covariance 
 
 The earlier one-column diagnostic used `C_t^{-1}` and should be interpreted as `gamma_post`, not as Assumption 1 verification.
 
+### 16.13 Gaussian Markov discrepancy propagation for E/F online-BPC
+
+The exact online-BPC (`BRPC-E`, `B-BRPC-E`, `C-BRPC-E`) and fixed-support online-BPC (`BRPC-F`, `B-BRPC-F`, `C-BRPC-F`) discrepancy states now use an explicit opt-in Gaussian Markov predictive prior before scoring or assimilating a new batch.
+
+For a previous discrepancy posterior
+
+```text
+q_{t-1}^\delta(u_{t-1}) = N(m_{t-1}, C_{t-1}),
+```
+
+the pre-update prior is
+
+```text
+m_t^- = rho_delta m_{t-1}
+P_t^- = rho_delta^2 C_{t-1} + Q_delta.
+```
+
+This is the modeling object used by both:
+
+- prequential BOCPD / controller scoring through `delta_state.predict(...)`
+- the subsequent KL-regularized Gaussian posterior update
+
+The default runner-facing `ModelConfig` settings enable the new Markov prior:
+
+```python
+delta_bpc_markov_enabled = True
+delta_bpc_markov_rho = 1.0
+delta_bpc_markov_process_noise_scale = 1e-5
+delta_bpc_markov_process_noise_type = "kernel"
+```
+
+With the default type,
+
+```text
+Q_delta = delta_bpc_markov_process_noise_scale * K_SS,
+```
+
+where `S` is the active exact support for `BRPC-E` or the fixed inducing support `Z` for `BRPC-F`.
+
+With `delta_bpc_markov_process_noise_type = "identity"`,
+
+```text
+Q_delta = delta_bpc_markov_process_noise_scale * I.
+```
+
+The previous implementation is still available by setting either:
+
+```python
+delta_bpc_markov_enabled = False
+```
+
+or the limiting no-drift configuration:
+
+```python
+delta_bpc_markov_rho = 1.0
+delta_bpc_markov_process_noise_scale = 0.0
+```
+
+That legacy limit corresponds to `u_t = u_{t-1}` and `P_t^- = C_{t-1}`. It should be described as a no-drift carry-over discrepancy, not as a random-walk discrepancy.
+
+Implementation hooks:
+
+- shared E path: `SharedExactOnlineBPCDeltaState`
+- shared F path: `SharedFixedSupportOnlineBPCDeltaState`
+- particle-specific E/F paths: `ParticleSpecificExactOnlineBPCDeltaState` and `ParticleSpecificFixedSupportOnlineBPCDeltaState`
+- runner wiring: `delta_bpc_markov_*` fields in `ModelConfig`, passed through the restart / rolled-CUSUM BOCPD builders
+- mixed synthetic runner wiring: `calib/run_synthetic_mixed_thetaCmp.py` reads method-level `delta_bpc_markov_*` metadata, so the default Markov-propagated E/F variants and the legacy carry-over variants can be compared in the same run
+
+Comparison hygiene:
+
+- `calib/run_synthetic_mixed_thetaCmp.py` resets the Torch and NumPy RNGs at the start of each method using the experiment seed.
+- This keeps online-BPC ablations paired on the same initial theta particles and stochastic resampling stream; otherwise method order can create artificial theta differences even when the theta likelihood path is unchanged.
+- PF rejuvenation moves now inherit the same `use_discrepancy` flag as the PF weight update. In particular, methods with `use_discrepancy=False` do not accidentally use discrepancy-aware likelihoods inside Laplace or PMCMC move proposals after resampling.
+
+Small mixed paired sweep, `B-BRPC-E`, `drift_scale=0.008`, `jump_scale=0.38`, `batch_size=20`, `total_T=300`, `seeds=[101,202,303]`, `num_particles=256`, `Q_delta = scale * K_SS`:
+
+| method | theta RMSE | theta CRPS | y RMSE | y CRPS | full restarts |
+|---|---:|---:|---:|---:|---:|
+| old carry-over | 0.016640 | 0.024626 | 0.586009 | 0.379408 | 5.67 |
+| kernel scale 1e-2 | 0.016365 | 0.026061 | 0.565621 | 0.354663 | 1.33 |
+| kernel scale 1e-3 | 0.028017 | 0.028821 | 0.584318 | 0.374377 | 4.00 |
+| kernel scale 1e-4 | 0.015314 | 0.025206 | 0.579070 | 0.374080 | 5.00 |
+
+This is a small smoke-level sweep, not a paper-grid result. It suggests that kernel-shaped process noise is more relevant than identity noise for prequential predictive calibration, and that `scale=1e-2` can substantially reduce restart frequency in this mixed setting while improving y predictive metrics.
+
+Three-scenario paired smoke sweep, `B-BRPC-E`, `Q_delta = scale * K_SS`, `num_particles=256`, `seeds=[101,202,303]`:
+
+- slope:
+  - `slope=0.0015`, `total_T=300`, `batch_size=20`
+- sudden:
+  - `seg_len_L=80`, `delta_mag=2.0`, `batch_size=20`
+- mixed:
+  - `drift_scale=0.008`, `jump_scale=0.38`, `total_T=300`, `batch_size=20`
+
+Scenario means:
+
+| scenario | method | theta RMSE | theta CRPS | y RMSE | y CRPS | full restarts |
+|---|---|---:|---:|---:|---:|---:|
+| mixed | old | 0.016640 | 0.024626 | 0.586009 | 0.379408 | 5.67 |
+| mixed | k=3e-5 | 0.016641 | 0.024531 | 0.583754 | 0.377801 | 5.67 |
+| mixed | k=1e-4 | 0.015314 | 0.025206 | 0.579070 | 0.374080 | 5.00 |
+| mixed | k=3e-4 | 0.021020 | 0.030620 | 0.578028 | 0.371286 | 4.00 |
+| mixed | k=1e-3 | 0.028017 | 0.028821 | 0.584318 | 0.374377 | 4.00 |
+| mixed | k=3e-3 | 0.016343 | 0.026551 | 0.567187 | 0.361386 | 2.67 |
+| mixed | k=1e-2 | 0.016365 | 0.026061 | 0.565621 | 0.354663 | 1.33 |
+| mixed | k=3e-2 | 0.016198 | 0.025400 | 0.565365 | 0.351277 | 1.33 |
+| slope | old | 0.014245 | 0.024332 | 0.388767 | 0.237774 | 6.67 |
+| slope | k=3e-5 | 0.014245 | 0.024345 | 0.385329 | 0.235169 | 6.67 |
+| slope | k=1e-4 | 0.014245 | 0.024370 | 0.379700 | 0.230995 | 6.67 |
+| slope | k=3e-4 | 0.014245 | 0.024399 | 0.371136 | 0.224674 | 6.67 |
+| slope | k=1e-3 | 0.014146 | 0.031965 | 0.362895 | 0.216642 | 5.00 |
+| slope | k=3e-3 | 0.014033 | 0.037777 | 0.354761 | 0.208555 | 3.33 |
+| slope | k=1e-2 | 0.017965 | 0.036578 | 0.349916 | 0.199303 | 2.00 |
+| slope | k=3e-2 | 0.014748 | 0.050733 | 0.345839 | 0.193349 | 0.00 |
+| sudden | old | 0.044201 | 0.030161 | 1.014647 | 0.689199 | 4.67 |
+| sudden | k=3e-5 | 0.044226 | 0.033545 | 1.006328 | 0.684240 | 4.33 |
+| sudden | k=1e-4 | 0.050504 | 0.034276 | 1.013902 | 0.688813 | 4.33 |
+| sudden | k=3e-4 | 0.035032 | 0.028760 | 1.002242 | 0.679914 | 4.00 |
+| sudden | k=1e-3 | 0.030030 | 0.027357 | 0.968962 | 0.657083 | 3.67 |
+| sudden | k=3e-3 | 0.024514 | 0.026861 | 0.955791 | 0.645687 | 3.33 |
+| sudden | k=1e-2 | 0.021044 | 0.026530 | 1.033403 | 0.704714 | 3.67 |
+| sudden | k=3e-2 | 0.023275 | 0.026006 | 0.859179 | 0.555318 | 2.00 |
+
+Overall across these three scenarios, `k=3e-2` gives the best y-CRPS mean rank and the lowest average restart count. `k=3e-3` is a more conservative compromise: it improves y metrics and restarts in all three scenarios while avoiding the very large slope theta-CRPS inflation seen at `k=3e-2`.
+
+Artifacts:
+
+- `figs/qkernel_sweep_smoke_20260527/metrics.csv`
+- `figs/qkernel_sweep_smoke_20260527/summary.csv`
+- `figs/qkernel_sweep_smoke_20260527/run.log`
+
+C-controller smoke sweep, `C-BRPC-E`, `Q_delta = scale * K_SS`, `num_particles=256`, same three scenarios and seeds, with wCUSUM parameters:
+
+```text
+controller_stat = log_surprise_mean
+warmup_batches = 3
+window = 4
+threshold = 0.25
+kappa = 0.25
+sigma_floor = 0.25
+```
+
+Scenario means:
+
+| scenario | method | theta RMSE | theta CRPS | y RMSE | y CRPS | refresh count |
+|---|---|---:|---:|---:|---:|---:|
+| mixed | old | 0.016286 | 0.024571 | 0.575355 | 0.370806 | 2.00 |
+| mixed | k=3e-3 | 0.016286 | 0.024571 | 0.564449 | 0.359980 | 2.00 |
+| mixed | k=1e-2 | 0.016286 | 0.024571 | 0.564718 | 0.354459 | 2.00 |
+| mixed | k=3e-2 | 0.016286 | 0.024571 | 0.565649 | 0.351451 | 2.00 |
+| slope | old | 0.013341 | 0.024211 | 0.508721 | 0.314000 | 2.00 |
+| slope | k=3e-3 | 0.014170 | 0.024114 | 0.369694 | 0.216527 | 0.00 |
+| slope | k=1e-2 | 0.014170 | 0.024114 | 0.352234 | 0.201129 | 0.00 |
+| slope | k=3e-2 | 0.014170 | 0.024114 | 0.345875 | 0.193353 | 0.00 |
+| sudden | old | 0.039515 | 0.029138 | 1.109244 | 0.735816 | 3.00 |
+| sudden | k=3e-3 | 0.039452 | 0.029079 | 0.797233 | 0.509224 | 2.00 |
+| sudden | k=1e-2 | 0.039452 | 0.029079 | 0.774884 | 0.491458 | 2.00 |
+| sudden | k=3e-2 | 0.039452 | 0.029079 | 0.766160 | 0.483125 | 2.00 |
+
+Overall means:
+
+| method | theta RMSE | theta CRPS | y RMSE | y CRPS | refresh count |
+|---|---:|---:|---:|---:|---:|
+| old | 0.023047 | 0.025974 | 0.731107 | 0.473540 | 2.33 |
+| k=3e-3 | 0.023302 | 0.025922 | 0.577125 | 0.361910 | 1.33 |
+| k=1e-2 | 0.023302 | 0.025922 | 0.563945 | 0.349015 | 1.33 |
+| k=3e-2 | 0.023302 | 0.025922 | 0.559228 | 0.342643 | 1.33 |
+
+For this C-controller path, kernel Markov propagation mainly improves the predictive law and surprise calibration. Theta metrics are nearly unchanged, while y RMSE / y CRPS improve strongly and refresh count drops or stays unchanged. The larger `k=3e-2` remains best on y metrics in this smoke, without the C-path theta-CRPS penalty seen in the B-path slope sweep.
+
+Artifacts:
+
+- `figs/qkernel_cbrpce_sweep_smoke_20260527/metrics.csv`
+- `figs/qkernel_cbrpce_sweep_smoke_20260527/summary.csv`
+- `figs/qkernel_cbrpce_sweep_smoke_20260527/run.log`
+
+Paper rerun hooks for the kernel-Q Markov exact variants:
+
+- `calib.run_synthetic_cpd_suite` accepts `--markov_q_scales`.
+- When this flag is supplied, the runner appends explicit method names:
+  - `B-BRPC-E-new-k3e-03`
+  - `B-BRPC-E-new-k1e-02`
+  - `B-BRPC-E-new-k3e-02`
+  - `C-BRPC-E-new-k3e-03`
+  - `C-BRPC-E-new-k1e-02`
+  - `C-BRPC-E-new-k3e-02`
+- The synthetic runner now writes event metrics for abrupt-change scenarios:
+  - `precision_at2`
+  - `recall_at2`
+  - `f1_at2`
+  - `mean_delay_at2`
+- The event-matching convention is forward matching within two batches. For drifting / slope scenarios these fields are `NaN` because there is no discrete ground-truth changepoint.
+- Method metadata in `summary/method_registry.csv` records `delta_bpc_markov_enabled`, `delta_bpc_markov_rho`, `delta_bpc_markov_process_noise_scale`, and `delta_bpc_markov_process_noise_type`.
+
+Main synthetic paper-grid command, local `jumpGP` environment:
+
+```bash
+conda run -n jumpGP python -m calib.experiment_synthetic_cpd_suite \
+  --out_dir figs/paper_markov_q_rerun_20260527/synthetic \
+  --scenario all \
+  --seed_count 25 \
+  --num_particles 1024 \
+  --delta_bpc_lambda 2 \
+  --markov_q_scales 0.003 0.01 0.03 \
+  --methods B-BRPC-E-new-k3e-03 B-BRPC-E-new-k1e-02 B-BRPC-E-new-k3e-02 C-BRPC-E-new-k3e-03 C-BRPC-E-new-k1e-02 C-BRPC-E-new-k3e-02
+```
+
+The same command in the GitHub / README environment replaces `jumpGP` with `BRPC`.
+
+PlantSim has a matching profile:
+
+```bash
+conda run -n jumpGP python -m calib.experiment_plantsim \
+  --out_dir figs/paper_markov_q_rerun_20260527/plantsim \
+  --profile markov_q_sweep \
+  --markov_q_scales 0.003 0.01 0.03 \
+  --modes 0 1 2 \
+  --batch_size 4 \
+  --num_particles 1024 \
+  --seeds 0 1 2 3 4 \
+  --max-batches-by-mode 1:250
+```
+
+The PlantSim profile creates the same six explicit methods and passes the Markov propagation fields into `cfg.model`. PlantSim summaries include theta/y RMSE/CRPS and restart counts; `precision@2` / `recall@2` are not defined for the current PlantSim stream unless a future runner adds ground-truth event labels.
+
+PlantSim aggregation note:
+
+- `run_plantSim_v3_std.py` now groups multi-seed summaries with `dropna=False`.
+- This is needed because modes without `--max-batches-by-mode` have `max_batches = NaN`; pandas' default grouping drops those rows.
+- The corrected `plant_method_mode_summary.csv` therefore keeps modes `0`, `1`, and `2`, not only the capped mode `1`.
+- PlantSim mode `1` and `2` precision/recall are now computed from ground-truth batch-mean theta jumps:
+  - default event threshold: `abs(diff(gt_theta_hist)) > 4.0` minutes
+  - event matching: forward detection within two batches, same convention as synthetic `precision@2` / `recall@2`
+  - mode `0` remains `NA` because it is treated as drifting / no discrete event scoring
+- If an older `plant_method_mode_summary.csv` is open in Excel, Windows may prevent overwriting it. In that case use `plant_method_mode_summary_with_events.csv`, which has the same rows plus event metrics.
+
+Main rerun artifacts from 2026-05-27 local `jumpGP` run:
+
+- synthetic:
+  - `figs/paper_markov_q_rerun_20260527/synthetic/raw/all_runs.csv`
+  - `figs/paper_markov_q_rerun_20260527/synthetic/summary/scenario_method_mean_summary.csv`
+  - completed `3000 / 3000` method-runs with `0` errors
+- PlantSim 5-seed:
+  - `figs/paper_markov_q_rerun_20260527/plantsim_seed5/plant_method_mode_seed_summary.csv`
+  - `figs/paper_markov_q_rerun_20260527/plantsim_seed5/plant_method_mode_summary.csv`
+  - `figs/paper_markov_q_rerun_20260527/plantsim_seed5/plant_method_mode_summary_with_events.csv`
+  - completed seeds `0..4`, modes `0,1,2`, six Markov-Q exact methods
+
+Synthetic scenario means, 25 seeds:
+
+| scenario | method | theta RMSE | theta CRPS | y RMSE | y CRPS | restarts | precision@2 | recall@2 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| mixed | B-BRPC-E-new-k3e-03 | 0.0205 | 0.0373 | 0.4382 | 0.2700 | 5.23 | 0.348 | 0.880 |
+| mixed | B-BRPC-E-new-k1e-02 | 0.0189 | 0.0343 | 0.4356 | 0.2653 | 2.55 | 0.709 | 0.847 |
+| mixed | B-BRPC-E-new-k3e-02 | 0.0190 | 0.0315 | 0.4338 | 0.2632 | 1.40 | 0.704 | 0.607 |
+| mixed | C-BRPC-E-new-k3e-03 | 0.0169 | 0.0247 | 0.4468 | 0.2766 | 3.27 | 0.456 | 0.767 |
+| mixed | C-BRPC-E-new-k1e-02 | 0.0172 | 0.0247 | 0.4405 | 0.2691 | 3.24 | 0.468 | 0.780 |
+| mixed | C-BRPC-E-new-k3e-02 | 0.0168 | 0.0246 | 0.4343 | 0.2635 | 3.11 | 0.488 | 0.780 |
+| slope | B-BRPC-E-new-k3e-03 | 0.0147 | 0.0360 | 0.4500 | 0.2825 | 7.19 | NA | NA |
+| slope | B-BRPC-E-new-k1e-02 | 0.0152 | 0.0415 | 0.4226 | 0.2572 | 3.19 | NA | NA |
+| slope | B-BRPC-E-new-k3e-02 | 0.0154 | 0.0458 | 0.3945 | 0.2319 | 1.01 | NA | NA |
+| slope | C-BRPC-E-new-k3e-03 | 0.0145 | 0.0242 | 0.4887 | 0.3079 | 1.44 | NA | NA |
+| slope | C-BRPC-E-new-k1e-02 | 0.0145 | 0.0242 | 0.4651 | 0.2907 | 1.68 | NA | NA |
+| slope | C-BRPC-E-new-k3e-02 | 0.0145 | 0.0242 | 0.4312 | 0.2621 | 0.89 | NA | NA |
+| sudden | B-BRPC-E-new-k3e-03 | 0.0209 | 0.0345 | 0.5973 | 0.3937 | 4.78 | 0.624 | 0.896 |
+| sudden | B-BRPC-E-new-k1e-02 | 0.0203 | 0.0337 | 0.5920 | 0.3862 | 2.76 | 0.657 | 0.682 |
+| sudden | B-BRPC-E-new-k3e-02 | 0.0218 | 0.0335 | 0.5706 | 0.3686 | 1.95 | 0.577 | 0.474 |
+| sudden | C-BRPC-E-new-k3e-03 | 0.0264 | 0.0270 | 0.5827 | 0.3784 | 3.19 | 0.734 | 0.709 |
+| sudden | C-BRPC-E-new-k1e-02 | 0.0266 | 0.0270 | 0.5662 | 0.3640 | 3.19 | 0.749 | 0.713 |
+| sudden | C-BRPC-E-new-k3e-02 | 0.0265 | 0.0270 | 0.5608 | 0.3602 | 3.06 | 0.733 | 0.691 |
+
+PlantSim 5-seed overall means across modes `0,1,2`:
+
+| method | theta RMSE | theta CRPS | y RMSE | y CRPS | y rel RMSE | y rel CRPS | restarts |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| B-BRPC-E-new-k3e-03 | 1.1316 | 0.5749 | 58054.2 | 47976.4 | 0.3818 | 0.1290 | 17.47 |
+| B-BRPC-E-new-k1e-02 | 1.1865 | 0.5684 | 58496.0 | 48526.9 | 0.3848 | 0.1311 | 18.27 |
+| B-BRPC-E-new-k3e-02 | 1.2147 | 0.5823 | 58813.1 | 48584.5 | 0.3840 | 0.1293 | 15.80 |
+| C-BRPC-E-new-k3e-03 | 1.1180 | 0.5547 | 58710.2 | 48383.5 | 0.3819 | 0.1314 | 20.20 |
+| C-BRPC-E-new-k1e-02 | 1.1487 | 0.5665 | 58417.1 | 48103.3 | 0.3809 | 0.1299 | 18.40 |
+| C-BRPC-E-new-k3e-02 | 1.1327 | 0.5633 | 57741.0 | 47561.4 | 0.3796 | 0.1283 | 17.53 |
+
+PlantSim controller tuning check:
+
+- Seed-0 mode-1/2 tuning suggested:
+  - B side: `k=3e-2`, `hazard_lambda=800`, `restart_cooldown=30`
+  - C side: `k=3e-2`, `controller_wcusum_threshold=1.0`
+- Full 5-seed validation did not support making these the main PlantSim defaults:
+  - tuned B reduced restart count but mode-2 recall@2 dropped to `0.40`
+  - tuned C reduced restart count but mode-2 recall@2 dropped to `0.43`
+- Keep the original `markov_q_sweep` PlantSim table as the main robustness result unless the reporting priority explicitly favors fewer false restarts over event recall.
+- A diagnostic profile exists:
+
+```bash
+conda run -n jumpGP python -m calib.experiment_plantsim \
+  --out_dir figs/plantsim_tuned_example \
+  --profile markov_q_plantsim_tuned \
+  --markov_q_scales 0.03 \
+  --modes 0 1 2 \
+  --batch_size 4 \
+  --num_particles 1024 \
+  --seeds 0 1 2 3 4 \
+  --max-batches-by-mode 1:250
+```
+
+Tuned 5-seed artifacts:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_tuned/plant_method_mode_seed_summary.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_tuned/plant_method_mode_summary.csv`
+
+PlantSim result payloads now store `restart_mode_hist` and `others` for BOCPD-style methods. This is needed to diagnose whether high restart counts are full BOCPD restarts, delta-only resets, or controller refreshes.
+
+PlantSim batch-size check:
+
+The high restart counts in the `batch_size=4` PlantSim run are strongly tied to decision frequency. A 5-seed rerun with `batch_size=20` and mode-1 capped at `50` batches was run with the same six `markov_q_sweep` methods:
+
+```bash
+conda run -n jumpGP python -m calib.experiment_plantsim \
+  --out_dir figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20 \
+  --profile markov_q_sweep \
+  --markov_q_scales 0.003 0.01 0.03 \
+  --modes 0 1 2 \
+  --batch_size 20 \
+  --num_particles 1024 \
+  --seeds 0 1 2 3 4 \
+  --max-batches-by-mode 1:50
+```
+
+Artifacts:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20/plant_method_mode_seed_summary.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20/plant_method_mode_summary.csv`
+
+Compared with `batch_size=4`, the C-controller path becomes much less trigger-happy:
+
+| mode | method | y rel CRPS | restarts | precision@2 | recall@2 |
+|---:|---|---:|---:|---:|---:|
+| 1 | C-BRPC-E-new-k3e-03 | 0.0870 | 3.4 | 0.693 | 0.600 |
+| 1 | C-BRPC-E-new-k1e-02 | 0.0850 | 4.2 | 0.760 | 0.800 |
+| 1 | C-BRPC-E-new-k3e-02 | 0.0838 | 4.4 | 0.770 | 0.850 |
+| 2 | C-BRPC-E-new-k3e-03 | 0.3981 | 6.0 | 0.272 | 0.447 |
+| 2 | C-BRPC-E-new-k1e-02 | 0.4006 | 6.0 | 0.350 | 0.647 |
+| 2 | C-BRPC-E-new-k3e-02 | 0.3943 | 6.0 | 0.325 | 0.607 |
+
+The B-BOCPD path also reduces false restarts in mode 1, but `batch_size=20` hurts mode-2 theta and y metrics. For PlantSim reporting, `batch_size=20` is a cleaner setting for event-detection metrics, especially for `C-BRPC-E-new-k3e-02`; `batch_size=4` should be interpreted as a high-frequency monitoring setting where many false positive restarts are expected.
+
+Mode-2 legacy check:
+
+Because `batch_size=20` produced large mode-2 theta RMSE, a mode-2-only legacy check was run with:
+
+- `B-BRPC-RRA`
+- `B-BRPC-E-old` with `delta_bpc_markov_enabled=False`
+- `C-BRPC-E-old` with `delta_bpc_markov_enabled=False`
+
+Command shape:
+
+```bash
+conda run -n jumpGP python -c "<mode2 legacy probe>"
+```
+
+Artifacts:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_mode2_bs20_legacy_seed5/metrics.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_mode2_bs20_legacy_seed5/summary.csv`
+
+Summary:
+
+| method | theta RMSE | theta CRPS | y rel RMSE | y rel CRPS | restarts | precision@2 | recall@2 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| B-BRPC-E-old | 2.1203 | 0.7687 | 1.2784 | 0.3643 | 12.2 | 0.269 | 0.960 |
+| C-BRPC-E-old | 2.1489 | 0.9324 | 1.3189 | 0.4040 | 6.0 | 0.272 | 0.447 |
+| B-BRPC-RRA | 2.7887 | 1.0307 | 1.4988 | 0.4293 | 13.0 | 0.219 | 0.860 |
+
+Interpretation: the large mode-2 `batch_size=20` theta RMSE is not introduced by Markov-Q propagation. It is also present in the old carry-over exact path and the refit/RRA path. The likely cause is that mode 2 uses JumpPlan-driven nonmonotone jumps; with `batch_size=20`, a single update batch is more likely to contain heterogeneous pre/post-jump observations while the calibrator still represents the batch with one current theta state.
+
 Diagnostic command:
 
 ```bash
@@ -1985,3 +2360,396 @@ Practical lesson from the recent high-dimensional tuning cycle:
   - motivation:
     - isolate the predictive-mixture effect without layering an additional hard-restart controller
     - avoid letting cooldown tuning dominate the appendix narrative
+## 2026-05-28 PlantSim bs=20 final add-ons: RRA, BC(80), DA, and tracking export
+
+After the main `plantsim_seed5_bs20` Markov-Q sweep, the bs=20 summary was extended with the requested legacy/non-BOCPD baselines and one tracking export.
+
+### Added methods in the merged bs=20 summary
+
+The merged PlantSimulation bs=20 summary now includes:
+
+- `B-BRPC-E-new-k3e-03`
+- `B-BRPC-E-new-k1e-02`
+- `B-BRPC-E-new-k3e-02`
+- `C-BRPC-E-new-k3e-03`
+- `C-BRPC-E-new-k1e-02`
+- `C-BRPC-E-new-k3e-02`
+- `B-BRPC-RRA`
+- `BC`
+- `DA`
+
+The main files are:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20/plant_method_mode_seed_summary.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20/plant_method_mode_summary.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20/plant_method_mode_summary_mean_std.csv`
+
+`plant_method_mode_summary_mean_std.csv` is the preferred reporting table for the paper-style aggregation because it includes mean and standard deviation columns for theta RMSE/CRPS, y RMSE/CRPS, y relative RMSE/CRPS, restart counts, and event metrics where applicable.
+
+### B-BRPC-RRA bs=20 rerun
+
+`B-BRPC-RRA` was rerun for 5 seeds, modes 0/1/2, batch size 20, with the mode-1 cap matching the main bs=20 run. The standalone artifacts are:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20_brrpc_rra/plant_method_mode_seed_summary.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20_brrpc_rra/plant_method_mode_summary.csv`
+
+The rows were then merged into the main `plantsim_seed5_bs20` summary files above.
+
+### BC(80) and DA/WardPF bs=20 baselines
+
+The 80-observation sliding-window KOH baseline was run as method `BC` with `window_size=80`. The Ward/Wald particle-filter data-assimilation baseline was run as method `DA` with `num_particles=1024`. Both were run for 5 seeds, modes 0/1/2, batch size 20, with the same mode-1 cap used by the main bs=20 run.
+
+Standalone artifacts:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20_bc80_da/plant_method_mode_seed_summary.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20_bc80_da/plant_method_mode_summary.csv`
+
+These rows were also merged into the main `plantsim_seed5_bs20` summary files.
+
+### Theta tracking export
+
+For a representative hard case, theta tracking was exported for mode 2, seed 2, batch size 20. The plotted methods are:
+
+- true theta
+- `BC(80)`
+- `DA`
+- `B-BRPC` using `B-BRPC-E-new-k1e-02`
+- `C-BRPC` using `C-BRPC-E-new-k3e-02`
+- `B-BRPC-RRA`
+
+Outputs:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_mode2_bs20/theta_tracking_seed02_mode2_bs20.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_mode2_bs20/theta_tracking_seed02_mode2_bs20_wide.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_mode2_bs20/theta_tracking_seed02_mode2_bs20.png`
+
+The long CSV stores `seed`, `mode`, `batch_size`, `batch_idx`, `obs_start`, `series`, `theta`, `is_true_cp`, and `did_restart`, so plotting style changes can be made without rerunning PlantSimulation.
+
+### Three-mode theta tracking export
+
+The same method set was also exported for all three PlantSimulation modes using seed 2 and batch size 20. Each mode has one PNG and both long/wide CSV files:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_all_modes_bs20/theta_tracking_seed02_mode0_bs20.png`
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_all_modes_bs20/theta_tracking_seed02_mode0_bs20.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_all_modes_bs20/theta_tracking_seed02_mode0_bs20_wide.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_all_modes_bs20/theta_tracking_seed02_mode1_bs20.png`
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_all_modes_bs20/theta_tracking_seed02_mode1_bs20.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_all_modes_bs20/theta_tracking_seed02_mode1_bs20_wide.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_all_modes_bs20/theta_tracking_seed02_mode2_bs20.png`
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_all_modes_bs20/theta_tracking_seed02_mode2_bs20.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_all_modes_bs20/theta_tracking_seed02_mode2_bs20_wide.csv`
+
+## 2026-05-28 WardPF / DA PlantSimulation diagnosis
+
+The bad `DA` rows in the bs=20 PlantSimulation table were checked against the `paper_pf` branch in `calib/run_plantSim_v3_std.py`.
+
+### Standardization status
+
+The `paper_pf` path is not using raw PlantSimulation scale directly. It receives:
+
+- `Xb_s = batch_X_base_to_s(gt, Xb)`
+- `yb_s = batch_y_to_s(gt, yb)`
+- standardized theta bounds `theta_lo_s`, `theta_hi_s`
+
+Predictions are converted back to raw y through `_raw_pred_from_standardized(...)` for RMSE/CRPS reporting. Therefore the main issue is not missing y/X standardization.
+
+### Identified tuning issue
+
+The default WardPF move scale was:
+
+```python
+paper_pf_move_theta_std_s = 0.15 / gt.theta_sd
+```
+
+For the current PlantSimulation transform, `gt.theta_sd` is about `8.39`, so this is only about `0.0179` in standardized theta, or `0.15` raw minutes per batch. This is too small for mode 0/2 streams where theta can move over a large part of the `[3, 21]` minute range. The saved old DA trajectory for seed 2, mode 2 drifted toward the upper boundary and stayed near `20` while truth returned toward low theta values.
+
+The original WardPF branch also hard-coded several GP/prior settings:
+
+- `prior_l_median=0.30`
+- `prior_l_logsd=0.50`
+- `l_min=0.05`, `l_max=3.0`
+- `discrepancy_var=1/(10/0.3)`
+- `emulator_var=1.0`
+- `x_domain=[(-3, 3)] * 5`
+
+These are now exposed through method metadata in `calib/run_plantSim_v3_std.py` as:
+
+- `paper_pf_emulator_var`
+- `paper_pf_discrepancy_var`
+- `paper_pf_x_domain_radius`
+- `paper_pf_prior_l_median`
+- `paper_pf_prior_l_logsd`
+- `paper_pf_l_min`
+- `paper_pf_l_max`
+
+Existing behavior is preserved when these keys are not supplied.
+
+### Sanity sweep
+
+A diagnostic sweep was run on seed 2, mode 2, bs=20:
+
+- output: `figs/paper_markov_q_rerun_20260527/wardpf_sanity_seed02_bs20/wardpf_sanity_seed02_bs20.csv`
+
+With 128 particles, changing only the motion/noise/lengthscale settings gave:
+
+- old-like DA: theta RMSE `10.72`, y_rel_CRPS `1.54`
+- move `1.0` raw min: theta RMSE `3.96`, y_rel_CRPS `0.82`
+- move `2.0`, sigma_obs `0.1`: theta RMSE `2.69`, y_rel_CRPS `0.59`
+- move `3.0`, sigma_obs `0.2`, lengthscale median `1.0`: theta RMSE `2.08`, y_rel_CRPS `0.54`
+
+A 1024-particle tuned check was then run for seed 2 and all modes:
+
+- output: `figs/paper_markov_q_rerun_20260527/wardpf_tuned_seed02_bs20/wardpf_tuned_seed02_bs20.csv`
+- tuned setting: move `3.0` raw min, `sigma_obs=0.2` in standardized y, lengthscale median `1.0`, `l_min=0.2`, `l_max=6.0`
+
+Results:
+
+- mode 0: theta RMSE `2.53`, y_rel_CRPS `0.45`
+- mode 1: theta RMSE `3.18`, y_rel_CRPS `0.28`
+- mode 2: theta RMSE `2.83`, y_rel_CRPS `0.59`
+
+This confirms that the old DA/WardPF baseline was primarily undertuned for PlantSimulation, especially in theta random-walk/rejuvenation scale and GP lengthscale prior. It should not be reported as a well-tuned PlantSimulation WardPF baseline without a tuned variant or a clear note that it is the literal/default Ward-style implementation.
+
+### 5-seed tuned WardPF rerun and summary replacement
+
+The tuned WardPF setting was promoted to an explicit runner profile:
+
+```bash
+conda run -n BRPC python -m calib.run_plantSim_v3_std \
+  --out_dir figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20_wardpf_tuned \
+  --profile wardpf_tuned \
+  --modes 0 1 2 \
+  --batch_size 20 \
+  --num_particles 1024 \
+  --seeds 0 1 2 3 4 \
+  --max-batches-by-mode 1:50
+```
+
+The profile keeps the method label `DA` but uses the tuned WardPF settings:
+
+- `paper_pf_move_theta_std_raw=3.0`
+- `paper_pf_sigma_obs_var=0.20**2`
+- `paper_pf_prior_l_median=1.0`
+- `paper_pf_l_min=0.20`
+- `paper_pf_l_max=6.0`
+- `paper_pf_design_x_points=32`
+- `paper_pf_design_theta_points=7`
+
+Standalone tuned outputs:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20_wardpf_tuned/plant_method_mode_seed_summary.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20_wardpf_tuned/plant_method_mode_summary.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20_wardpf_tuned/plant_method_mode_summary_mean_std.csv`
+
+The main bs=20 summary tables had their old `DA` rows replaced with tuned `DA` rows for:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20/plant_method_mode_seed_summary.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20/plant_method_mode_summary.csv`
+
+The old `DA` rows were backed up under:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20/legacy_DA_before_wardpf_tuned_replacement/`
+
+At replacement time, `plant_method_mode_summary_mean_std.csv` was locked by another program, so the tuned replacement table was written to:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20/plant_method_mode_summary_mean_std_tuned_DA.csv`
+
+The tuned 5-seed `DA` means are:
+
+- mode 0: theta RMSE `2.1689`, theta RMSE std `0.3399`, y_rel_RMSE `0.8751`, y_rel_CRPS `0.3871`
+- mode 1: theta RMSE `3.0774`, theta RMSE std `0.1533`, y_rel_RMSE `0.3497`, y_rel_CRPS `0.2540`
+- mode 2: theta RMSE `2.7745`, theta RMSE std `0.7848`, y_rel_RMSE `1.0875`, y_rel_CRPS `0.4754`
+
+Important metric note: the old `y_rel_rmse` column in `calib/run_plantSim_v3_std.py` was not `y_rmse / scale(y)`. It was a pointwise relative error:
+
+```python
+sqrt(mean(((y_pred - y_true) / max(abs(y_true), q05(abs(y_true))))**2))
+```
+
+This can reverse the ordering relative to absolute y RMSE when errors concentrate in different y-magnitude regions. A consistency check was written to:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20/y_metric_consistency_check.csv`
+
+For example, in mode 2:
+
+- `B-BRPC-E-new-k3e-02`: pointwise y RMSE `185791`, current pointwise `y_rel_rmse` `1.246`, global RMS-normalized RMSE `0.261`
+- tuned `DA`: pointwise y RMSE `253148`, current pointwise `y_rel_rmse` `1.088`, global RMS-normalized RMSE `0.355`
+
+Thus tuned `DA` is worse under absolute y RMSE and global normalized RMSE even though the old pointwise relative-error column could look better.
+
+The PlantSimulation summary code and current bs=20 tables were updated so:
+
+- `y_rel_rmse = pointwise_y_rmse / rms(y_true)`
+- `y_rel_crps = mean(pointwise_CRPS_raw) / rms(y_true)`
+- old pointwise relative-error definitions are retained as `y_pointwise_rel_rmse` and `y_pointwise_rel_crps`
+- `y_pointwise_rmse` is also written explicitly
+
+Updated main tables:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20/plant_method_mode_seed_summary.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20/plant_method_mode_summary.csv`
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20/plant_method_mode_summary_mean_std.csv`
+
+Old versions were backed up under:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20/backup_before_global_yrel_update/`
+
+The standalone rerun summaries were also recomputed with the same metric definition:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20_brrpc_rra/`
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20_bc80_da/`
+- `figs/paper_markov_q_rerun_20260527/plantsim_seed5_bs20_wardpf_tuned/`
+
+After the update, mode 2 examples are:
+
+- `B-BRPC-E-new-k3e-02`: `y_rmse=149670`, `y_pointwise_rmse=185791`, `y_rel_rmse=0.2606`, old `y_pointwise_rel_rmse=1.2456`
+- `C-BRPC-E-new-k3e-02`: `y_rmse=156096`, `y_pointwise_rmse=194797`, `y_rel_rmse=0.2732`, old `y_pointwise_rel_rmse=1.2949`
+- tuned `DA`: `y_rmse=222631`, `y_pointwise_rmse=253148`, `y_rel_rmse=0.3550`, old `y_pointwise_rel_rmse=1.0875`
+
+The three-mode theta tracking plots were regenerated with tuned `DA`:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_all_modes_bs20/theta_tracking_seed02_mode0_bs20.png`
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_all_modes_bs20/theta_tracking_seed02_mode1_bs20.png`
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_all_modes_bs20/theta_tracking_seed02_mode2_bs20.png`
+
+## 2026-05-28 Synthetic DA/WardPF tuned-only rerun
+
+Following the PlantSimulation WardPF diagnosis, the synthetic `DA` baseline was tuned on one seed only, then rerun as one explicit tuned configuration. No BOCPD-WardPF tuned variant is included in this rerun.
+
+Runner hook:
+
+```bash
+conda run -n jumpGP python -m calib.run_synthetic_cpd_suite \
+  --out_dir figs/paper_markov_q_rerun_20260527/synthetic_da_tuned_seed10_final \
+  --scenario all \
+  --seed_count 10 \
+  --num_particles 1024 \
+  --delta_bpc_lambda 2 \
+  --include_wardpf_tuned \
+  --methods DA-tuned \
+  --resume
+```
+
+The `--include_wardpf_tuned` flag appends only:
+
+- `DA-tuned`
+
+and preserves the existing `DA` method unchanged. The tuned synthetic DA metadata is:
+
+```python
+paper_pf_sigma_obs_var = 0.04
+paper_pf_discrepancy_var = 1.0 / (10.0 / 0.3)
+paper_pf_emulator_var = 1.0
+paper_pf_design_x_points = 7
+paper_pf_design_theta_points = 9
+paper_pf_prior_l_median = 1.00
+paper_pf_prior_l_logsd = 0.50
+paper_pf_l_min = 0.10
+paper_pf_l_max = 4.00
+paper_pf_move_theta_std = 0.30
+paper_pf_move_logl_std = 0.10
+```
+
+One-seed tuning artifacts:
+
+- `figs/paper_markov_q_rerun_20260527/synthetic_da_tune_seed0/`
+
+The selected setting was `paper_pf_move_theta_std=0.30` and `paper_pf_prior_l_median=1.00`. On seed 0, this was the best overall compromise across mixed/slope/sudden among the tested candidates; it was strongest on sudden and competitive on mixed/slope. A partial before/after 10-seed run that had included original `DA` was stopped and should not be used:
+
+- `figs/paper_markov_q_rerun_20260527/synthetic_da_tuned_seed10/`
+
+Final tuned-only 10-seed artifacts:
+
+- `figs/paper_markov_q_rerun_20260527/synthetic_da_tuned_seed10_final/summary/scenario_method_mean_summary.csv`
+- `figs/paper_markov_q_rerun_20260527/synthetic_da_tuned_seed10_final/summary/scenario_method_only_summary.csv`
+- `figs/paper_markov_q_rerun_20260527/synthetic_da_tuned_seed10_final/raw/all_runs.csv`
+- `figs/paper_markov_q_rerun_20260527/synthetic_da_tuned_seed10_final/progress.json`
+
+Completion status:
+
+```json
+{"total_runs": 200, "completed_runs": 200, "skipped_runs": 0, "error_runs": 0}
+```
+
+Final 10-seed `DA-tuned` summary:
+
+| scenario | theta RMSE | theta RMSE std | theta CRPS | theta CRPS std | y RMSE | y RMSE std | y CRPS | y CRPS std | restarts | precision@2 | recall@2 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| mixed | 0.2978 | 0.4064 | 0.2157 | 0.3294 | 1.8441 | 0.1228 | 1.1118 | 0.0949 | 0.0 | 0.000 | 0.000 |
+| slope | 0.1400 | 0.1058 | 0.0980 | 0.0345 | 1.8576 | 0.0706 | 1.1175 | 0.0469 | 0.0 | NA | NA |
+| sudden | 0.3004 | 0.4154 | 0.2247 | 0.3649 | 1.9498 | 0.0960 | 1.1813 | 0.0927 | 0.0 | 0.000 | 0.000 |
+
+Interpretation note: `DA-tuned` has no restart controller, so restart count and event precision/recall are expected to be zero or not applicable. It should be compared as a no-BOCPD data-assimilation baseline, not as a changepoint detector.
+
+## 2026-05-28 Theta tracking figures: PlantSimulation tuned DA and synthetic original DA
+
+The PlantSimulation theta-tracking figures were regenerated as high-quality PDF/PNG from the existing seed-2 bs=20 tracking CSVs. These PlantSimulation figures use the tuned `DA` profile, matching the corrected PlantSimulation baseline decision.
+
+PlantSimulation output directory:
+
+- `figs/paper_markov_q_rerun_20260527/plantsim_tracking_seed02_all_modes_bs20_tunedDA_pdf/`
+
+Files:
+
+- `theta_tracking_seed02_mode0_bs20.pdf`
+- `theta_tracking_seed02_mode1_bs20.pdf`
+- `theta_tracking_seed02_mode2_bs20.pdf`
+- matching `.png`, long `.csv`, and wide `.csv` files
+
+The synthetic tracking figures were generated separately with original `DA`, not `DA-tuned`. The legend/order is kept consistent with the PlantSimulation figures:
+
+```text
+Truth, BC(80), DA, B-BRPC, C-BRPC, B-BRPC-RRA
+```
+
+The synthetic one-seed run used seed 0 and one representative setting per scenario:
+
+- sudden: `delta_mag=2.0`, `seg_len=120`, `batch_size=20`
+- slope: `slope=0.0015`, `batch_size=20`
+- mixed: `drift_scale=0.008`, `jump_scale=0.38`, `total_T=600`, `batch_size=20`
+
+Methods:
+
+- `BC` plotted as `BC(80)`
+- original `DA`
+- `B-BRPC-RRA`
+- `B-BRPC-E-new-k1e-02` plotted as `B-BRPC`
+- `C-BRPC-E-new-k3e-02` plotted as `C-BRPC`
+
+Synthetic run command:
+
+```bash
+conda run -n jumpGP python -m calib.run_synthetic_cpd_suite \
+  --out_dir figs/paper_markov_q_rerun_20260527/synthetic_tracking_seed0_origDA_runs \
+  --scenario all \
+  --seed_count 1 \
+  --num_particles 1024 \
+  --delta_bpc_lambda 2 \
+  --markov_q_scales 0.01 0.03 \
+  --methods BC DA B-BRPC-RRA B-BRPC-E-new-k1e-02 C-BRPC-E-new-k3e-02 \
+  --sudden_magnitudes 2.0 \
+  --sudden_seg_lens 120 \
+  --sudden_batch_sizes 20 \
+  --slope_values 0.0015 \
+  --slope_batch_sizes 20 \
+  --mixed_batch_sizes 20 \
+  --mixed_drift_scales 0.008 \
+  --mixed_jump_scales 0.38 \
+  --mixed_total_T 600 \
+  --resume
+```
+
+Synthetic raw run output:
+
+- `figs/paper_markov_q_rerun_20260527/synthetic_tracking_seed0_origDA_runs/`
+
+Synthetic figure output:
+
+- `figs/paper_markov_q_rerun_20260527/synthetic_tracking_seed0_origDA/theta_tracking_seed00_sudden.pdf`
+- `figs/paper_markov_q_rerun_20260527/synthetic_tracking_seed0_origDA/theta_tracking_seed00_slope.pdf`
+- `figs/paper_markov_q_rerun_20260527/synthetic_tracking_seed0_origDA/theta_tracking_seed00_mixed.pdf`
+- matching `.png`, long `.csv`, and wide `.csv` files
+
+Plotting script:
+
+- `scratch/_tmp_plot_tracking_pdf_and_synthetic_orig_da.py`

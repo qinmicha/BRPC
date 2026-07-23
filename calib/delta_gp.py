@@ -1262,7 +1262,20 @@ class SharedBatchSupportOnlineBPCDeltaState:
 class SharedExactOnlineBPCDeltaState:
     """Shared exact online-BPC discrepancy state on an expanding support."""
 
-    def __init__(self, X_init: torch.Tensor, y_init: torch.Tensor, hyper_spec: GPyTorchScaleRBFHyperSpec, *, lambda_delta: float = 1.0, obs_noise_var: Optional[float] = None, add_kernel_noise_to_predict: bool = True):
+    def __init__(
+        self,
+        X_init: torch.Tensor,
+        y_init: torch.Tensor,
+        hyper_spec: GPyTorchScaleRBFHyperSpec,
+        *,
+        lambda_delta: float = 1.0,
+        obs_noise_var: Optional[float] = None,
+        add_kernel_noise_to_predict: bool = True,
+        markov_enabled: bool = False,
+        markov_rho: float = 1.0,
+        markov_process_noise_scale: float = 0.0,
+        markov_process_noise_type: str = "identity",
+    ):
         if X_init.numel() == 0 or y_init.numel() == 0:
             raise ValueError("SharedExactOnlineBPCDeltaState requires non-empty initialization data")
         X_init = X_init.reshape(-1, X_init.shape[1])
@@ -1271,6 +1284,11 @@ class SharedExactOnlineBPCDeltaState:
         self.lambda_delta = max(float(lambda_delta), 1e-6)
         self.obs_noise_var = None if obs_noise_var is None else max(float(obs_noise_var), 1e-8)
         self.add_kernel_noise_to_predict = bool(add_kernel_noise_to_predict)
+        self.markov_enabled = bool(markov_enabled)
+        self.markov_rho = float(markov_rho)
+        self.markov_process_noise_scale = max(float(markov_process_noise_scale), 0.0)
+        markov_noise_type = str(markov_process_noise_type).lower()
+        self.markov_process_noise_type = markov_noise_type if markov_noise_type in {"identity", "kernel"} else "identity"
         self.device = X_init.device
         self.dtype = X_init.dtype
         self.dx = int(X_init.shape[1])
@@ -1324,6 +1342,26 @@ class SharedExactOnlineBPCDeltaState:
     def _support_noise(self, n: int) -> torch.Tensor:
         return (self.lambda_delta * self._effective_obs_noise()) * torch.eye(n, device=self.device, dtype=self.dtype)
 
+    def _markov_process_noise(self, X_support: torch.Tensor) -> torch.Tensor:
+        n = int(X_support.shape[0])
+        if (not self.markov_enabled) or self.markov_process_noise_scale <= 0.0 or n == 0:
+            return torch.zeros(n, n, device=self.device, dtype=self.dtype)
+        if self.markov_process_noise_type == "kernel":
+            return self.markov_process_noise_scale * self._kernel(X_support, X_support)
+        return self.markov_process_noise_scale * torch.eye(n, device=self.device, dtype=self.dtype)
+
+    def _markov_propagate_prior(
+        self,
+        X_support: torch.Tensor,
+        mean: torch.Tensor,
+        cov: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        if not self.markov_enabled:
+            return mean, self._stabilize_cov(cov)
+        mean_prior = self.markov_rho * mean
+        cov_prior = (self.markov_rho ** 2) * cov + self._markov_process_noise(X_support)
+        return mean_prior, self._stabilize_cov(cov_prior)
+
     def _replace_support(self, X_support: torch.Tensor, mean_support: torch.Tensor, cov_support: torch.Tensor) -> None:
         self.support_X = X_support.to(self.device, self.dtype).reshape(-1, self.dx).clone()
         self.support_mean = mean_support.to(self.device, self.dtype).reshape(-1).clone()
@@ -1361,7 +1399,12 @@ class SharedExactOnlineBPCDeltaState:
             return support_X, batch_indices, prior_mean, prior_cov
         old_n = int(self.support_X.shape[0])
         if int(support_X.shape[0]) == old_n:
-            return support_X, batch_indices, self.support_mean.clone(), self.support_cov.clone()
+            prior_mean, prior_cov = self._markov_propagate_prior(
+                support_X,
+                self.support_mean.clone(),
+                self.support_cov.clone(),
+            )
+            return support_X, batch_indices, prior_mean, prior_cov
         Z_new = support_X[old_n:]
         K_old_new = self._kernel(self.support_X, Z_new)
         solve = torch.cholesky_solve(K_old_new, self._support_chol)
@@ -1377,7 +1420,8 @@ class SharedExactOnlineBPCDeltaState:
         prior_cov[:old_n, old_n:] = cov_cross
         prior_cov[old_n:, :old_n] = cov_cross.transpose(0, 1)
         prior_cov[old_n:, old_n:] = cov_new
-        return support_X, batch_indices, prior_mean, self._stabilize_cov(prior_cov)
+        prior_mean, prior_cov = self._markov_propagate_prior(support_X, prior_mean, prior_cov)
+        return support_X, batch_indices, prior_mean, prior_cov
 
     def append(self, X_new: torch.Tensor, y_new: torch.Tensor) -> "SharedExactOnlineBPCDeltaState":
         support_X, batch_indices, prior_mean, prior_cov = self._build_predictive_prior_on_expanded_support(X_new)
@@ -1390,13 +1434,12 @@ class SharedExactOnlineBPCDeltaState:
             zeros = torch.zeros(X.shape[0], device=self.device, dtype=self.dtype)
             extra_noise = float(self.hyper_spec.noise) if self.add_kernel_noise_to_predict else 0.0
             return zeros, torch.full((X.shape[0],), float(self.hyper_spec.variance + extra_noise), device=self.device, dtype=self.dtype)
-        K_xs = self._kernel(X, self.support_X)
-        A = torch.cholesky_solve(K_xs.transpose(0, 1), self._support_chol).transpose(0, 1)
-        mu = A @ self.support_mean
-        cond_var = (float(self.hyper_spec.variance) - (K_xs * A).sum(dim=1)).clamp_min(0.0)
-        latent_var = (A @ self.support_cov * A).sum(dim=1).clamp_min(0.0)
+        _, batch_indices, prior_mean, prior_cov = self._build_predictive_prior_on_expanded_support(X)
+        idx = batch_indices.to(self.device).long()
+        mu = prior_mean[idx]
+        latent_var = prior_cov[idx][:, idx].diag().clamp_min(0.0)
         extra_noise = float(self.hyper_spec.noise) if self.add_kernel_noise_to_predict else 0.0
-        return mu, (cond_var + latent_var + extra_noise).clamp_min(1e-12)
+        return mu, (latent_var + extra_noise).clamp_min(1e-12)
 
     def copy(self) -> "SharedExactOnlineBPCDeltaState":
         out = object.__new__(SharedExactOnlineBPCDeltaState)
@@ -1404,6 +1447,10 @@ class SharedExactOnlineBPCDeltaState:
         out.lambda_delta = float(self.lambda_delta)
         out.obs_noise_var = None if self.obs_noise_var is None else float(self.obs_noise_var)
         out.add_kernel_noise_to_predict = bool(self.add_kernel_noise_to_predict)
+        out.markov_enabled = bool(self.markov_enabled)
+        out.markov_rho = float(self.markov_rho)
+        out.markov_process_noise_scale = float(self.markov_process_noise_scale)
+        out.markov_process_noise_type = str(self.markov_process_noise_type)
         out.device = self.device
         out.dtype = self.dtype
         out.dx = self.dx
@@ -1539,6 +1586,10 @@ class SharedProxyDatasetOnlineBPCDeltaState(SharedExactOnlineBPCDeltaState):
         out.lambda_delta = float(self.lambda_delta)
         out.obs_noise_var = None if self.obs_noise_var is None else float(self.obs_noise_var)
         out.add_kernel_noise_to_predict = bool(self.add_kernel_noise_to_predict)
+        out.markov_enabled = bool(self.markov_enabled)
+        out.markov_rho = float(self.markov_rho)
+        out.markov_process_noise_scale = float(self.markov_process_noise_scale)
+        out.markov_process_noise_type = str(self.markov_process_noise_type)
         out.device = self.device
         out.dtype = self.dtype
         out.dx = self.dx
@@ -1586,6 +1637,10 @@ class SharedStableMeanProxyOnlineBPCDeltaState(SharedProxyDatasetOnlineBPCDeltaS
         out.lambda_delta = float(self.lambda_delta)
         out.obs_noise_var = None if self.obs_noise_var is None else float(self.obs_noise_var)
         out.add_kernel_noise_to_predict = bool(self.add_kernel_noise_to_predict)
+        out.markov_enabled = bool(self.markov_enabled)
+        out.markov_rho = float(self.markov_rho)
+        out.markov_process_noise_scale = float(self.markov_process_noise_scale)
+        out.markov_process_noise_type = str(self.markov_process_noise_type)
         out.device = self.device
         out.dtype = self.dtype
         out.dx = self.dx
@@ -1621,6 +1676,10 @@ class SharedFixedSupportOnlineBPCDeltaState:
         lambda_delta: float = 1.0,
         obs_noise_var: Optional[float] = None,
         add_kernel_noise_to_predict: bool = True,
+        markov_enabled: bool = False,
+        markov_rho: float = 1.0,
+        markov_process_noise_scale: float = 0.0,
+        markov_process_noise_type: str = "identity",
     ):
         if X_init.numel() == 0 or y_init.numel() == 0:
             raise ValueError("SharedFixedSupportOnlineBPCDeltaState requires non-empty initialization data")
@@ -1634,6 +1693,11 @@ class SharedFixedSupportOnlineBPCDeltaState:
         self.lambda_delta = max(float(lambda_delta), 1e-6)
         self.obs_noise_var = None if obs_noise_var is None else max(float(obs_noise_var), 1e-8)
         self.add_kernel_noise_to_predict = bool(add_kernel_noise_to_predict)
+        self.markov_enabled = bool(markov_enabled)
+        self.markov_rho = float(markov_rho)
+        self.markov_process_noise_scale = max(float(markov_process_noise_scale), 0.0)
+        markov_noise_type = str(markov_process_noise_type).lower()
+        self.markov_process_noise_type = markov_noise_type if markov_noise_type in {"identity", "kernel"} else "identity"
         self.device = X_init.device
         self.dtype = X_init.dtype
         self.dx = int(X_init.shape[1])
@@ -1667,6 +1731,20 @@ class SharedFixedSupportOnlineBPCDeltaState:
         if self.obs_noise_var is not None:
             return max(float(self.obs_noise_var), 1e-8)
         return max(float(self.hyper_spec.noise), 1e-8)
+
+    def _markov_process_noise(self) -> torch.Tensor:
+        if (not self.markov_enabled) or self.markov_process_noise_scale <= 0.0:
+            return torch.zeros_like(self.Kzz)
+        if self.markov_process_noise_type == "kernel":
+            return self.markov_process_noise_scale * self.Kzz
+        return self.markov_process_noise_scale * self._eye_z
+
+    def _markov_prior_state(self) -> Tuple[torch.Tensor, torch.Tensor]:
+        if not self.markov_enabled:
+            return self.mean_u, self.cov_u
+        mean_prior = self.markov_rho * self.mean_u
+        cov_prior = (self.markov_rho ** 2) * self.cov_u + self._markov_process_noise()
+        return mean_prior, self._stabilize_cov(cov_prior, floor=1e-8)
 
     def _mapping(self, X: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         X = X.to(self.device, self.dtype).reshape(-1, self.dx)
@@ -1710,14 +1788,16 @@ class SharedFixedSupportOnlineBPCDeltaState:
         )
 
     def append(self, X_new: torch.Tensor, y_new: torch.Tensor) -> "SharedFixedSupportOnlineBPCDeltaState":
-        self.mean_u, self.cov_u = self._posterior_update(self.mean_u, self.cov_u, X_new, y_new)
+        mean_prior, cov_prior = self._markov_prior_state()
+        self.mean_u, self.cov_u = self._posterior_update(mean_prior, cov_prior, X_new, y_new)
         return self
 
     def predict(self, X: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         X = X.to(self.device, self.dtype).reshape(-1, self.dx)
         A, _, cond_var = self._mapping(X)
-        mu = A @ self.mean_u
-        latent_var = (A @ self.cov_u * A).sum(dim=1).clamp_min(0.0)
+        mean_prior, cov_prior = self._markov_prior_state()
+        mu = A @ mean_prior
+        latent_var = (A @ cov_prior * A).sum(dim=1).clamp_min(0.0)
         extra_noise = float(self.hyper_spec.noise) if self.add_kernel_noise_to_predict else 0.0
         var = (cond_var + latent_var + extra_noise).clamp_min(1e-12)
         return mu, var
@@ -1732,6 +1812,10 @@ class SharedFixedSupportOnlineBPCDeltaState:
         out.lambda_delta = float(self.lambda_delta)
         out.obs_noise_var = None if self.obs_noise_var is None else float(self.obs_noise_var)
         out.add_kernel_noise_to_predict = bool(self.add_kernel_noise_to_predict)
+        out.markov_enabled = bool(self.markov_enabled)
+        out.markov_rho = float(self.markov_rho)
+        out.markov_process_noise_scale = float(self.markov_process_noise_scale)
+        out.markov_process_noise_type = str(self.markov_process_noise_type)
         out.device = self.device
         out.dtype = self.dtype
         out.dx = self.dx

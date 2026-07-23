@@ -8,6 +8,7 @@ It is meant to keep code changes easy to review, easy to ablate, and easy to rol
 ## Environment
 
 - Use the `BRPC` conda environment for runtime smoke tests.
+- Local workspace note: this checkout may not have a `BRPC` conda environment installed; for local validation on this machine, use the existing `jumpGP` environment and report that fallback explicitly.
 - Do not treat the default shell Python as the validation environment for model code.
 - Preferred runtime check pattern:
   - `conda run -n BRPC python -m py_compile ...` for syntax checks.
@@ -59,6 +60,8 @@ It is meant to keep code changes easy to review, easy to ablate, and easy to rol
 - PF weighting is discrepancy-free unless a future change explicitly introduces and documents a different design.
 - BOCPD-side discrepancy changes should be described as predictive-law or memory-refresh changes, not as PF weighting changes, unless that is truly what the code does.
 - If a change needs a stronger theoretical reinterpretation, document the exact formula in the workdoc before or together with the code change.
+- DA/WardPF baselines are sensitive to scale. Before reporting poor WardPF results, check that the runner feeds standardized inputs/outputs and tune or document the particle motion scale, observation noise, and GP lengthscale prior. On this machine, the PlantSimulation default `paper_pf_move_theta_std_s = 0.15 / theta_sd` was much too small; a tuned explicit profile was added instead of overwriting the default.
+- PlantSimulation y metric convention: `y_rel_rmse` / `y_rel_crps` are global RMS-normalized metrics, while old pointwise relative-error metrics must be stored under `y_pointwise_rel_rmse` / `y_pointwise_rel_crps`. Do not repurpose the pointwise relative-error numbers as paper "relative RMSE" because they can reverse ordering against absolute RMSE.
 
 ## Suggested workflow for future edits
 

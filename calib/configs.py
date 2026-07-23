@@ -192,6 +192,10 @@ class ModelConfig:
     delta_bpc_lambda: float = 1.0
     delta_bpc_obs_noise_mode: str = "kernel"  # one of {"kernel", "sigma_eps"}
     delta_bpc_predict_add_kernel_noise: bool = True
+    delta_bpc_markov_enabled: bool = True
+    delta_bpc_markov_rho: float = 1.0
+    delta_bpc_markov_process_noise_scale: float = 1e-5
+    delta_bpc_markov_process_noise_type: str = "kernel"  # one of {"identity", "kernel"}
     delta_inducing_num_points: int = 20
     delta_inducing_init_steps: int = 40
     delta_inducing_update_steps: int = 6

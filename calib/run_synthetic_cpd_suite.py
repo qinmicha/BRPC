@@ -54,6 +54,10 @@ RAW_FIELDNAMES = [
     "y_rmse",
     "y_crps",
     "restart_count",
+    "precision_at2",
+    "recall_at2",
+    "f1_at2",
+    "mean_delay_at2",
     "full_restart_count",
     "delta_only_count",
     "gate_refresh_count",
@@ -133,6 +137,62 @@ def _restart_count(data: Dict[str, Any]) -> float:
     return float(sum(1 for item in others if isinstance(item, dict) and bool(item.get("did_restart", False))))
 
 
+def _restart_batches(data: Dict[str, Any]) -> List[int]:
+    rm_hist = list(data.get("restart_mode_hist", []))
+    if rm_hist:
+        return [int(idx) for idx, value in enumerate(rm_hist) if str(value) != "none"]
+    others = list(data.get("others", []))
+    return [int(idx) for idx, item in enumerate(others) if isinstance(item, dict) and bool(item.get("did_restart", False))]
+
+
+def _cp_batches(data: Dict[str, Any]) -> List[int]:
+    if "cp_batches" in data and data["cp_batches"] is not None:
+        return [int(v) for v in data.get("cp_batches", [])]
+    cp_times = list(data.get("cp_times", []))
+    batch_size = int(data.get("batch_size", 1))
+    if cp_times and batch_size > 0:
+        return [int(v) // batch_size for v in cp_times]
+    return []
+
+
+def _match_events_forward(gt: Sequence[int], det: Sequence[int], tol: int = 2) -> Dict[str, float]:
+    gt = [int(v) for v in gt]
+    det = [int(v) for v in det]
+    used = [False] * len(det)
+    tp = 0
+    delays: List[float] = []
+    for cp in gt:
+        chosen = None
+        for j, d in enumerate(det):
+            if used[j]:
+                continue
+            if d < cp:
+                continue
+            if d - cp <= int(tol):
+                chosen = j
+                break
+        if chosen is not None:
+            used[chosen] = True
+            tp += 1
+            delays.append(float(det[chosen] - cp))
+    precision = float(tp / max(len(det), 1))
+    recall = float(tp / max(len(gt), 1))
+    f1 = float(2.0 * precision * recall / max(precision + recall, 1e-12))
+    mean_delay = float(np.mean(delays)) if delays else float("nan")
+    return dict(precision_at2=precision, recall_at2=recall, f1_at2=f1, mean_delay_at2=mean_delay)
+
+
+def _event_stats(data: Dict[str, Any], scenario_family: str) -> Dict[str, float]:
+    if scenario_family not in {"sudden", "mixed"}:
+        return dict(
+            precision_at2=float("nan"),
+            recall_at2=float("nan"),
+            f1_at2=float("nan"),
+            mean_delay_at2=float("nan"),
+        )
+    return _match_events_forward(_cp_batches(data), _restart_batches(data), tol=2)
+
+
 def _base_bocpd_meta(num_particles: int, delta_bpc_lambda: float) -> Dict[str, Any]:
     return dict(
         type="bocpd",
@@ -169,7 +229,30 @@ def _controller_meta(mode: str) -> Dict[str, Any]:
     raise ValueError(f"Unsupported controller mode: {mode}")
 
 
-def build_method_specs(num_particles: int, delta_bpc_lambda: float) -> List[MethodSpec]:
+def _scale_tag(scale: float) -> str:
+    return f"{float(scale):.0e}".replace("+", "")
+
+
+def _markov_exact_meta(base: Dict[str, Any], cpd: str, scale: float) -> Dict[str, Any]:
+    return dict(
+        base,
+        **_controller_meta(cpd),
+        delta_update_mode="online_bpc_exact",
+        delta_bpc_obs_noise_mode="sigma_eps",
+        delta_bpc_predict_add_kernel_noise=False,
+        delta_bpc_markov_enabled=True,
+        delta_bpc_markov_rho=1.0,
+        delta_bpc_markov_process_noise_scale=float(scale),
+        delta_bpc_markov_process_noise_type="kernel",
+    )
+
+
+def build_method_specs(
+    num_particles: int,
+    delta_bpc_lambda: float,
+    markov_q_scales: Sequence[float] | None = None,
+    include_wardpf_tuned: bool = False,
+) -> List[MethodSpec]:
     base = _base_bocpd_meta(num_particles=num_particles, delta_bpc_lambda=delta_bpc_lambda)
     methods: List[MethodSpec] = []
 
@@ -221,6 +304,31 @@ def build_method_specs(num_particles: int, delta_bpc_lambda: float) -> List[Meth
             ),
         )
     )
+
+    if include_wardpf_tuned:
+        wardpf_tuned_meta = dict(
+            num_particles=int(num_particles),
+            paper_pf_sigma_obs_var=0.04,
+            paper_pf_discrepancy_var=1.0 / (10.0 / 0.3),
+            paper_pf_emulator_var=1.0,
+            paper_pf_design_x_points=7,
+            paper_pf_design_theta_points=9,
+            paper_pf_prior_l_median=1.00,
+            paper_pf_prior_l_logsd=0.50,
+            paper_pf_l_min=0.10,
+            paper_pf_l_max=4.00,
+            paper_pf_move_theta_std=0.30,
+            paper_pf_move_logl_std=0.10,
+        )
+        methods.append(
+            MethodSpec(
+                run_key="DA-tuned",
+                method="DA-tuned",
+                family="DA",
+                cpd="None",
+                meta=dict(type="paper_pf", **wardpf_tuned_meta),
+            )
+        )
 
     shared_variants = [
         ("Proxy", "online_bpc_proxy_stablemean", ("None", "BOCPD", "wCUSUM")),
@@ -290,6 +398,26 @@ def build_method_specs(num_particles: int, delta_bpc_lambda: float) -> List[Meth
             ),
         ]
     )
+    for scale in list(markov_q_scales or []):
+        tag = _scale_tag(float(scale))
+        methods.append(
+            MethodSpec(
+                run_key=f"B-BRPC-E-new-k{tag}",
+                method=f"B-BRPC-E-new-k{tag}",
+                family="B-BRPC-E-new",
+                cpd="BOCPD",
+                meta=_markov_exact_meta(base, "BOCPD", float(scale)),
+            )
+        )
+        methods.append(
+            MethodSpec(
+                run_key=f"C-BRPC-E-new-k{tag}",
+                method=f"C-BRPC-E-new-k{tag}",
+                family="C-BRPC-E-new",
+                cpd="wCUSUM",
+                meta=_markov_exact_meta(base, "wCUSUM", float(scale)),
+            )
+        )
     return methods
 
 
@@ -307,6 +435,10 @@ def _method_registry_df(method_specs: Sequence[MethodSpec]) -> pd.DataFrame:
                 "delta_update_mode": spec.meta.get("delta_update_mode", ""),
                 "particle_delta_mode": spec.meta.get("particle_delta_mode", ""),
                 "delta_bpc_lambda": spec.meta.get("delta_bpc_lambda", float("nan")),
+                "delta_bpc_markov_enabled": spec.meta.get("delta_bpc_markov_enabled", ""),
+                "delta_bpc_markov_rho": spec.meta.get("delta_bpc_markov_rho", float("nan")),
+                "delta_bpc_markov_process_noise_scale": spec.meta.get("delta_bpc_markov_process_noise_scale", float("nan")),
+                "delta_bpc_markov_process_noise_type": spec.meta.get("delta_bpc_markov_process_noise_type", ""),
             }
         )
     return pd.DataFrame(rows)
@@ -338,7 +470,18 @@ def _aggregate_outputs(out_dir: Path) -> None:
         manifest_cols = [c for c in ["run_id", "scenario_family", "method", "family", "cpd", "seed", "raw_relpath"] if c in df.columns]
         df[manifest_cols].to_csv(summary_dir / "raw_payload_manifest.csv", index=False)
 
-    mean_cols = ["theta_rmse", "theta_crps", "y_rmse", "y_crps", "restart_count", "runtime_sec"]
+    mean_cols = [
+        "theta_rmse",
+        "theta_crps",
+        "y_rmse",
+        "y_crps",
+        "restart_count",
+        "precision_at2",
+        "recall_at2",
+        "f1_at2",
+        "mean_delay_at2",
+        "runtime_sec",
+    ]
     extra_mean_cols = [
         "full_restart_count",
         "delta_only_count",
@@ -509,6 +652,7 @@ def _run_sudden(
                             row.update(metrics)
                             row.update(restart_stats)
                             row["restart_count"] = _restart_count(data)
+                            row.update(_event_stats(data, "sudden"))
                             row["runtime_sec"] = float(time() - t0)
                             row["raw_relpath"] = _save_raw_payload(
                                 out_dir=out_dir,
@@ -615,6 +759,7 @@ def _run_slope(
                         )
                         row.update(metrics)
                         row["restart_count"] = _restart_count(data)
+                        row.update(_event_stats(data, "slope"))
                         row["full_restart_count"] = float("nan")
                         row["delta_only_count"] = float("nan")
                         row["gate_refresh_count"] = float("nan")
@@ -733,6 +878,7 @@ def _run_mixed(
                             row.update(metrics)
                             row.update(restart_stats)
                             row["restart_count"] = _restart_count(data)
+                            row.update(_event_stats(data, "mixed"))
                             row["runtime_sec"] = float(time() - t0)
                             row["raw_relpath"] = _save_raw_payload(
                                 out_dir=out_dir,
@@ -800,6 +946,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mixed_drift_scales", type=float, nargs="*", default=[0.008])
     parser.add_argument("--mixed_jump_scales", type=float, nargs="*", default=[0.28, 0.38, 0.58])
     parser.add_argument("--mixed_total_T", type=int, default=600)
+    parser.add_argument(
+        "--markov_q_scales",
+        type=float,
+        nargs="*",
+        default=None,
+        help="Append explicit kernel-Q Gaussian Markov exact variants for B-BRPC-E-new and C-BRPC-E-new.",
+    )
+    parser.add_argument(
+        "--include_wardpf_tuned",
+        action="store_true",
+        default=False,
+        help="Append tuned synthetic WardPF DA-tuned without replacing the original DA method.",
+    )
     parser.add_argument("--methods", type=str, nargs="*", default=None)
     return parser.parse_args()
 
@@ -810,7 +969,12 @@ def main() -> None:
     (out_dir / "raw").mkdir(parents=True, exist_ok=True)
     (out_dir / "summary").mkdir(parents=True, exist_ok=True)
 
-    method_specs = build_method_specs(num_particles=args.num_particles, delta_bpc_lambda=args.delta_bpc_lambda)
+    method_specs = build_method_specs(
+        num_particles=args.num_particles,
+        delta_bpc_lambda=args.delta_bpc_lambda,
+        markov_q_scales=args.markov_q_scales,
+        include_wardpf_tuned=bool(args.include_wardpf_tuned),
+    )
     if args.methods:
         keep = {paper_method_name(m) for m in args.methods}
         method_specs = [spec for spec in method_specs if spec.method in keep or spec.run_key in keep]
@@ -834,6 +998,8 @@ def main() -> None:
                 "mixed_drift_scales": list(args.mixed_drift_scales),
                 "mixed_jump_scales": list(args.mixed_jump_scales),
                 "mixed_total_T": int(args.mixed_total_T),
+                "markov_q_scales": ([] if args.markov_q_scales is None else list(args.markov_q_scales)),
+                "include_wardpf_tuned": bool(args.include_wardpf_tuned),
             },
             indent=2,
         ),

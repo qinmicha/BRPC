@@ -684,7 +684,20 @@ class ParticleSpecificBatchSupportOnlineBPCDeltaState:
 class ParticleSpecificExactOnlineBPCDeltaState:
     """Lineage-bound exact online-BPC particle discrepancy state on an expanding support."""
 
-    def __init__(self, theta_particles: torch.Tensor, emulator: Emulator, rho: float, *, hyper_spec: Optional[KernelHyperSpec] = None, min_points: int = 3, lambda_delta: float = 1.0):
+    def __init__(
+        self,
+        theta_particles: torch.Tensor,
+        emulator: Emulator,
+        rho: float,
+        *,
+        hyper_spec: Optional[KernelHyperSpec] = None,
+        min_points: int = 3,
+        lambda_delta: float = 1.0,
+        markov_enabled: bool = False,
+        markov_rho: float = 1.0,
+        markov_process_noise_scale: float = 0.0,
+        markov_process_noise_type: str = "identity",
+    ):
         self.theta_particles = theta_particles.detach().clone()
         self.emulator = emulator
         self.rho = float(rho)
@@ -693,6 +706,11 @@ class ParticleSpecificExactOnlineBPCDeltaState:
         self.dx: Optional[int] = None
         self.min_points = max(int(min_points), 1)
         self.lambda_delta = max(float(lambda_delta), 1e-6)
+        self.markov_enabled = bool(markov_enabled)
+        self.markov_rho = float(markov_rho)
+        self.markov_process_noise_scale = max(float(markov_process_noise_scale), 0.0)
+        markov_noise_type = str(markov_process_noise_type).lower()
+        self.markov_process_noise_type = markov_noise_type if markov_noise_type in {"identity", "kernel"} else "identity"
         self.support_X = torch.empty(0, 0, device=self.device, dtype=self.dtype)
         self.mean_particles: Optional[torch.Tensor] = None
         self.cov: Optional[torch.Tensor] = None
@@ -719,6 +737,26 @@ class ParticleSpecificExactOnlineBPCDeltaState:
         if self.hyper_spec is None:
             raise ValueError('hyper_spec must be set before using particle exact online BPC discrepancy')
         return (self.lambda_delta * max(self.hyper_spec.noise, 1e-8)) * torch.eye(n, device=self.device, dtype=self.dtype)
+
+    def _markov_process_noise(self, X_support: torch.Tensor) -> torch.Tensor:
+        n = int(X_support.shape[0])
+        if (not self.markov_enabled) or self.markov_process_noise_scale <= 0.0 or n == 0:
+            return torch.zeros(n, n, device=self.device, dtype=self.dtype)
+        if self.markov_process_noise_type == "kernel":
+            return self.markov_process_noise_scale * self._kernel(X_support, X_support)
+        return self.markov_process_noise_scale * torch.eye(n, device=self.device, dtype=self.dtype)
+
+    def _markov_propagate_prior(
+        self,
+        X_support: torch.Tensor,
+        mean_particles: torch.Tensor,
+        cov: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        if not self.markov_enabled:
+            return mean_particles, self._stabilize_cov(cov)
+        mean_prior = self.markov_rho * mean_particles
+        cov_prior = (self.markov_rho ** 2) * cov + self._markov_process_noise(X_support)
+        return mean_prior, self._stabilize_cov(cov_prior)
 
     def _replace_support(self, X_support: torch.Tensor, mean_particles: torch.Tensor, cov: torch.Tensor) -> None:
         self.support_X = X_support.to(self.device, self.dtype).reshape(-1, self.dx).clone()
@@ -757,7 +795,12 @@ class ParticleSpecificExactOnlineBPCDeltaState:
             return support_X, batch_indices, prior_mean_particles, prior_cov
         old_n = int(self.support_X.shape[0])
         if int(support_X.shape[0]) == old_n:
-            return support_X, batch_indices, self.mean_particles.clone(), self.cov.clone()
+            prior_mean_particles, prior_cov = self._markov_propagate_prior(
+                support_X,
+                self.mean_particles.clone(),
+                self.cov.clone(),
+            )
+            return support_X, batch_indices, prior_mean_particles, prior_cov
         Z_new = support_X[old_n:]
         K_old_new = self._kernel(self.support_X, Z_new)
         solve = torch.cholesky_solve(K_old_new, self._support_chol)
@@ -773,10 +816,22 @@ class ParticleSpecificExactOnlineBPCDeltaState:
         prior_cov[:old_n, old_n:] = cov_cross
         prior_cov[old_n:, :old_n] = cov_cross.transpose(0, 1)
         prior_cov[old_n:, old_n:] = cov_new
-        return support_X, batch_indices, prior_mean_particles, self._stabilize_cov(prior_cov)
+        prior_mean_particles, prior_cov = self._markov_propagate_prior(support_X, prior_mean_particles, prior_cov)
+        return support_X, batch_indices, prior_mean_particles, prior_cov
 
     def copy(self) -> 'ParticleSpecificExactOnlineBPCDeltaState':
-        out = ParticleSpecificExactOnlineBPCDeltaState(theta_particles=self.theta_particles.clone(), emulator=self.emulator, rho=self.rho, hyper_spec=self.hyper_spec, min_points=self.min_points, lambda_delta=self.lambda_delta)
+        out = ParticleSpecificExactOnlineBPCDeltaState(
+            theta_particles=self.theta_particles.clone(),
+            emulator=self.emulator,
+            rho=self.rho,
+            hyper_spec=self.hyper_spec,
+            min_points=self.min_points,
+            lambda_delta=self.lambda_delta,
+            markov_enabled=self.markov_enabled,
+            markov_rho=self.markov_rho,
+            markov_process_noise_scale=self.markov_process_noise_scale,
+            markov_process_noise_type=self.markov_process_noise_type,
+        )
         out.dx = self.dx
         out.support_X = self.support_X.clone()
         out.mean_particles = None if self.mean_particles is None else self.mean_particles.clone()
@@ -824,12 +879,11 @@ class ParticleSpecificExactOnlineBPCDeltaState:
             zeros = torch.zeros(b, n, device=self.device, dtype=self.dtype)
             return zeros, zeros
         x = x.to(self.device, self.dtype).reshape(-1, self.dx)
-        K_xs = self._kernel(x, self.support_X)
-        A = torch.cholesky_solve(K_xs.transpose(0, 1), self._support_chol).transpose(0, 1)
-        mu = A @ self.mean_particles
-        cond_var = (float(self.hyper_spec.variance) - (K_xs * A).sum(dim=1)).clamp_min(0.0)
-        latent_var = (A @ self.cov * A).sum(dim=1).clamp_min(0.0)
-        var = (cond_var + latent_var + self.hyper_spec.noise)[:, None].expand(-1, n).clamp_min(1e-12)
+        _, batch_indices, prior_mean_particles, prior_cov = self._build_predictive_prior_on_expanded_support(x)
+        idx = batch_indices.to(self.device).long()
+        mu = prior_mean_particles[idx, :]
+        latent_var = prior_cov[idx][:, idx].diag().clamp_min(0.0)
+        var = (latent_var + self.hyper_spec.noise)[:, None].expand(-1, n).clamp_min(1e-12)
         return mu, var
 
     def predict_for_particles(self, x: torch.Tensor, theta_particles: torch.Tensor, *, emulator: Optional[Emulator] = None, rho: Optional[float] = None) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -844,7 +898,23 @@ class ParticleSpecificExactOnlineBPCDeltaState:
 class ParticleSpecificFixedSupportOnlineBPCDeltaState:
     """Lineage-bound fixed-support exact online-BPC particle discrepancy state."""
 
-    def __init__(self, theta_particles: torch.Tensor, emulator: Emulator, rho: float, *, hyper_spec: Optional[KernelHyperSpec] = None, min_points: int = 3, num_support: int = 20, lambda_delta: float = 1.0, obs_noise_var: Optional[float] = None, add_kernel_noise_to_predict: bool = True):
+    def __init__(
+        self,
+        theta_particles: torch.Tensor,
+        emulator: Emulator,
+        rho: float,
+        *,
+        hyper_spec: Optional[KernelHyperSpec] = None,
+        min_points: int = 3,
+        num_support: int = 20,
+        lambda_delta: float = 1.0,
+        obs_noise_var: Optional[float] = None,
+        add_kernel_noise_to_predict: bool = True,
+        markov_enabled: bool = False,
+        markov_rho: float = 1.0,
+        markov_process_noise_scale: float = 0.0,
+        markov_process_noise_type: str = "identity",
+    ):
         self.theta_particles = theta_particles.detach().clone()
         self.emulator = emulator
         self.rho = float(rho)
@@ -856,6 +926,11 @@ class ParticleSpecificFixedSupportOnlineBPCDeltaState:
         self.lambda_delta = max(float(lambda_delta), 1e-6)
         self.obs_noise_var = None if obs_noise_var is None else max(float(obs_noise_var), 1e-8)
         self.add_kernel_noise_to_predict = bool(add_kernel_noise_to_predict)
+        self.markov_enabled = bool(markov_enabled)
+        self.markov_rho = float(markov_rho)
+        self.markov_process_noise_scale = max(float(markov_process_noise_scale), 0.0)
+        markov_noise_type = str(markov_process_noise_type).lower()
+        self.markov_process_noise_type = markov_noise_type if markov_noise_type in {"identity", "kernel"} else "identity"
         self.hyper_spec: Optional[KernelHyperSpec] = None
         self.Z = torch.empty(0, 0, device=self.device, dtype=self.dtype)
         self._eye_z = torch.empty(0, 0, device=self.device, dtype=self.dtype)
@@ -881,6 +956,20 @@ class ParticleSpecificFixedSupportOnlineBPCDeltaState:
         if self.hyper_spec is None:
             return 1e-8
         return max(float(self.hyper_spec.noise), 1e-8)
+
+    def _markov_process_noise(self) -> torch.Tensor:
+        if (not self.markov_enabled) or self.markov_process_noise_scale <= 0.0:
+            return torch.zeros_like(self.Kzz)
+        if self.markov_process_noise_type == "kernel":
+            return self.markov_process_noise_scale * self.Kzz
+        return self.markov_process_noise_scale * self._eye_z
+
+    def _markov_prior_state(self) -> Tuple[torch.Tensor, torch.Tensor]:
+        if not self.markov_enabled or self.mean_particles is None or self.cov_u is None:
+            return self.mean_particles, self.cov_u
+        mean_prior = self.markov_rho * self.mean_particles
+        cov_prior = (self.markov_rho ** 2) * self.cov_u + self._markov_process_noise()
+        return mean_prior, self._stabilize_cov(cov_prior, diag_floor=1e-8)
 
     def _select_support(self, X_hist: torch.Tensor) -> torch.Tensor:
         n = int(X_hist.shape[0])
@@ -945,7 +1034,21 @@ class ParticleSpecificFixedSupportOnlineBPCDeltaState:
         return mean_post, cov_post
 
     def copy(self) -> 'ParticleSpecificFixedSupportOnlineBPCDeltaState':
-        out = ParticleSpecificFixedSupportOnlineBPCDeltaState(theta_particles=self.theta_particles.clone(), emulator=self.emulator, rho=self.rho, hyper_spec=self.hyper_spec, min_points=self.min_points, num_support=self.num_support, lambda_delta=self.lambda_delta, obs_noise_var=self.obs_noise_var, add_kernel_noise_to_predict=self.add_kernel_noise_to_predict)
+        out = ParticleSpecificFixedSupportOnlineBPCDeltaState(
+            theta_particles=self.theta_particles.clone(),
+            emulator=self.emulator,
+            rho=self.rho,
+            hyper_spec=self.hyper_spec,
+            min_points=self.min_points,
+            num_support=self.num_support,
+            lambda_delta=self.lambda_delta,
+            obs_noise_var=self.obs_noise_var,
+            add_kernel_noise_to_predict=self.add_kernel_noise_to_predict,
+            markov_enabled=self.markov_enabled,
+            markov_rho=self.markov_rho,
+            markov_process_noise_scale=self.markov_process_noise_scale,
+            markov_process_noise_type=self.markov_process_noise_type,
+        )
         out.dx = self.dx
         out.Z = self.Z.clone()
         out._eye_z = self._eye_z.clone()
@@ -986,7 +1089,8 @@ class ParticleSpecificFixedSupportOnlineBPCDeltaState:
                 R_batch,
             )
             return
-        self.mean_particles, self.cov_u = self._posterior_update(self.mean_particles, self.cov_u, X_batch, R_batch)
+        mean_prior, cov_prior = self._markov_prior_state()
+        self.mean_particles, self.cov_u = self._posterior_update(mean_prior, cov_prior, X_batch, R_batch)
 
     def predict(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         b = int(x.shape[0])
@@ -996,8 +1100,9 @@ class ParticleSpecificFixedSupportOnlineBPCDeltaState:
             return zeros, zeros
         x = x.to(self.device, self.dtype).reshape(-1, self.dx)
         A, _, cond_var = self._mapping(x)
-        mu = A @ self.mean_particles
-        latent_var = (A @ self.cov_u * A).sum(dim=1).clamp_min(0.0)
+        mean_prior, cov_prior = self._markov_prior_state()
+        mu = A @ mean_prior
+        latent_var = (A @ cov_prior * A).sum(dim=1).clamp_min(0.0)
         extra_noise = float(self.hyper_spec.noise) if self.add_kernel_noise_to_predict else 0.0
         var = (cond_var + latent_var + extra_noise)[:, None].expand(-1, n).clamp_min(1e-12)
         return mu, var

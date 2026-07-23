@@ -454,6 +454,7 @@ class BOCPD(HybridBOCPD):
                 rho=model_cfg.rho,
                 min_points=self._delta_online_min_points(model_cfg),
                 lambda_delta=self._delta_bpc_lambda(model_cfg),
+                **self._delta_bpc_markov_kwargs(model_cfg),
             )
         state: ParticleSpecificExactOnlineBPCDeltaState = e.delta_state
         shared_resid = self._shared_batch_residual(e, X_batch, Y_batch, emulator, model_cfg)
@@ -501,6 +502,7 @@ class BOCPD(HybridBOCPD):
                 lambda_delta=self._delta_bpc_lambda(model_cfg),
                 obs_noise_var=self._delta_bpc_obs_noise_var(model_cfg),
                 add_kernel_noise_to_predict=self._delta_bpc_predict_add_kernel_noise(model_cfg),
+                **self._delta_bpc_markov_kwargs(model_cfg),
             )
         state: ParticleSpecificFixedSupportOnlineBPCDeltaState = e.delta_state
         shared_resid = self._shared_batch_residual(e, X_batch, Y_batch, emulator, model_cfg)
@@ -723,6 +725,7 @@ class BOCPD(HybridBOCPD):
                     ),
                     min_points=self._delta_online_min_points(model_cfg),
                     lambda_delta=self._delta_bpc_lambda(model_cfg),
+                    **self._delta_bpc_markov_kwargs(model_cfg),
                 )
                 bpc_state.append_batch(
                     X_batch=X_hist,
@@ -750,6 +753,7 @@ class BOCPD(HybridBOCPD):
                     lambda_delta=self._delta_bpc_lambda(model_cfg),
                     obs_noise_var=self._delta_bpc_obs_noise_var(model_cfg),
                     add_kernel_noise_to_predict=self._delta_bpc_predict_add_kernel_noise(model_cfg),
+                    **self._delta_bpc_markov_kwargs(model_cfg),
                 )
                 bpc_state.append_batch(
                     X_batch=X_hist,

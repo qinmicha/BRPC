@@ -113,7 +113,36 @@ def _set_global_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed_i)
 
 
-def build_methods(profile: str) -> Dict[str, Dict]:
+def _scale_tag(scale: float) -> str:
+    return f"{float(scale):.0e}".replace("+", "")
+
+
+def _markov_exact_meta(base: Dict, mode: str, scale: float) -> Dict:
+    meta = dict(
+        base,
+        mode=mode,
+        delta_update_mode="online_bpc_exact",
+        delta_bpc_obs_noise_mode="sigma_eps",
+        delta_bpc_predict_add_kernel_noise=False,
+        delta_bpc_markov_enabled=True,
+        delta_bpc_markov_rho=1.0,
+        delta_bpc_markov_process_noise_scale=float(scale),
+        delta_bpc_markov_process_noise_type="kernel",
+    )
+    if mode == "wcusum":
+        meta.update(
+            controller_name="wcusum",
+            controller_stat="log_surprise_mean",
+            controller_wcusum_warmup_batches=3,
+            controller_wcusum_window=4,
+            controller_wcusum_threshold=0.25,
+            controller_wcusum_kappa=0.25,
+            controller_wcusum_sigma_floor=0.25,
+        )
+    return meta
+
+
+def build_methods(profile: str, markov_q_scales=None) -> Dict[str, Dict]:
     profile_name = str(profile).strip().lower()
     base = dict(
         type="bocpd",
@@ -121,6 +150,28 @@ def build_methods(profile: str) -> Dict[str, Dict]:
         use_discrepancy=False,
         bocpd_use_discrepancy=True,
     )
+    if profile_name == "markov_q_sweep":
+        scales = [float(v) for v in (markov_q_scales or [3e-3, 1e-2, 3e-2])]
+        methods: Dict[str, Dict] = {}
+        for scale in scales:
+            tag = _scale_tag(scale)
+            methods[f"B-BRPC-E-new-k{tag}"] = _markov_exact_meta(base, "restart", scale)
+            methods[f"C-BRPC-E-new-k{tag}"] = _markov_exact_meta(base, "wcusum", scale)
+        return methods
+    if profile_name == "markov_q_plantsim_tuned":
+        scale = float((markov_q_scales or [3e-2])[0])
+        tag = _scale_tag(scale)
+        return {
+            f"B-BRPC-E-new-k{tag}-h800-cd30": dict(
+                _markov_exact_meta(base, "restart", scale),
+                hazard_lambda=800.0,
+                restart_cooldown=30,
+            ),
+            f"C-BRPC-E-new-k{tag}-t100": dict(
+                _markov_exact_meta(base, "wcusum", scale),
+                controller_wcusum_threshold=1.0,
+            ),
+        }
     if profile_name == "cpd_ablation":
         return {
             "B-BRPC-RRA": dict(base, mode="restart"),
@@ -230,6 +281,20 @@ def build_methods(profile: str) -> Dict[str, Dict]:
                 paper_pf_move_logl_std=0.10,
             ),
             "BC": dict(type="bc"),
+        }
+    if profile_name == "wardpf_tuned":
+        return {
+            "DA": dict(
+                type="paper_pf",
+                paper_pf_design_x_points=32,
+                paper_pf_design_theta_points=7,
+                paper_pf_move_theta_std_raw=3.0,
+                paper_pf_move_logl_std=0.10,
+                paper_pf_sigma_obs_var=0.20 ** 2,
+                paper_pf_prior_l_median=1.0,
+                paper_pf_l_min=0.20,
+                paper_pf_l_max=6.0,
+            ),
         }
     if profile_name == "cpd_ablation_plus":
         return {
@@ -823,29 +888,107 @@ def summarize_metrics(result: dict):
 
     n_y = min(len(y_true), len(y_pred), len(y_var))
     if n_y == 0:
+        y_pointwise_rmse = float("nan")
         y_rel_rmse = float("nan")
         y_rel_crps = float("nan")
+        y_pointwise_rel_rmse = float("nan")
+        y_pointwise_rel_crps = float("nan")
     else:
-        denom = _relative_error_denom(y_true[:n_y])
-        rel_sq = ((y_pred[:n_y] - y_true[:n_y]) / denom) ** 2
-        y_rel_rmse = float(np.sqrt(np.mean(rel_sq)))
+        y_true_n = y_true[:n_y]
+        y_pred_n = y_pred[:n_y]
+        y_var_n = y_var[:n_y]
+        err = y_pred_n - y_true_n
+        y_pointwise_rmse = float(np.sqrt(np.mean(err ** 2)))
+        global_y_scale = float(np.sqrt(np.mean(y_true_n ** 2)))
+        global_y_scale = max(global_y_scale, 1e-12)
+
+        denom = _relative_error_denom(y_true_n)
+        rel_sq = (err / denom) ** 2
+        y_pointwise_rel_rmse = float(np.sqrt(np.mean(rel_sq)))
         crps_raw = crps_gaussian(
-            torch.tensor(y_pred[:n_y], dtype=torch.float64),
-            torch.tensor(np.clip(y_var[:n_y], 1e-12, None), dtype=torch.float64),
-            torch.tensor(y_true[:n_y], dtype=torch.float64),
+            torch.tensor(y_pred_n, dtype=torch.float64),
+            torch.tensor(np.clip(y_var_n, 1e-12, None), dtype=torch.float64),
+            torch.tensor(y_true_n, dtype=torch.float64),
         ).detach().cpu().numpy()
-        y_rel_crps = float(np.mean(crps_raw / denom))
+        y_pointwise_rel_crps = float(np.mean(crps_raw / denom))
+        y_rel_rmse = float(y_pointwise_rmse / global_y_scale)
+        y_rel_crps = float(np.mean(crps_raw) / global_y_scale)
 
     return dict(
         theta_rmse=theta_rmse,
         theta_crps=theta_crps,
         y_rmse=y_rmse,
         y_crps=y_crps,
+        y_pointwise_rmse=y_pointwise_rmse,
         y_rel_rmse=y_rel_rmse,
         y_rel_crps=y_rel_crps,
+        y_pointwise_rel_rmse=y_pointwise_rel_rmse,
+        y_pointwise_rel_crps=y_pointwise_rel_crps,
         restart_count=float(restart_hist.sum()) if restart_hist.size > 0 else 0.0,
         runtime_sec=float(result.get("runtime_sec", float("nan"))),
     )
+
+
+def _match_events_forward(gt_batches, det_batches, tol: int = 2) -> Dict[str, float]:
+    gt = [int(v) for v in gt_batches]
+    det = [int(v) for v in det_batches]
+    used = [False] * len(det)
+    tp = 0
+    delays = []
+    for cp in gt:
+        chosen = None
+        for j, d in enumerate(det):
+            if used[j] or d < cp or d - cp > int(tol):
+                continue
+            chosen = j
+            break
+        if chosen is not None:
+            used[chosen] = True
+            tp += 1
+            delays.append(float(det[chosen] - cp))
+    precision = float(tp / max(len(det), 1))
+    recall = float(tp / max(len(gt), 1))
+    f1 = float(2.0 * precision * recall / max(precision + recall, 1e-12))
+    mean_delay = float(np.mean(delays)) if delays else float("nan")
+    return dict(
+        precision_at2=precision,
+        recall_at2=recall,
+        f1_at2=f1,
+        mean_delay_at2=mean_delay,
+    )
+
+
+def _plantsim_event_stats(result: dict, *, mode: int, theta_jump_threshold: float = 4.0) -> Dict[str, float]:
+    if int(mode) not in {1, 2}:
+        return dict(
+            precision_at2=float("nan"),
+            recall_at2=float("nan"),
+            f1_at2=float("nan"),
+            mean_delay_at2=float("nan"),
+            num_true_cp=float("nan"),
+            num_restart=float("nan"),
+        )
+    gt_theta = np.asarray(result.get("gt_theta_hist", []), dtype=float).reshape(-1)
+    restart_hist = np.asarray(result.get("restart_hist", []), dtype=bool).reshape(-1)
+    if gt_theta.size < 2:
+        stats = dict(
+            precision_at2=float("nan"),
+            recall_at2=float("nan"),
+            f1_at2=float("nan"),
+            mean_delay_at2=float("nan"),
+        )
+        stats.update(num_true_cp=0.0, num_restart=float(restart_hist.sum()) if restart_hist.size else 0.0)
+        return stats
+    cp_batches = [
+        int(i + 1)
+        for i, delta in enumerate(np.abs(np.diff(gt_theta)))
+        if float(delta) > float(theta_jump_threshold)
+    ]
+    det_batches = [int(i) for i, flag in enumerate(restart_hist) if bool(flag)]
+    stats = _match_events_forward(cp_batches, det_batches, tol=2)
+    stats.update(num_true_cp=float(len(cp_batches)), num_restart=float(len(det_batches)))
+    return stats
+
 
 def run_plantSim(mode, methods, batch_size, data_dir=None, csv_path=None, seed=None, max_batches=None):
     if data_dir is None and csv_path is None:
@@ -874,6 +1017,8 @@ def run_plantSim(mode, methods, batch_size, data_dir=None, csv_path=None, seed=N
         rmse_hist, comp_rmse_hist = [0], [0]
         y_crps_hist = []
         restart_hist = []
+        restart_mode_hist = []
+        others_hist = []
         y_true_hist, y_pred_hist, y_var_hist = [], [], []
         idx = 0
         batch_size = batch_size
@@ -957,6 +1102,8 @@ def run_plantSim(mode, methods, batch_size, data_dir=None, csv_path=None, seed=N
                     newX, newY, emulator_nn_std, model_cfg, None, prior_sampler,
                     verbose=False,
                 )
+                others_hist.append(rec)
+                restart_mode_hist.append("full" if bool(rec.get("did_restart", False)) else "none")
 
                 dll = rec.get("delta_ll_pair", None)
                 if dll is not None and np.isfinite(dll):
@@ -1100,10 +1247,19 @@ def run_plantSim(mode, methods, batch_size, data_dir=None, csv_path=None, seed=N
                 theta_lo=float(theta_lo_s),
                 theta_hi=float(theta_hi_s),
                 sigma_obs_var=float(meta.get("paper_pf_sigma_obs_var", sigma_eps_s ** 2)),
+                emulator_var=float(meta.get("paper_pf_emulator_var", 1.0)),
+                discrepancy_var=float(meta.get("paper_pf_discrepancy_var", 1.0 / (10.0 / 0.3))),
                 design_x_points=int(meta.get("paper_pf_design_x_points", 32)),
                 design_theta_points=int(meta.get("paper_pf_design_theta_points", 7)),
-                x_domain=[(-3.0, 3.0)] * 5,
-                move_theta_std=float(meta.get("paper_pf_move_theta_std_s", 0.15 / gt.theta_sd)),
+                x_domain=[(-float(meta.get("paper_pf_x_domain_radius", 3.0)), float(meta.get("paper_pf_x_domain_radius", 3.0)))] * 5,
+                prior_l_median=float(meta.get("paper_pf_prior_l_median", 0.30)),
+                prior_l_logsd=float(meta.get("paper_pf_prior_l_logsd", 0.50)),
+                l_min=float(meta.get("paper_pf_l_min", 0.05)),
+                l_max=float(meta.get("paper_pf_l_max", 3.00)),
+                move_theta_std=float(meta.get(
+                    "paper_pf_move_theta_std_s",
+                    float(meta.get("paper_pf_move_theta_std_raw", 0.15)) / gt.theta_sd,
+                )),
                 move_logl_std=float(meta.get("paper_pf_move_logl_std", 0.10)),
                 seed=int(meta.get("seed", seed if seed is not None else 42 + int(mode))),
             )
@@ -1162,6 +1318,11 @@ def run_plantSim(mode, methods, batch_size, data_dir=None, csv_path=None, seed=N
             cfg.bocpd.bocpd_mode = meta["mode"]
             cfg.bocpd.use_restart = True
             cfg.bocpd.restart_impl = meta.get("restart_impl", "debug_260115")
+            cfg.bocpd.hazard_lambda = float(meta.get("hazard_lambda", getattr(cfg.bocpd, "hazard_lambda", 200.0)))
+            cfg.bocpd.hazard_type = str(meta.get("hazard_type", getattr(cfg.bocpd, "hazard_type", "geometric")))
+            cfg.bocpd.restart_margin = float(meta.get("restart_margin", getattr(cfg.bocpd, "restart_margin", 1.0)))
+            cfg.bocpd.restart_cooldown = int(meta.get("restart_cooldown", getattr(cfg.bocpd, "restart_cooldown", 10)))
+            cfg.bocpd.restart_threshold = float(meta.get("restart_threshold", getattr(cfg.bocpd, "restart_threshold", 0.85)))
             cfg.bocpd.controller_name = str(meta.get("controller_name", getattr(cfg.bocpd, "controller_name", "none")))
             cfg.bocpd.controller_stat = str(meta.get("controller_stat", getattr(cfg.bocpd, "controller_stat", "surprise_mean")))
             cfg.bocpd.controller_wcusum_warmup_batches = int(meta.get("controller_wcusum_warmup_batches", getattr(cfg.bocpd, "controller_wcusum_warmup_batches", 3)))
@@ -1200,6 +1361,10 @@ def run_plantSim(mode, methods, batch_size, data_dir=None, csv_path=None, seed=N
             cfg.model.delta_update_mode = str(meta.get("delta_update_mode", getattr(cfg.model, "delta_update_mode", "refit")))
             cfg.model.delta_bpc_obs_noise_mode = str(meta.get("delta_bpc_obs_noise_mode", getattr(cfg.model, "delta_bpc_obs_noise_mode", "kernel")))
             cfg.model.delta_bpc_predict_add_kernel_noise = bool(meta.get("delta_bpc_predict_add_kernel_noise", getattr(cfg.model, "delta_bpc_predict_add_kernel_noise", True)))
+            cfg.model.delta_bpc_markov_enabled = bool(meta.get("delta_bpc_markov_enabled", getattr(cfg.model, "delta_bpc_markov_enabled", True)))
+            cfg.model.delta_bpc_markov_rho = float(meta.get("delta_bpc_markov_rho", getattr(cfg.model, "delta_bpc_markov_rho", 1.0)))
+            cfg.model.delta_bpc_markov_process_noise_scale = float(meta.get("delta_bpc_markov_process_noise_scale", getattr(cfg.model, "delta_bpc_markov_process_noise_scale", 0.0)))
+            cfg.model.delta_bpc_markov_process_noise_type = str(meta.get("delta_bpc_markov_process_noise_type", getattr(cfg.model, "delta_bpc_markov_process_noise_type", "kernel")))
 
             calib = OnlineBayesCalibrator(cfg, emulator, prior_sampler)
             for Xb, yb, thb in tqdm(batches(stream, batch_size, max_batches=max_batches), desc=f"Running {name}"):
@@ -1222,6 +1387,11 @@ def run_plantSim(mode, methods, batch_size, data_dir=None, csv_path=None, seed=N
                 idx += 1
 
                 rec = calib.step_batch(newX, newY, verbose=False)
+                others_hist.append(rec)
+                rm = rec.get("restart_mode", None)
+                if rm is None:
+                    rm = "full" if bool(rec.get("did_restart", False)) else "none"
+                restart_mode_hist.append(str(rm))
 
                 mean_theta_s, var_theta_s, lo_s, hi_s = calib._aggregate_particles(0.9)
                 mean_theta_raw = gt.theta_s_to_raw(mean_theta_s.item())
@@ -1262,6 +1432,8 @@ def run_plantSim(mode, methods, batch_size, data_dir=None, csv_path=None, seed=N
             y_crps_hist=y_crps_hist,
             comp_rmse_hist=comp_rmse_hist,
             restart_hist=restart_hist,
+            restart_mode_hist=restart_mode_hist,
+            others=others_hist,
             restart_count=int(np.asarray(restart_hist, dtype=bool).sum()) if len(restart_hist) > 0 else 0,
             runtime_sec=float(time() - t_start),
             y_true_hist=y_true_hist,
@@ -1282,7 +1454,9 @@ if __name__ == "__main__":
     parser.add_argument("--seeds", type=int, nargs="+", default=None, help="Optional seed sweep; if omitted, runs a single pass")
     parser.add_argument("--batch_size", type=int, default=4, help="Batch size")
     parser.add_argument("--num_particles", type=int, default=1024, help="Number of PF particles for BOCPD/wCUSUM methods")
-    parser.add_argument("--profile", type=str, default="core", choices=["core", "cpd_ablation", "cpd_ablation_plus", "half_exact_ogp", "half_exact_da_bc", "half_exact_damove_bc"], help="Method bundle to run")
+    parser.add_argument("--profile", type=str, default="core", choices=["core", "cpd_ablation", "cpd_ablation_plus", "half_exact_ogp", "half_exact_da_bc", "half_exact_damove_bc", "markov_q_sweep", "markov_q_plantsim_tuned", "wardpf_tuned"], help="Method bundle to run")
+    parser.add_argument("--markov_q_scales", type=float, nargs="*", default=None, help="Kernel-Q scales for --profile markov_q_sweep")
+    parser.add_argument("--event-theta-jump-threshold", type=float, default=4.0, help="PlantSim event threshold in theta minutes for mode 1/2 precision@2 and recall@2")
     parser.add_argument("--max-batches-by-mode", type=str, nargs="*", default=None, help="Optional per-mode batch caps like 1:250 2:100")
     args = parser.parse_args()
 
@@ -1291,7 +1465,7 @@ if __name__ == "__main__":
 
     init_pipeline()
 
-    methods = build_methods(args.profile)
+    methods = build_methods(args.profile, markov_q_scales=args.markov_q_scales)
     max_batches_by_mode = _parse_max_batches_by_mode(args.max_batches_by_mode)
     for meta in methods.values():
         meta.setdefault("num_particles", int(args.num_particles))
@@ -1325,6 +1499,11 @@ if __name__ == "__main__":
                 print("=" * 70)
                 for name, result in results.items():
                     metrics = summarize_metrics(result)
+                    event_metrics = _plantsim_event_stats(
+                        result,
+                        mode=int(mode),
+                        theta_jump_threshold=float(args.event_theta_jump_threshold),
+                    )
                     summary_rows.append(dict(
                         seed=(None if seed is None else int(seed)),
                         mode=int(mode),
@@ -1337,9 +1516,18 @@ if __name__ == "__main__":
                         theta_crps=float(metrics["theta_crps"]),
                         y_rmse=float(metrics["y_rmse"]),
                         y_crps=float(metrics["y_crps"]),
+                        y_pointwise_rmse=float(metrics["y_pointwise_rmse"]),
                         y_rel_rmse=float(metrics["y_rel_rmse"]),
                         y_rel_crps=float(metrics["y_rel_crps"]),
+                        y_pointwise_rel_rmse=float(metrics["y_pointwise_rel_rmse"]),
+                        y_pointwise_rel_crps=float(metrics["y_pointwise_rel_crps"]),
                         restart_count=float(metrics["restart_count"]),
+                        precision_at2=float(event_metrics["precision_at2"]),
+                        recall_at2=float(event_metrics["recall_at2"]),
+                        f1_at2=float(event_metrics["f1_at2"]),
+                        mean_delay_at2=float(event_metrics["mean_delay_at2"]),
+                        num_true_cp=float(event_metrics["num_true_cp"]),
+                        num_restart=float(event_metrics["num_restart"]),
                         runtime_sec=float(metrics["runtime_sec"]),
                     ))
                     print(
@@ -1348,8 +1536,10 @@ if __name__ == "__main__":
                         f"theta_crps={metrics['theta_crps']:.6f}, "
                         f"y_rmse={metrics['y_rmse']:.6f}, "
                         f"y_crps={metrics['y_crps']:.6f}, "
+                        f"y_pointwise_rmse={metrics['y_pointwise_rmse']:.6f}, "
                         f"y_rel_rmse={metrics['y_rel_rmse']:.6f}, "
                         f"y_rel_crps={metrics['y_rel_crps']:.6f}, "
+                        f"y_pointwise_rel_rmse={metrics['y_pointwise_rel_rmse']:.6f}, "
                         f"restart_count={metrics['restart_count']:.0f}, "
                         f"runtime_sec={metrics['runtime_sec']:.2f}"
                     )
@@ -1397,11 +1587,37 @@ if __name__ == "__main__":
 
             df_summary = pd.DataFrame(summary_rows)
             group_cols = ["mode", "batch_size", "num_particles", "profile", "max_batches", "method"]
-            agg_cols = ["theta_rmse", "theta_crps", "y_rmse", "y_crps", "y_rel_rmse", "y_rel_crps", "restart_count", "runtime_sec"]
-            df_mean = df_summary.groupby(group_cols, as_index=False)[agg_cols].mean()
+            agg_cols = [
+                "theta_rmse",
+                "theta_crps",
+                "y_rmse",
+                "y_crps",
+                "y_pointwise_rmse",
+                "y_rel_rmse",
+                "y_rel_crps",
+                "y_pointwise_rel_rmse",
+                "y_pointwise_rel_crps",
+                "restart_count",
+                "precision_at2",
+                "recall_at2",
+                "f1_at2",
+                "mean_delay_at2",
+                "num_true_cp",
+                "num_restart",
+                "runtime_sec",
+            ]
+            df_mean = df_summary.groupby(group_cols, as_index=False, dropna=False)[agg_cols].mean()
             summary_csv = os.path.join(out_dir, "plant_method_mode_summary.csv")
             df_mean.to_csv(summary_csv, index=False)
             print(f"Saved aggregated summary CSV to {summary_csv}")
+            df_mean_std = df_summary.groupby(group_cols, as_index=False, dropna=False)[agg_cols].agg(["mean", "std"])
+            df_mean_std.columns = [
+                col[0] if col[1] == "" else f"{col[0]}_{col[1]}"
+                for col in df_mean_std.columns.to_flat_index()
+            ]
+            summary_mean_std_csv = os.path.join(out_dir, "plant_method_mode_summary_mean_std.csv")
+            df_mean_std.to_csv(summary_mean_std_csv, index=False)
+            print(f"Saved mean/std aggregated summary CSV to {summary_mean_std_csv}")
         else:
             summary_csv = os.path.join(out_dir, "plant_method_mode_summary.csv")
             with open(summary_csv, "w", newline="", encoding="utf-8") as f:

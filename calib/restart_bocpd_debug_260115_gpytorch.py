@@ -221,6 +221,27 @@ class BOCPD:
     def _delta_bpc_predict_add_kernel_noise(self, model_cfg: ModelConfig) -> bool:
         return bool(getattr(model_cfg, "delta_bpc_predict_add_kernel_noise", True))
 
+    def _delta_bpc_markov_enabled(self, model_cfg: ModelConfig) -> bool:
+        return bool(getattr(model_cfg, "delta_bpc_markov_enabled", True))
+
+    def _delta_bpc_markov_rho(self, model_cfg: ModelConfig) -> float:
+        return float(getattr(model_cfg, "delta_bpc_markov_rho", 1.0))
+
+    def _delta_bpc_markov_process_noise_scale(self, model_cfg: ModelConfig) -> float:
+        return max(float(getattr(model_cfg, "delta_bpc_markov_process_noise_scale", 1e-5)), 0.0)
+
+    def _delta_bpc_markov_process_noise_type(self, model_cfg: ModelConfig) -> str:
+        mode = str(getattr(model_cfg, "delta_bpc_markov_process_noise_type", "identity")).lower()
+        return mode if mode in {"identity", "kernel"} else "identity"
+
+    def _delta_bpc_markov_kwargs(self, model_cfg: ModelConfig) -> Dict[str, Any]:
+        return dict(
+            markov_enabled=self._delta_bpc_markov_enabled(model_cfg),
+            markov_rho=self._delta_bpc_markov_rho(model_cfg),
+            markov_process_noise_scale=self._delta_bpc_markov_process_noise_scale(model_cfg),
+            markov_process_noise_type=self._delta_bpc_markov_process_noise_type(model_cfg),
+        )
+
     def _delta_inducing_num_points(self, model_cfg: ModelConfig) -> int:
         return max(int(getattr(model_cfg, "delta_inducing_num_points", 20)), 1)
 
@@ -442,6 +463,7 @@ class BOCPD:
             lambda_delta=self._delta_bpc_lambda(model_cfg),
             obs_noise_var=self._delta_bpc_obs_noise_var(model_cfg),
             add_kernel_noise_to_predict=self._delta_bpc_predict_add_kernel_noise(model_cfg),
+            **self._delta_bpc_markov_kwargs(model_cfg),
         )
 
     def _build_shared_proxy_bpc_state(
@@ -502,6 +524,7 @@ class BOCPD:
             lambda_delta=self._delta_bpc_lambda(model_cfg),
             obs_noise_var=self._delta_bpc_obs_noise_var(model_cfg),
             add_kernel_noise_to_predict=self._delta_bpc_predict_add_kernel_noise(model_cfg),
+            **self._delta_bpc_markov_kwargs(model_cfg),
         )
 
     def _build_shared_inducing_state(

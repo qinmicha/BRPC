@@ -29,7 +29,7 @@ class ParticleFilter:
         return cls(ParticleSet(theta=theta, logw=logw), pf_config, device, dtype)
 
     def _maybe_move(self, emulator: Emulator, delta_state: OnlineGPState, x_t: torch.Tensor, y_t: torch.Tensor,
-                    rho: float, sigma_eps: float) -> None:
+                    rho: float, sigma_eps: float, use_discrepancy: bool = True) -> None:
         move = self.config.move_strategy
         if move == "none":
             return
@@ -40,7 +40,8 @@ class ParticleFilter:
             self.particles.theta = liu_west_move(self.particles.theta, w, self.config.liu_west_a, self.config.liu_west_h2)
         elif move == "laplace":
             info = loglik_and_grads(y_t, x_t, self.particles, emulator, delta_state, rho, sigma_eps, 
-                                need_grads=True, need_hessian=True, hessian_mode="fisher")
+                                need_grads=True, need_hessian=True, hessian_mode="fisher",
+                                use_discrepancy=use_discrepancy)
             grad = info["grad"]  # [N, dÎ¸]
             hess = info["hess"]  # [N, dÎ¸, dÎ¸] - per-particle Hessian
             self.particles.theta = laplace_proposal(self.particles.theta, grad, hess, 
@@ -48,7 +49,17 @@ class ParticleFilter:
         elif move == "pmcmc":
             def logpost(th: torch.Tensor) -> torch.Tensor:
                 ps = ParticleSet(theta=th, logw=torch.zeros(th.shape[0], dtype=self.dtype, device=self.device))
-                ll = loglik_and_grads(y_t, x_t, ps, emulator, delta_state, rho, sigma_eps, need_grads=False)["loglik"]
+                ll = loglik_and_grads(
+                    y_t,
+                    x_t,
+                    ps,
+                    emulator,
+                    delta_state,
+                    rho,
+                    sigma_eps,
+                    need_grads=False,
+                    use_discrepancy=use_discrepancy,
+                )["loglik"]
                 return ll  # flat prior
             self.particles.theta = pmcmc_move(self.particles.theta, logpost, steps=self.config.pmcmc_steps, proposal_scale=self.config.random_walk_scale)
 
@@ -81,7 +92,7 @@ class ParticleFilter:
             resampled = True
             ancestor_indices = idx.detach().clone()
             # Optional: move step to rejuvenate diversity
-            self._maybe_move(emulator, delta_state, x_t, y_t, rho, sigma_eps)
+            self._maybe_move(emulator, delta_state, x_t, y_t, rho, sigma_eps, use_discrepancy=use_discrepancy)
         # Return diagnostics
         return {
             "log_evidence": float(logmix),
@@ -125,7 +136,7 @@ class ParticleFilter:
             ancestor_indices = idx.detach().clone()
             resampled = True
             # æ‰¹é‡ç§»åŠ¨æ­¥éª¤
-            self._maybe_move_batch(emulator, delta_state, X_batch, Y_batch, rho, sigma_eps)
+            self._maybe_move_batch(emulator, delta_state, X_batch, Y_batch, rho, sigma_eps, use_discrepancy=use_discrepancy)
         
         return {
             "log_evidence": float(logmix),
@@ -138,7 +149,7 @@ class ParticleFilter:
 
     def _maybe_move_batch(self, emulator: Emulator, delta_state: OnlineGPState, 
                         X_batch: torch.Tensor, Y_batch: torch.Tensor,
-                        rho: float, sigma_eps: float) -> None:
+                        rho: float, sigma_eps: float, use_discrepancy: bool = True) -> None:
         """æ‰¹é‡ç§»åŠ¨ç­–ç•¥"""
         move = self.config.move_strategy
         if move == "none":
@@ -156,7 +167,8 @@ class ParticleFilter:
             self.particles.theta = liu_west_move(self.particles.theta, w, self.config.liu_west_a, self.config.liu_west_h2)
         elif move == "laplace":
             info = loglik_and_grads(Y_batch, X_batch, self.particles, emulator, delta_state, rho, sigma_eps, 
-                                need_grads=True, need_hessian=True, hessian_mode="fisher")
+                                need_grads=True, need_hessian=True, hessian_mode="fisher",
+                                use_discrepancy=use_discrepancy)
             grad = info["grad"]  # [N, dÎ¸]
             hess = info["hess"]  # [N, dÎ¸, dÎ¸] - per-particle Hessian
             self.particles.theta = laplace_proposal(self.particles.theta, grad, hess, 
@@ -164,6 +176,16 @@ class ParticleFilter:
         elif move == "pmcmc":
             def logpost(th: torch.Tensor) -> torch.Tensor:
                 ps = ParticleSet(theta=th, logw=torch.zeros(th.shape[0], dtype=self.dtype, device=self.device))
-                ll = loglik_and_grads(Y_batch, X_batch, ps, emulator, delta_state, rho, sigma_eps, need_grads=False)["loglik"]
+                ll = loglik_and_grads(
+                    Y_batch,
+                    X_batch,
+                    ps,
+                    emulator,
+                    delta_state,
+                    rho,
+                    sigma_eps,
+                    need_grads=False,
+                    use_discrepancy=use_discrepancy,
+                )["loglik"]
                 return ll  # flat prior
             self.particles.theta = pmcmc_move(self.particles.theta, logpost, steps=self.config.pmcmc_steps, proposal_scale=self.config.random_walk_scale)

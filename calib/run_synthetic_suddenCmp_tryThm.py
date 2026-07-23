@@ -658,6 +658,12 @@ def run_one_sudden(
 
     for name, meta in methods.items():
         print(f"  -> {name}")
+        # Pair method comparisons on the same particle initialization and
+        # stochastic resampling stream; the data stream uses its own RNG.
+        torch.manual_seed(int(seed))
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(int(seed))
+        np.random.seed(int(seed))
         t0 = time()
 
         theta_hist: List[float] = []
@@ -1051,6 +1057,10 @@ def run_one_sudden(
             cfg.model.delta_bpc_lambda = float(meta.get("delta_bpc_lambda", cfg.model.delta_bpc_lambda))
             cfg.model.delta_bpc_obs_noise_mode = str(meta.get("delta_bpc_obs_noise_mode", "kernel"))
             cfg.model.delta_bpc_predict_add_kernel_noise = bool(meta.get("delta_bpc_predict_add_kernel_noise", True))
+            cfg.model.delta_bpc_markov_enabled = bool(meta.get("delta_bpc_markov_enabled", cfg.model.delta_bpc_markov_enabled))
+            cfg.model.delta_bpc_markov_rho = float(meta.get("delta_bpc_markov_rho", cfg.model.delta_bpc_markov_rho))
+            cfg.model.delta_bpc_markov_process_noise_scale = float(meta.get("delta_bpc_markov_process_noise_scale", cfg.model.delta_bpc_markov_process_noise_scale))
+            cfg.model.delta_bpc_markov_process_noise_type = str(meta.get("delta_bpc_markov_process_noise_type", cfg.model.delta_bpc_markov_process_noise_type))
 
             emulator = DeterministicSimulator(
                 func=computer_model_config2_torch,
