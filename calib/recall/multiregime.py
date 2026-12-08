@@ -25,6 +25,15 @@ def eta(x: np.ndarray, phi) -> np.ndarray:
     return a1 * x * np.cos(a2 * x) + a3 * x
 
 
+def truth(x: np.ndarray, phi, th: float, lam: float = 1.0) -> np.ndarray:
+    """Noiseless curve of a batch: eta(x; phi), or its lam-scaled discrepancy version (see MRConfig.lam)."""
+    f = eta(x, phi)
+    if lam == 1.0:
+        return f
+    ys = np.sin(5.0 * th * x) + 5.0 * x
+    return ys + lam * (f - ys)
+
+
 def theta_star(phi) -> float:
     f = eta(XG, phi)
     return float(THG[((_YSIM_G - f[None, :]) ** 2).mean(1).argmin()])
@@ -51,6 +60,12 @@ class MRConfig:
     drift: float = 0.0
     drift_lo: float = 4.7
     drift_hi: float = 9.8
+    # opt-in discrepancy strength (1 = off, the stream is then unchanged): the noiseless curve of every batch becomes
+    #   f_lam(x) = y_sim(x, theta*) + lam * (eta(x; phi) - y_sim(x, theta*)),
+    # with theta* the batch's own full-interval L2 projection.  lam = 0: the simulator is correct at theta*.
+    # For 0 <= lam <= 1 theta* stays the L2 projection of f_lam.  Regime order, lengths, designs and noise
+    # draws do not depend on lam.
+    lam: float = 1.0
 
 
 @dataclass
@@ -193,7 +208,7 @@ def make_stream(seed: int, cfg: MRConfig) -> Stream:
                     lo, hi = c, c + 0.5
             x = lo + (hi - lo) * (np.arange(N) + rng_d.random(N)) / N
             rng_d.shuffle(x)
-            f = eta(x, phi)
+            f = truth(x, phi, th_cache[key], cfg.lam)
             y = f + SIGMA * rng_d.standard_normal(N)
             batches.append(dict(x=x, y=y, f=f, seg=k, reg=reg, phase=s, phi=phi, th=th_cache[key],
                                 N=N, lo=lo, hi=hi, n_in_seg=j + 1))
@@ -202,7 +217,7 @@ def make_stream(seed: int, cfg: MRConfig) -> Stream:
             t += 1
     mc = [_mean_curve(r) for r in regs]
     D = np.array([[_l2(a, b) for b in mc] for a in mc])
-    f_grid = np.array([eta(GRID, b["phi"]) for b in batches])
+    f_grid = np.array([truth(GRID, b["phi"], b["th"], cfg.lam) for b in batches])
     return Stream(cfg=cfg, seed=seed, regimes=regs, structured=structured, successor=successor,
                   segments=segments, batches=batches, regime_dist=D, f_grid=f_grid)
 

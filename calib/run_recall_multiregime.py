@@ -349,6 +349,8 @@ DRIFT_RATE = 2.5      # profile p2s2d: a2 shift of every regime per 1000 batches
 
 def job_key(j: Dict) -> str:
     drift = f"_drift{j['drift']}" if j.get("drift") else ""      # only streams with drift carry it in the name
+    if j.get("lam") is not None:                                  # only jobs run with --lam carry it in the name
+        drift += f"_lam{j['lam']:g}"
     return (f"s{j['seed']}_{j['phase']}_{j['design']}_sig{j['sigma_eps']}_K{j['K']}_rho{j['rho_s']}_"
             f"{j['tau_source']}_d{j['delay']}{drift}_{j['local']}")
 
@@ -417,7 +419,8 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
         sys.stdout = devnull      # repository code prints a lot
         try:
             st = make_stream(j["seed"], MRConfig(K=j["K"], rho_s=j["rho_s"], phase_mode=j["phase"], design=j["design"],
-                                                 n_segments=j["n_segments"], drift=float(j.get("drift", 0.0))))
+                                                 n_segments=j["n_segments"], drift=float(j.get("drift", 0.0)),
+                                                 lam=float(j["lam"]) if j.get("lam") is not None else 1.0))
             tau_src = j["tau_source"] if j["delay"] == 0 else f"delayed{j['delay']}"
             pc = PassConfig(local_method=j["local"], sigma_eps=j["sigma_eps"], tau_source=tau_src, delay=j["delay"],
                             share_learners=bool(j.get("share_learners", True)), intervals=bool(j.get("intervals", False)))
@@ -428,6 +431,8 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
         fac = dict(phase=j["phase"], design=j["design"], rho_s=j["rho_s"], K=j["K"], delay=j["delay"])
         if j.get("drift"):
             fac["drift"] = j["drift"]
+        if j.get("lam") is not None:
+            fac["lam"] = j["lam"]
         for sub, data in (("raw", rows), ("retr", retr), ("labels", labs)):
             (od / sub).mkdir(parents=True, exist_ok=True)
             df = pd.DataFrame(data)
@@ -503,6 +508,8 @@ def main(argv=None):
                     help="use the repository's gpytorch hyperparameter fit instead of the equivalent fast fit")
     ap.add_argument("--no_share_learners", action="store_true",
                     help="give every head its own recalled learner even when two heads search identically")
+    ap.add_argument("--lam", type=float, default=None,
+                    help="discrepancy strength of the streams (MRConfig.lam, 0 <= lam <= 1); default: not set, original streams")
     ap.add_argument("--allow_config_change", action="store_true",
                     help="resume into a folder whose manifest has a different configuration (changed jobs are redone)")
     a = ap.parse_args(argv)
@@ -515,6 +522,8 @@ def main(argv=None):
     for j in jobs:
         j["fast_fit"] = not a.no_fast_fit
         j["share_learners"] = not a.no_share_learners
+        if a.lam is not None:
+            j["lam"] = float(a.lam)
     # B- passes are the slowest; start them first
     jobs.sort(key=lambda j: (j["tau_source"] != "bocpd", not j["heads"]))
     if a.limit:
@@ -524,6 +533,8 @@ def main(argv=None):
     man_path = Path(out_dir) / "profile.json"
     config = json.loads(json.dumps(dict(profile=a.profile, tuned=tuned, seeds=a.seeds, limit=a.limit,
                                         fast_fit=not a.no_fast_fit, share_learners=not a.no_share_learners)))
+    if a.lam is not None:
+        config["lam"] = float(a.lam)
     launch = dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), argv=sys.argv, workers=a.workers, git=_git_state())
     manifest = dict(config, n_jobs=len(jobs), job_keys=[job_key(j) for j in jobs], launches=[launch])
     if man_path.exists():

@@ -124,6 +124,8 @@ class Tracker:
     def __init__(self, st: Stream):
         self.st = st
         self.reg_of_batch = np.array([b["reg"] for b in st.batches])
+        self.th_star = np.array([b["th"] for b in st.batches])     # evaluation only
+        self.thbar: List[float] = []         # posterior mean theta of every archived checkpoint (evaluation only)
         self.completed: List[tuple] = []     # (start, end) inclusive
         self.tau = 0
 
@@ -407,6 +409,7 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
             audit["tag_changed"] += 1
         restart = bool(info.get("did_restart", False)) and t > 0
         archive.append(snapshot(cal.bocpd.experts[anchor_index(cal)]))
+        tr.thbar.append(float((torch.exp(archive[-1].logw.double()) * archive[-1].theta.double()).sum()))
         timing["local"] += time.time() - s0
         if restart:
             s, e = tr.tau, t - 1
@@ -691,6 +694,26 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                                          sel_age=float(qsel @ (tr.tau - ents_sel)) if ents_sel.size else float("nan"),
                                          reg=int(cur_reg), pred_type=seg["pred_type"],
                                          seg_true_start=int(seg["tau"]), revisit=int(seg["revisit"])))
+            # evaluation only (true theta*): how good is the theta held by the archive?  err(a) = |posterior mean theta
+            # of the checkpoint that entrance a would contribute (after n batches of its segment) - theta* of batch t|
+            thb = np.asarray(tr.thbar)
+            ck_err = np.abs(thb[ents + n - 1] - tr.th_star[t])
+            same = ent_true_reg == cur_reg
+            loc_err = float(abs(thb[t] - tr.th_star[t]))
+            ends = np.array([abs(thb[e] - tr.th_star[t]) for (s, e) in tr.completed if tr.true_label(s, e) == cur_reg])
+            nan = float("nan")
+            h.retrieval_rows[-1].update(
+                th_loc_err=loc_err,                                           # local learner after batch t
+                th_sel_err=float(qsel @ ck_err[sel_pos]) if ents_sel.size else nan,      # pooled checkpoints, q-weighted
+                th_selmean_err=float(abs(qsel @ thb[ents_sel + n - 1] - tr.th_star[t])) if ents_sel.size else nan,
+                th_sel_best=float(ck_err[sel_pos].min()) if ents_sel.size else nan,
+                th_all_err=float(ck_err.mean()), th_best_err=float(ck_err.min()),        # all available entrances
+                th_better=float((ck_err < loc_err).mean()),                   # share of them better than local
+                th_reg_err=float(ck_err[same].mean()) if same.any() else nan,            # entrances of the true regime
+                th_reg_best=float(ck_err[same].min()) if same.any() else nan,
+                th_reg_better=float((ck_err[same] < loc_err).mean()) if same.any() else nan,
+                th_regend_err=float(ends.mean()) if ends.size else nan,       # last checkpoint of earlier visits
+                th_regend_best=float(ends.min()) if ends.size else nan)
             h.last_q = (ents_sel, qsel)
         else:
             ents_sel, qsel = ents[:0], np.zeros(0)
