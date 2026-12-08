@@ -1,0 +1,433 @@
+"""One pass over a MultiRegime stream: one repository (local) learner + several SR heads.
+
+Per batch t (all methods see the same stream):
+  1. freeze every forecasting state on X_t only (local calibrator, each head's recalled learner);
+  2. score the frozen forecasts on Y_t;
+  3. step the local learner (repository code); a restart (detected or oracle) opens a new
+     segment at tau = t; snapshot the anchor expert into the archive as checkpoint t;
+  4. step each head: search phase (n <= m) retrieves, re-initialises the recalled learner
+     from checkpoints and assimilates B_t; after the decision the recalled learner continues.
+
+The local learner never sees anything a head does (private torch RNG stream per head), so
+each SR head with recall switched off reproduces the local baseline exactly.
+"""
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass, field, asdict
+from typing import Dict, List, Optional, Sequence
+
+import numpy as np
+import torch
+from scipy.stats import rankdata
+
+from .fingerprint import FPConfig, fingerprints
+from .learner import Checkpoint, DeltaKw, RecalledLearner, TorchRNG, snapshot
+from .local import anchor_index, build_calibrator
+from .multiregime import GRID_H, Stream
+from .predictive import Frozen, VecSimulator, finish, freeze_calibrator, freeze_expert, mix, mix_stats, score, stats
+
+
+@dataclass
+class HeadSpec:
+    name: str
+    eps: float = 0.2
+    beta: float = 30.0
+    m: int = 4
+    window: str = "W0"          # W0 | W1 | W2
+    prior: str = "none"         # none | oracle | est   (W3 transition-count prior)
+    gamma: float = 1.0
+    kappa: float = 1.0
+    mix: str = "M0"             # M0 | M1 | M1T | M2
+    alpha: float = 0.05
+    eta: float = 1.0            # tempering of p_pre in the M1T weight update
+    pi_start: str = "half"      # half | dist
+    init: str = "PART"
+    max_ent: int = 32           # keep at most this many top-weight entrances in the pool
+    q_floor: float = 1e-4       # drop entrances with q below this (then renormalise)
+    disabled: bool = False      # sanity check: Q_t always empty
+
+
+def window_offsets(window: str, n: int, m: int) -> List[int]:
+    if window == "W0":
+        return list(range(0, n))
+    if window == "W1":
+        return list(range(-n, n))
+    if window == "W2":
+        return list(range(n - m, n)) if n < m else list(range(0, n))
+    raise ValueError(window)
+
+
+class Tracker:
+    """Segments as seen by the local learner's controller (oracle or detected)."""
+
+    def __init__(self, st: Stream):
+        self.st = st
+        self.reg_of_batch = np.array([b["reg"] for b in st.batches])
+        self.completed: List[tuple] = []     # (start, end) inclusive
+        self.tau = 0
+
+    def true_label(self, s: int, e: int) -> int:
+        return int(np.bincount(self.reg_of_batch[s:e + 1]).argmax())
+
+    def entrances(self, m: int, tau: int, min_r: int, n: int) -> np.ndarray:
+        out = []
+        for (s, e) in self.completed:
+            hi = min(e - m + 1, tau + min_r - max(m, n))   # a + max(m, n) - 1 < tau + min_r
+            lo = max(s, -min_r)
+            if hi >= lo:
+                out.append(np.arange(lo, hi + 1))
+        return np.concatenate(out) if out else np.zeros(0, int)
+
+    def seg_index_of(self, a: np.ndarray) -> np.ndarray:
+        starts = np.array([s for s, _ in self.completed])
+        return np.searchsorted(starts, a, side="right") - 1
+
+
+def retrieval_key(sp: HeadSpec) -> tuple:
+    """Everything that determines the search and the recalled learner (not the mixing rule)."""
+    return (sp.eps, sp.beta, sp.m, sp.window, sp.prior, sp.gamma, sp.kappa, sp.init, sp.max_ent, sp.q_floor, sp.disabled)
+
+
+class Head:
+    """One SR variant.  Heads with the same retrieval_key share one search and one recalled learner:
+    the first such head (the leader) owns them, the others (followers) only keep their own mixture
+    weights.  The recalled learner does not depend on the mixing rule, so this is the same computation
+    done once, and M0/M1/M1T/M2 are then compared on the same recalled learner."""
+
+    def __init__(self, spec: HeadSpec, rng_seed: int, leader: Optional["Head"] = None):
+        self.spec = spec
+        self.leader = leader
+        self.rng = TorchRNG(rng_seed)
+        self.est_labels: List[int] = []
+        self.identity: Dict[int, int] = {}
+        self.n_labels = 0
+        self.learner: Optional[RecalledLearner] = None
+        self.reset_segment()
+        self.retrieval_rows: List[dict] = []
+        self.label_rows: List[dict] = []
+
+    def reset_segment(self):
+        self.learner = None
+        self.decided = False
+        self.use_recall = False
+        self.cur_label = None
+        self.last_q = None          # (entrances, q) at the last retrieval
+        self.pi = None
+        self.hist_scores = {"local": [], "rec": []}
+        self.fr_rec = None
+        self._fc = None             # per-batch forecast cache of the recalled learner (leaders only)
+        self.search_hit_t = -1      # last batch at which the search phase produced a recalled learner
+        self.last_dmin = float("nan")
+
+    # ------------------------------------------------------------- labels / prior
+    def seg_labels(self, tr: Tracker) -> List[int]:
+        if self.spec.prior == "oracle":
+            return [tr.true_label(s, e) for s, e in tr.completed]
+        return list(self.est_labels)
+
+    def log_prior(self, labs_seq: List[int], ents_lab: np.ndarray) -> np.ndarray:
+        if not labs_seq:
+            return np.zeros(len(ents_lab))
+        prev = labs_seq[-1]
+        L = len(set(labs_seq))
+        g = self.spec.gamma
+        cnt: Dict[int, int] = {}
+        for a, b in zip(labs_seq[:-1], labs_seq[1:]):
+            if a == prev and b != a:
+                cnt[b] = cnt.get(b, 0) + 1
+        tot = sum(cnt.values())
+        den = tot + max(L - 1, 1) * g
+        p = np.array([(cnt.get(int(j), 0) + g) / den for j in ents_lab])
+        return np.log(p)
+
+    def close_segment(self, tr: Tracker, s: int, e: int):
+        """Called when the segment [s, e] completes; assigns its estimated label."""
+        if self.leader is not None:      # labels and retrieval live in the leader
+            self.reset_segment()
+            return
+        lab = None
+        if self.decided and self.use_recall and self.cur_label is not None:
+            lab = self.cur_label
+        elif not self.decided and self.last_q is not None and len(self.last_q[0]) > 0:
+            lab = self._label_from_q(tr, *self.last_q)
+        if lab is None:
+            lab = self.n_labels
+            self.n_labels += 1
+            self.identity[lab] = tr.true_label(s, e)
+        self.est_labels.append(int(lab))
+        self.label_rows.append(dict(head=self.spec.name, seg_start=s, seg_end=e, est_label=int(lab),
+                                    true_reg=tr.true_label(s, e), correct=int(self.identity.get(lab, -1) == tr.true_label(s, e))))
+        self.reset_segment()
+
+    def _label_from_q(self, tr: Tracker, ents, q) -> int:
+        labs = np.array(self.est_labels)[tr.seg_index_of(ents)]
+        acc: Dict[int, float] = {}
+        for l, w in zip(labs, q):
+            acc[int(l)] = acc.get(int(l), 0.0) + float(w)
+        return max(sorted(acc), key=lambda k: acc[k])
+
+
+@dataclass
+class PassConfig:
+    local_method: str = "PS-Oracle-BRPC-F"
+    sigma_eps: float = 0.05
+    num_particles: int = 1024
+    tau_source: str = "oracle"     # oracle | detected | delayedK
+    delay: int = 0
+    max_batches: Optional[int] = None
+    match_tol: float = 0.05
+    fp: FPConfig = field(default_factory=FPConfig)
+    share_learners: bool = True    # heads with the same retrieval_key share one recalled learner
+
+
+def run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: int, verbose: bool = False):
+    torch.manual_seed(int(seed))
+    np.random.seed(int(seed))
+    emu = VecSimulator()
+    T = len(st.batches) if pc.max_batches is None else min(pc.max_batches, len(st.batches))
+    true_taus = [s["tau"] for s in st.segments if s["tau"] > 0]
+    restart_batches = [min(t + pc.delay, T) for t in true_taus] if "Oracle" in pc.local_method else None
+    cal, cfg = build_calibrator(pc.local_method, emu, pc.sigma_eps, pc.num_particles, restart_batches)
+    rho = cfg.model.rho
+    kw = DeltaKw(rho=rho, num_support=cfg.model.delta_inducing_num_points, lambda_delta=cfg.model.delta_bpc_lambda,
+                 obs_noise_var=pc.sigma_eps ** 2, markov_enabled=cfg.model.delta_bpc_markov_enabled,
+                 markov_rho=cfg.model.delta_bpc_markov_rho,
+                 markov_process_noise_scale=cfg.model.delta_bpc_markov_process_noise_scale,
+                 markov_process_noise_type=cfg.model.delta_bpc_markov_process_noise_type)
+    t0 = time.time()
+    mu = fingerprints(st.batches[:T], pc.fp)
+    t_fp = time.time() - t0
+    fgrid = st.f_grid[:T]
+    tr = Tracker(st)
+    archive: List[Checkpoint] = []
+    heads: List[Head] = []
+    leaders: Dict[tuple, Head] = {}
+    for i, hs in enumerate(heads_spec):
+        k = retrieval_key(hs)
+        lead = leaders.get(k) if pc.share_learners else None
+        hd = Head(hs, rng_seed=seed * 1000 + 17 + i, leader=lead)
+        if lead is None:
+            leaders[k] = hd
+        heads.append(hd)
+    rows: List[dict] = []
+    audit = dict(n_scored=0, tag_changed=0)
+    timing = dict(fp=t_fp, local=0.0, freeze=0.0, heads=0.0)
+    seg_of_batch = [b["seg"] for b in st.batches]
+
+    for t in range(T):
+        b = st.batches[t]
+        X = torch.tensor(b["x"], dtype=torch.float64)[:, None]
+        Y = torch.tensor(b["y"], dtype=torch.float64)
+        F = torch.tensor(b["f"], dtype=torch.float64)
+        seg = st.segments[b["seg"]]
+        base = dict(seed=seed, t=t, seg=b["seg"], n_true=b["n_in_seg"], seg_len=seg["len"], reg=b["reg"],
+                    prev_reg=seg["prev_reg"], pred_type=seg["pred_type"], revisit=int(seg["revisit"]),
+                    confusable=int(st.regimes[b["reg"]].confusable_with >= 0), struct_hit=int(seg["struct_hit"]),
+                    N=b["N"], theta_star=b["th"], n_det=t - tr.tau + 1, tau_source=pc.tau_source,
+                    local=pc.local_method, sigma_eps=pc.sigma_eps)
+        # ---------------- 1-2. freeze on X_t, then score on Y_t
+        if t > 0:
+            s0 = time.time()
+            fr_loc = freeze_calibrator(cal, X, emu, rho, pc.sigma_eps)
+            ai = anchor_index(cal)
+            fr_loc._stats = stats(fr_loc, Y)          # shared by every head at this batch
+            sc = finish(fr_loc._stats, Y, F)
+            rows.append(dict(base, method=pc.local_method, recall_on=0, **sc))
+            timing["freeze"] += time.time() - s0
+            s0 = time.time()
+            for h in heads:
+                rows.append(dict(base, method=h.spec.name, **head_forecast(h, cal, fr_loc, ai, X, Y, F, emu, rho, pc.sigma_eps, sc)))
+            timing["heads"] += time.time() - s0
+            audit["n_scored"] += 1
+        # ---------------- 3. local step
+        s0 = time.time()
+        tag_before = sum(float(e.pf.particles.theta.sum()) + float(e.pf.particles.logw.sum()) for e in cal.bocpd.experts) if t > 0 else None
+        info = cal.step_batch(X, Y)
+        tag_after = sum(float(e.pf.particles.theta.sum()) + float(e.pf.particles.logw.sum()) for e in cal.bocpd.experts)
+        if tag_before is not None and tag_before != tag_after:
+            audit["tag_changed"] += 1
+        restart = bool(info.get("did_restart", False)) and t > 0
+        archive.append(snapshot(cal.bocpd.experts[anchor_index(cal)]))
+        timing["local"] += time.time() - s0
+        if restart:
+            s, e = tr.tau, t - 1
+            tr.completed.append((s, e))
+            for h in heads:
+                h.close_segment(tr, s, e)
+            tr.tau = t
+        # ---------------- 4. heads
+        s0 = time.time()
+        n = t - tr.tau + 1
+        for h in heads:
+            head_step(h, tr, t, n, X, Y, mu, fgrid, archive, cal, emu, rho, pc, kw, seg_of_batch)
+        timing["heads"] += time.time() - s0
+        if verbose and t % 100 == 0:
+            print(f"  t={t} segs={len(tr.completed)} local={timing['local']:.0f}s heads={timing['heads']:.0f}s", flush=True)
+
+    mem = sum(c.nbytes() for c in archive)
+    retr = [r for h in heads for r in h.retrieval_rows]
+    labs = [r for h in heads for r in h.label_rows]
+    det = [s for s, _ in tr.completed[1:]] + ([tr.tau] if tr.tau > 0 else [])
+    meta = dict(timing=timing, archive_bytes=mem, audit=audit, detected_taus=det, true_taus=true_taus, T=T)
+    return rows, retr, labs, meta
+
+
+# ----------------------------------------------------------------------------- heads
+def head_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sigma_eps, sc_loc: Optional[dict] = None) -> dict:
+    """Forecast of one head for the batch (X, Y, F).  Everything is frozen on X before Y is used.
+
+    sc_loc: the local learner's score on this batch (already computed by the caller); reused when the
+    head forecasts with the local learner.  Recalled-learner quantities are cached on the leader, so
+    heads that share a recalled learner compute them once."""
+    sp = h.spec
+    src = h.leader if h.leader is not None else h
+    out = dict(recall_on=0, Qsize=len(src.last_q[0]) if src.last_q is not None else 0,
+               qmax=float(max(src.last_q[1])) if src.last_q is not None and len(src.last_q[1]) else float("nan"),
+               pi_rec=float("nan"))
+    st_l = getattr(fr_loc, "_stats", None)
+    if st_l is None:
+        st_l = stats(fr_loc, Y)
+        fr_loc._stats = st_l
+    if sc_loc is None:
+        sc_loc = finish(st_l, Y, F)
+    if src.learner is None:
+        out.update(sc_loc)
+        return out
+    fc = src._fc
+    if fc is None or fc["key"] is not fr_loc:
+        with src.rng:
+            comp = freeze_expert(src.learner.pf.particles.theta, src.learner.pf.particles.logw, src.learner.delta_state, X, emu, rho, sigma_eps)
+        fr_rec = freeze_calibrator(cal, X, emu, rho, sigma_eps, substitute=(ai, comp), base=fr_loc)
+        st_r = stats(fr_rec, Y)
+        fc = dict(key=fr_loc, stats=st_r, full=finish(st_r, Y, F))
+        src._fc = fc
+    st_r = fc["stats"]
+    out["recall_on"] = 1
+    if sp.mix == "M0":
+        out.update(fc["full"])
+        return out
+    N = Y.numel()
+    lp_l = (st_l["lp"] / N) * N
+    lp_r = (st_r["lp"] / N) * N
+    if sp.mix in ("M1", "M1T"):
+        pi = h.pi
+        out.update(finish(mix_stats([(float(pi[0]), st_l), (float(pi[1]), st_r)]), Y, F))
+        out["pi_rec"] = float(pi[1])
+        eta = sp.eta if sp.mix == "M1T" else 1.0
+        lw = np.log(np.maximum(pi, 1e-300)) + eta * np.array([lp_l, lp_r])
+        lw -= lw.max()
+        p = np.exp(lw); p /= p.sum()
+        h.pi = (1 - sp.alpha) * p + sp.alpha / 2.0
+    elif sp.mix == "M2":
+        hl, hr = h.hist_scores["local"][-3:], h.hist_scores["rec"][-3:]
+        use_rec = (not hl) or (sum(hr) >= sum(hl))
+        out.update(fc["full"] if use_rec else sc_loc)
+        out["pi_rec"] = float(use_rec)
+    h.hist_scores["local"].append(lp_l)
+    h.hist_scores["rec"].append(lp_r)
+    return out
+
+
+def fast_auc(match: np.ndarray, s: np.ndarray) -> float:
+    """Area under the ROC curve (ties count one half); same value as sklearn.metrics.roc_auc_score."""
+    r = rankdata(s)
+    n1 = int(match.sum())
+    n0 = int(len(match) - n1)
+    return float((r[match].sum() - n1 * (n1 + 1) / 2.0) / (n1 * n0))
+
+
+def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, cal, emu, rho, pc: PassConfig, kw, seg_of_batch):
+    sp = h.spec
+    if not tr.completed:
+        return
+    if h.leader is not None:
+        # follower: the leader (earlier in the list) has already done this batch's search and learner step
+        L = h.leader
+        if L.search_hit_t == t and h.pi is None:
+            if sp.pi_start == "dist":
+                pr = float(np.clip(1.0 - L.last_dmin / sp.eps, 0.05, 0.95))
+                h.pi = np.array([1 - pr, pr])
+            else:
+                h.pi = np.array([0.5, 0.5])
+        return
+    if n <= sp.m and not h.decided:
+        R = window_offsets(sp.window, n, sp.m)
+        min_r = min(R)
+        ents = tr.entrances(sp.m, tr.tau, min_r, n)
+        if sp.disabled:
+            ents = ents[:0]
+        if ents.size:
+            Ra = np.array(R)
+            ia = (ents[:, None] + Ra[None, :]).reshape(-1)
+            ic = np.repeat((tr.tau + Ra)[None, :], len(ents), 0).reshape(-1)
+            d = mu[ia] - mu[ic]
+            D2 = ((d * d) @ GRID_H).reshape(len(ents), len(R)).mean(1)
+            s = -sp.beta * len(R) * D2
+            if sp.prior != "none":
+                labs_seq = h.seg_labels(tr)
+                ent_lab = np.array(labs_seq)[tr.seg_index_of(ents)]
+                s = s + sp.kappa * h.log_prior(labs_seq, ent_lab)
+            inQ = D2 <= sp.eps ** 2
+            # retrieval diagnostics (ground truth: aligned true curves over r = 0..n-1)
+            r0 = np.arange(n)
+            ia0 = (ents[:, None] + r0[None, :]).reshape(-1)
+            ic0 = np.repeat((tr.tau + r0)[None, :], len(ents), 0).reshape(-1)
+            dt = fgrid[ia0] - fgrid[ic0]
+            Dtrue = np.sqrt(((dt * dt) @ GRID_H).reshape(len(ents), n).mean(1))
+            match = Dtrue <= pc.match_tol
+            cur_reg = tr.reg_of_batch[t]
+            ent_true_reg = tr.reg_of_batch[ents]
+            if inQ.any():
+                sq = s[inQ] - s[inQ].max()
+                q = np.exp(sq); q /= q.sum()
+                order = np.argsort(-q)[: sp.max_ent]
+                keep = order[q[order] >= sp.q_floor]
+                if keep.size == 0:
+                    keep = order[:1]
+                ents_sel = ents[inQ][keep]
+                qsel = q[keep] / q[keep].sum()
+                corr_w = float(q[ent_true_reg[inQ] == cur_reg].sum())
+            else:
+                ents_sel, qsel, corr_w = ents[:0], np.zeros(0), 0.0
+            auc = float("nan")
+            if 0 < match.sum() < len(match):
+                auc = fast_auc(match, s)
+            seg = tr.st.segments[seg_of_batch[t]]
+            h.retrieval_rows.append(dict(head=sp.name, t=t, tau=tr.tau, n=n, n_ent=int(len(ents)), Qsize=int(inQ.sum()),
+                                         qmax=float(qsel.max()) if qsel.size else float("nan"),
+                                         auc=auc, top1_match=int(match[np.argmax(s)]), any_match=int(match.any()),
+                                         top1_Dtrue=float(Dtrue[np.argmax(s)]), corr_label_w=corr_w,
+                                         reg=int(cur_reg), pred_type=seg["pred_type"],
+                                         seg_true_start=int(seg["tau"]), revisit=int(seg["revisit"])))
+            h.last_q = (ents_sel, qsel)
+        else:
+            ents_sel, qsel = ents[:0], np.zeros(0)
+            h.last_q = (ents_sel, qsel)
+        if ents_sel.size:
+            cks = [archive[int(a) + n - 1] for a in ents_sel]
+            with h.rng:
+                first = h.learner is None
+                h.learner = RecalledLearner.from_checkpoints(cks, [int(a) for a in ents_sel], qsel.tolist(),
+                                                             pc.num_particles, cal.cfg.pf, emu, kw)
+                h.learner.step(X, Y, emu, rho, pc.sigma_eps)
+            h.search_hit_t = t
+            h.last_dmin = float(np.sqrt(np.min(D2[inQ])))
+            if h.pi is None:
+                if sp.pi_start == "dist":
+                    Dmin = h.last_dmin
+                    pr = float(np.clip(1.0 - Dmin / sp.eps, 0.05, 0.95))
+                    h.pi = np.array([1 - pr, pr])
+                else:
+                    h.pi = np.array([0.5, 0.5])
+        else:
+            h.learner = None
+        if n == sp.m:
+            h.decided = True
+            h.use_recall = h.learner is not None
+            h.cur_label = h._label_from_q(tr, *h.last_q) if h.use_recall else None
+        return
+    if h.learner is not None:
+        with h.rng:
+            h.learner.step(X, Y, emu, rho, pc.sigma_eps)

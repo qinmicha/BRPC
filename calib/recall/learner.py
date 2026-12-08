@@ -1,0 +1,252 @@
+"""Checkpoint archive and the pooled (labelled) recalled learner.
+
+Checkpoint (Section 1.2(a)): the local learner's anchor-expert state right after B_b:
+theta particles, log weights, per-particle discrepancy means on that expert's fixed
+support, one shared covariance, plus the support and kernel hyper-parameters the
+repository fitted for that expert. Stored in float32, one covariance per checkpoint.
+
+Recalled learner (Section 1.2(e)-(f), init flag ``PART``): particles pooled from several
+checkpoints, each with a source label. The discrepancy is a list of repository
+``ParticleSpecificFixedSupportOnlineBPCDeltaState`` objects, one per entrance (its own
+support, hypers and covariance), holding the per-particle means of the particles with that
+label. PF weights stay discrepancy-free: the PF step is the repository's
+``ParticleFilter.step_batch`` with ``use_discrepancy=False``.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import torch
+
+from ..configs import PFConfig
+from ..particle_specific_discrepancy import KernelHyperSpec, ParticleSpecificFixedSupportOnlineBPCDeltaState
+from ..particles import ParticleSet
+from ..pf import ParticleFilter
+from .predictive import delta_ready
+
+F32 = torch.float32
+F64 = torch.float64
+
+
+@dataclass
+class Checkpoint:
+    theta: torch.Tensor          # [P] f32
+    logw: torch.Tensor           # [P] f32
+    means: Optional[torch.Tensor]   # [J, P] f32 or None (discrepancy not initialised yet)
+    cov: Optional[torch.Tensor]     # [J, J] f32
+    Z: Optional[torch.Tensor]       # [J, dx] f32
+    ls: Optional[torch.Tensor]
+    var: float = float("nan")
+    noise: float = float("nan")
+
+    def nbytes(self) -> int:
+        n = self.theta.numel() + self.logw.numel()
+        for t in (self.means, self.cov, self.Z, self.ls):
+            if t is not None:
+                n += t.numel()
+        return 4 * n
+
+
+def snapshot(expert) -> Checkpoint:
+    ps = expert.pf.particles
+    ds = expert.delta_state
+    th = ps.theta[:, 0].detach().to(F32).clone()
+    lw = (ps.logw - torch.logsumexp(ps.logw, 0)).detach().to(F32).clone()
+    if isinstance(ds, ParticleSpecificFixedSupportOnlineBPCDeltaState) and delta_ready(ds):
+        return Checkpoint(theta=th, logw=lw, means=ds.mean_particles.detach().to(F32).clone(),
+                          cov=ds.cov_u.detach().to(F32).clone(), Z=ds.Z.detach().to(F32).clone(),
+                          ls=torch.as_tensor(ds.hyper_spec.lengthscale).detach().to(F32).clone(),
+                          var=float(ds.hyper_spec.variance), noise=float(ds.hyper_spec.noise))
+    return Checkpoint(theta=th, logw=lw, means=None, cov=None, Z=None, ls=None)
+
+
+@dataclass
+class DeltaKw:
+    rho: float
+    num_support: int = 20
+    lambda_delta: float = 1.0
+    obs_noise_var: float = 0.0025
+    markov_enabled: bool = True
+    markov_rho: float = 1.0
+    markov_process_noise_scale: float = 1e-5
+    markov_process_noise_type: str = "kernel"
+
+
+_KERNEL_CACHE: Dict[tuple, tuple] = {}
+_MAP_CACHE: Dict[str, object] = {"ptr": None, "n": None, "ref": None, "tab": {}}
+
+
+class CachedPSState(ParticleSpecificFixedSupportOnlineBPCDeltaState):
+    """The repository state plus two memo tables.  Pure caching: the cached tensors are exactly what the
+    repository methods return, and nothing mutates them in place.
+
+    * kernel matrices (Kzz, its Cholesky factor and inverse) per (support, lengthscale, variance):
+      every checkpoint of one archived expert has the same support and hyperparameters;
+    * the mapping (A, cond_cov, cond_var) per (kernel, X): at each batch the same X is used by the
+      forecast and by the update, and several recalled learners hold the same entrance.
+    """
+    kernel_key: Optional[tuple] = None
+
+    def _build_kernel_cache(self) -> None:
+        key = self.kernel_key
+        if key is None:
+            return super()._build_kernel_cache()
+        hit = _KERNEL_CACHE.get(key)
+        if hit is None:
+            super()._build_kernel_cache()
+            if len(_KERNEL_CACHE) > 50000:
+                _KERNEL_CACHE.clear()
+            _KERNEL_CACHE[key] = (self._eye_z, self.Kzz, self._chol_zz, self._Kzz_inv)
+        else:
+            self._eye_z, self.Kzz, self._chol_zz, self._Kzz_inv = hit
+
+    def _mapping(self, X: torch.Tensor):
+        key = self.kernel_key
+        if key is None or self._chol_zz is None:
+            return super()._mapping(X)
+        mc = _MAP_CACHE
+        ptr, n = X.data_ptr(), X.numel()
+        if mc["ptr"] != ptr or mc["n"] != n:
+            # a new batch; keeping a reference to X keeps its storage alive, so the pointer cannot be reused
+            mc["ptr"], mc["n"], mc["ref"], mc["tab"] = ptr, n, X, {}
+        hit = mc["tab"].get(key)
+        if hit is None:
+            hit = super()._mapping(X)
+            mc["tab"][key] = hit
+        return hit
+
+
+def _kernel_key(ck: "Checkpoint") -> tuple:
+    k = getattr(ck, "_kkey", None)
+    if k is None:
+        k = (ck.Z.numpy().tobytes(), ck.ls.numpy().tobytes(), float(ck.var), tuple(ck.Z.shape))
+        ck._kkey = k
+    return k
+
+
+def make_component(ck: Checkpoint, cols: torch.Tensor, theta_sel: torch.Tensor, emulator, kw: DeltaKw):
+    if ck.means is None:
+        return None
+    st = CachedPSState(
+        theta_particles=theta_sel, emulator=emulator, rho=kw.rho,
+        hyper_spec=None, min_points=3, num_support=kw.num_support, lambda_delta=kw.lambda_delta,
+        obs_noise_var=kw.obs_noise_var, add_kernel_noise_to_predict=False,
+        markov_enabled=kw.markov_enabled, markov_rho=kw.markov_rho,
+        markov_process_noise_scale=kw.markov_process_noise_scale,
+        markov_process_noise_type=kw.markov_process_noise_type)
+    st.kernel_key = _kernel_key(ck)
+    st.dx = int(ck.Z.shape[1])
+    st.Z = ck.Z.to(F64).clone()
+    st.set_hyper_spec(KernelHyperSpec(lengthscale=ck.ls.to(F64), variance=ck.var, noise=ck.noise))
+    st.mean_particles = ck.means[:, cols].to(F64).clone()
+    st.cov_u = ck.cov.to(F64).clone()
+    return st
+
+
+class PooledDelta:
+    """Per-entrance fixed-support discrepancy blocks; particle i -> (labels[i], cols[i])."""
+
+    def __init__(self, components: List, labels: torch.Tensor, cols: torch.Tensor, entrances: List[int]):
+        self.components = components
+        self.labels = labels
+        self.cols = cols
+        self.entrances = entrances
+
+    def resample(self, anc: torch.Tensor) -> None:
+        anc = anc.long()
+        new_lab = self.labels[anc]
+        new_cols = torch.empty_like(self.cols)
+        for c, comp in enumerate(self.components):
+            sel = torch.nonzero(new_lab == c).reshape(-1)
+            if sel.numel() == 0:
+                self.components[c] = None
+                continue
+            if comp is not None:
+                comp.mean_particles = comp.mean_particles[:, self.cols[anc[sel]]]
+            new_cols[sel] = torch.arange(sel.numel())
+        self.labels, self.cols = new_lab, new_cols
+
+    def append(self, X, Y, theta: torch.Tensor, emulator) -> None:
+        for c, comp in enumerate(self.components):
+            if comp is None:
+                continue
+            sel = torch.nonzero(self.labels == c).reshape(-1)
+            if sel.numel() == 0:
+                continue
+            comp.append_batch(X_batch=X, Y_batch=Y, theta_particles=theta[sel], ancestor_indices=None, emulator=emulator)
+
+    def label_weights(self, w: torch.Tensor) -> Dict[int, float]:
+        out = {}
+        for c, a in enumerate(self.entrances):
+            m = self.labels == c
+            if bool(m.any()):
+                out[a] = float(w[m].sum())
+        return out
+
+
+class RecalledLearner:
+    def __init__(self, pf: ParticleFilter, delta: PooledDelta):
+        self.pf = pf
+        self.delta_state = delta
+
+    @classmethod
+    def from_checkpoints(cls, cks: Sequence[Checkpoint], entrances: Sequence[int], q: Sequence[float],
+                         M: int, pf_cfg: PFConfig, emulator, kw: DeltaKw) -> "RecalledLearner":
+        th, lw, lab, col = [], [], [], []
+        for c, (ck, qa) in enumerate(zip(cks, q)):
+            P = ck.theta.numel()
+            th.append(ck.theta.to(F64))
+            lw.append(ck.logw.to(F64) + math.log(max(qa, 1e-300)))
+            lab.append(torch.full((P,), c, dtype=torch.long))
+            col.append(torch.arange(P))
+        th = torch.cat(th); lw = torch.cat(lw); lab = torch.cat(lab); col = torch.cat(col)
+        w = torch.softmax(lw, 0)
+        idx = systematic(w, M)
+        th, lab, col = th[idx], lab[idx], col[idx]
+        comps = []
+        new_cols = torch.empty(M, dtype=torch.long)
+        for c, ck in enumerate(cks):
+            sel = torch.nonzero(lab == c).reshape(-1)
+            new_cols[sel] = torch.arange(sel.numel())
+            comps.append(make_component(ck, col[sel], th[sel][:, None], emulator, kw) if sel.numel() > 0 else None)
+        pf = ParticleFilter(ParticleSet(theta=th[:, None].clone(), logw=torch.full((M,), -math.log(M), dtype=F64)), pf_cfg, "cpu", F64)
+        return cls(pf, PooledDelta(comps, lab, new_cols, list(entrances)))
+
+    def step(self, X, Y, emulator, rho: float, sigma_eps: float) -> dict:
+        diag = self.pf.step_batch(X, Y, emulator, None, rho, sigma_eps, grad_info=False, use_discrepancy=False)
+        anc = diag.get("ancestor_indices")
+        if anc is not None:
+            self.delta_state.resample(anc)
+        self.delta_state.append(X, Y, self.pf.particles.theta, emulator)
+        return diag
+
+    def label_weights(self) -> Dict[int, float]:
+        return self.delta_state.label_weights(self.pf.particles.weights())
+
+
+def systematic(w: torch.Tensor, M: int) -> torch.Tensor:
+    c = torch.cumsum(w / w.sum(), 0)
+    c[-1] = 1.0
+    u = (torch.rand(1, dtype=F64) + torch.arange(M, dtype=F64)) / M
+    return torch.searchsorted(c, u).clamp_max(w.numel() - 1).long()
+
+
+class TorchRNG:
+    """Private torch CPU RNG stream so recalled learners never perturb the local learner's stream."""
+
+    def __init__(self, seed: int):
+        g = torch.Generator().manual_seed(int(seed))
+        self.state = g.get_state()
+        self._saved = None
+
+    def __enter__(self):
+        self._saved = torch.get_rng_state()
+        torch.set_rng_state(self.state)
+        return self
+
+    def __exit__(self, *a):
+        self.state = torch.get_rng_state()
+        torch.set_rng_state(self._saved)
+        return False

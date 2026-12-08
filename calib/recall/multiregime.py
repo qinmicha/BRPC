@@ -1,0 +1,182 @@
+"""MultiRegime environment: recurring regimes with a controllable transition structure.
+
+Model family as in the BRPC paper: y_sim(x, theta) = sin(5 theta x) + 5x, theta in [0, 3],
+eta(x; phi) = a1 x cos(a2 x) + a3 x, noise sd 0.2, x ~ U[0, 1].
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Dict, List
+
+import numpy as np
+
+L_FULL = 30
+SIGMA = 0.2
+XG = np.linspace(0.0, 1.0, 401)
+THG = np.linspace(0.0, 3.0, 3001)
+_YSIM_G = np.sin(5.0 * np.outer(THG, XG)) + 5.0 * XG[None, :]
+GRID_J = 50
+GRID = (np.arange(GRID_J) + 0.5) / GRID_J          # quantiles of U[0,1]
+GRID_H = np.full(GRID_J, 1.0 / GRID_J)
+
+
+def eta(x: np.ndarray, phi) -> np.ndarray:
+    a1, a2, a3 = phi
+    return a1 * x * np.cos(a2 * x) + a3 * x
+
+
+def theta_star(phi) -> float:
+    f = eta(XG, phi)
+    return float(THG[((_YSIM_G - f[None, :]) ** 2).mean(1).argmin()])
+
+
+@dataclass
+class MRConfig:
+    K: int = 10
+    rho_s: float = 0.25
+    p_struct: float = 0.9
+    n_segments: int = 80
+    len_min: int = 8
+    len_max: int = 20
+    phase_mode: str = "reset"        # reset | random
+    design: str = "H"                # H | S
+    min_sep: float = 0.25            # min pairwise L2(F_X) distance between regime mean curves
+    n_confusable: int = 2
+    confusable_shift: float = 0.3    # a2 shift of the confusable partner
+    batch_size: int = 20             # design S
+    batch_sizes_H: tuple = (6, 10, 20, 40)
+
+
+@dataclass
+class Regime:
+    a1: float
+    b0: float
+    b1: float
+    a3: float = 5.0
+    confusable_with: int = -1
+
+    def phi(self, s: float):
+        return (self.a1, self.b0 + (self.b1 - self.b0) * s / (L_FULL - 1), self.a3)
+
+
+@dataclass
+class Stream:
+    cfg: MRConfig
+    seed: int
+    regimes: List[Regime]
+    structured: np.ndarray            # bool [K]
+    successor: np.ndarray             # int [K]
+    segments: List[Dict]              # reg, s0, len, tau, pred_type, revisit
+    batches: List[Dict]               # x, y, f, seg, reg, phase, phi, th, N, lo, hi
+    regime_dist: np.ndarray           # [K, K] L2 distance between mean curves
+    f_grid: np.ndarray = field(default=None)   # [T, J] noiseless curve on the grid
+
+
+def _mean_curve(r: Regime) -> np.ndarray:
+    return np.mean([eta(GRID, r.phi(s)) for s in range(L_FULL)], axis=0)
+
+
+def _l2(c1, c2) -> float:
+    return float(np.sqrt(((c1 - c2) ** 2) @ GRID_H))
+
+
+def sample_regimes(cfg: MRConfig, rng: np.random.Generator) -> List[Regime]:
+    n_base = cfg.K - cfg.n_confusable
+    regs: List[Regime] = []
+    curves = []
+    tries = 0
+    while len(regs) < n_base:
+        tries += 1
+        if tries > 200000:
+            raise RuntimeError("could not sample separated regimes; lower min_sep")
+        b0 = rng.uniform(5.0, 9.5)
+        r = Regime(a1=rng.uniform(1.5, 3.0), b0=b0, b1=b0 + rng.uniform(-1.0, 1.0))
+        c = _mean_curve(r)
+        if all(_l2(c, c2) >= cfg.min_sep for c2 in curves):
+            regs.append(r)
+            curves.append(c)
+    partners = rng.choice(n_base, size=cfg.n_confusable, replace=False)
+    for p in partners:
+        base = regs[int(p)]
+        sh = cfg.confusable_shift * (1.0 if rng.random() < 0.5 else -1.0)
+        new = Regime(a1=base.a1, b0=base.b0 + sh, b1=base.b1 + sh, confusable_with=int(p))
+        base.confusable_with = len(regs)
+        regs.append(new)
+    return regs
+
+
+def make_stream(seed: int, cfg: MRConfig) -> Stream:
+    # structure (regimes, transitions, segment order, lengths) does not depend on phase mode/design
+    rng_s = np.random.default_rng([seed, 11])
+    regs = sample_regimes(cfg, rng_s)
+    K = len(regs)
+    n_struct = int(round(cfg.rho_s * K))
+    structured = np.zeros(K, bool)
+    structured[rng_s.choice(K, size=n_struct, replace=False)] = True
+    successor = np.array([int(rng_s.choice([j for j in range(K) if j != k])) for k in range(K)])
+    seq = [int(rng_s.integers(K))]
+    for _ in range(cfg.n_segments - 1):
+        k = seq[-1]
+        others = [j for j in range(K) if j != k]
+        if structured[k] and rng_s.random() < cfg.p_struct:
+            seq.append(int(successor[k]))
+        else:
+            seq.append(int(rng_s.choice(others)))
+    lens = rng_s.integers(cfg.len_min, cfg.len_max + 1, size=cfg.n_segments)
+    rng_p = np.random.default_rng([seed, 23])
+    s0s = [int(rng_p.integers(0, L_FULL - int(L) + 1)) for L in lens]
+    if cfg.phase_mode == "reset":
+        s0s = [0] * cfg.n_segments
+    elif cfg.phase_mode != "random":
+        raise ValueError(cfg.phase_mode)
+
+    rng_d = np.random.default_rng([seed, 37, 0 if cfg.design == "S" else 1, 0 if cfg.phase_mode == "reset" else 1])
+    segments, batches, seen = [], [], set()
+    t = 0
+    th_cache: Dict = {}
+    for k, (reg, L, s0) in enumerate(zip(seq, lens, s0s)):
+        pred_type = "none" if k == 0 else ("structured" if structured[seq[k - 1]] else "uniform")
+        segments.append(dict(reg=reg, s0=s0, len=int(L), tau=t, pred_type=pred_type,
+                             prev_reg=(seq[k - 1] if k > 0 else -1), revisit=reg in seen,
+                             struct_hit=bool(k > 0 and structured[seq[k - 1]] and successor[seq[k - 1]] == reg)))
+        seen.add(reg)
+        for j in range(int(L)):
+            s = s0 + j
+            phi = regs[reg].phi(s)
+            key = (reg, s)
+            if key not in th_cache:
+                th_cache[key] = theta_star(phi)
+            if cfg.design == "S":
+                N, lo, hi = cfg.batch_size, 0.0, 1.0
+            else:
+                N = int(rng_d.choice(list(cfg.batch_sizes_H)))
+                if rng_d.random() < 0.5:
+                    lo, hi = 0.0, 1.0
+                else:
+                    c = float(rng_d.choice([0.0, 0.25, 0.5]))
+                    lo, hi = c, c + 0.5
+            x = lo + (hi - lo) * (np.arange(N) + rng_d.random(N)) / N
+            rng_d.shuffle(x)
+            f = eta(x, phi)
+            y = f + SIGMA * rng_d.standard_normal(N)
+            batches.append(dict(x=x, y=y, f=f, seg=k, reg=reg, phase=s, phi=phi, th=th_cache[key],
+                                N=N, lo=lo, hi=hi, n_in_seg=j + 1))
+            t += 1
+    mc = [_mean_curve(r) for r in regs]
+    D = np.array([[_l2(a, b) for b in mc] for a in mc])
+    f_grid = np.array([eta(GRID, b["phi"]) for b in batches])
+    return Stream(cfg=cfg, seed=seed, regimes=regs, structured=structured, successor=successor,
+                  segments=segments, batches=batches, regime_dist=D, f_grid=f_grid)
+
+
+def stream_summary(st: Stream) -> Dict:
+    K = len(st.regimes)
+    trans = np.zeros((K, K), int)
+    for a, b in zip(st.segments[:-1], st.segments[1:]):
+        trans[a["reg"], b["reg"]] += 1
+    struct_hits = [int(trans[k, st.successor[k]]) for k in range(K) if st.structured[k]]
+    off = st.regime_dist[~np.eye(K, dtype=bool)]
+    conf = [st.regime_dist[i, r.confusable_with] for i, r in enumerate(st.regimes) if r.confusable_with >= 0]
+    return dict(T=len(st.batches), n_seg=len(st.segments), visits=np.bincount([s["reg"] for s in st.segments], minlength=K).tolist(),
+                struct_transition_counts=struct_hits, min_regime_dist=float(off.min()),
+                confusable_dist=float(np.min(conf)) if conf else float("nan"))

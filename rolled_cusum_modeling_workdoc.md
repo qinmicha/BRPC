@@ -2753,3 +2753,76 @@ Synthetic figure output:
 Plotting script:
 
 - `scratch/_tmp_plot_tracking_pdf_and_synthetic_orig_da.py`
+
+## 2026-12 Soft Historical Recall (SR) on the MultiRegime environment
+
+New, opt-in code only (no existing method or file changed): the package `calib/recall/` and the runner
+`calib/run_recall_multiregime.py`.
+
+### Math object and code hooks
+
+- **Local learner** (`calib/recall/local.py`): an unchanged repository calibrator.
+  `PS-Oracle-BRPC-F`, `PS-C-BRPC-F`, `PS-B-BRPC-F` use `particle_delta_mode = particle_gp_fixedsupport_online_bpc_shared_hyper`
+  (the particle-specific restart baseline); `Oracle-BRPC-F`, `C-BRPC-F`, `B-BRPC-F`, `BRPC-F` use the shared discrepancy.
+  `OracleSegmentController` (a `SingleSegmentController` subclass) restarts at given batch indices.
+  The local learner drives detection. After every batch a float32 snapshot of its anchor expert
+  (theta particles, log-weights, fixed-support GP means, covariance, support and hyperparameters) goes to the archive
+  (`learner.snapshot`, `learner.Checkpoint`).
+- **Fingerprints** (`fingerprint.py`): the reference file's `model_mean`, computed from (x, y) only; no learner state is used.
+- **Search** (`driver.head_step`): after a restart at tau, for n = 1..m, entrances a in completed segments are scored by
+  `-beta |R| D^2(a) + kappa log P_hat(c(a) | l_prev)`, with Q = {a : D^2 <= eps^2} and a softmax over Q.
+  Windows: W0 `R = {0..n-1}`, W1 `R = {-n..n-1}`, W2 `R = {n-m..n-1}` (implemented, not run after the 2026-12-08 scope change).
+  W3 is the transition-count prior with `gamma`, `kappa`, from oracle or estimated labels; it acts on entrance weights
+  (label level), never on PF weights.
+- **Recalled learner** (`learner.RecalledLearner`, `learner.PooledDelta`): particles of the selected checkpoints
+  `archive[a+n-1]`, weighted by q(a)·w and systematically resampled to M; every entrance keeps its own repository
+  `ParticleSpecificFixedSupportOnlineBPCDeltaState` (own support, hyperparameters, covariance), and particle labels ride along
+  resampling. It then steps with the repository `ParticleFilter.step_batch` (discrepancy-free PF weights, as the guardrail
+  requires) under a private torch RNG, so the local learner's random stream is untouched.
+- **Forecast laws** (`predictive.py`): each expert/component is an exact Gaussian mixture over the batch with
+  `Sigma = cond_cov + A P A^T + sigma_eps^2 I`. M0 substitutes the recalled learner for the anchor component
+  (for B- it takes the anchor expert's BOCPD mass). M1/M1T mix the local and recalled forecasts with weights
+  `pi ∝ pi · p_pre^eta`, then fixed share `pi <- (1-alpha) pi + alpha/2` (eta = 1 for M1). M2 switches hard on the last 3 scores.
+- **Timing rule**: every batch is scored with the forecast frozen on X_t only, before Y_t is assimilated; `meta/*.json` holds the
+  audit counters (`n_scored`, `tag_changed`).
+- **Metrics**: `ls_joint` (exact joint mixture log score per point; primary), `ls_point` (moment-matched per-point Gaussian, as
+  the repository reports), `crps`, `rmse_y`, `rmse_f`, `theta_hat` (theta* by grid search on the regime curve).
+  Note: the repository's `predict_batch` mixes expert variances without the between-expert spread; `ls_joint` is the exact mixture.
+
+### Speed-ups that do not change results (2026-12-08)
+
+- `calib/recall/fastfit.py`: a numerically equivalent replacement for `delta_gp.fit_scale_rbf_gpytorch_hyper`
+  (same objective, softplus parameterisation, float32 initialisation and Adam update; analytic gradients in numpy).
+  It agrees with gpytorch to 5e-14 on the fitted hyperparameters and is about 15x faster per fit. It is installed by
+  rebinding the name in `restart_bocpd_rolled_cusum_260324_gpytorch` and `restart_bocpd_debug_260115_gpytorch` at run time;
+  no repository file is edited, and it falls back to the gpytorch fit if a Cholesky fails. `--no_fast_fit` disables it.
+  Check: `python -m calib.recall.compare_runs figs/recall/pilot figs/recall/speed_check/fast_noshare`
+  (28 full streams: identical restart times, largest per-batch score difference 3e-7).
+- Heads with the same search settings share one recalled learner (`driver.retrieval_key`); followers keep only their own mixture
+  weights. A follower's rows are bitwise identical to running that variant alone. `--no_share_learners` disables it.
+- One thread per worker (torch and BLAS); parallelism is across streams.
+
+### Runner
+
+Local fallback on this machine: `.venv\Scripts\python` instead of `conda run -n BRPC python`.
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile <profile> [--workers 9] [--out_dir DIR]
+        [--tuned figs/recall/tuned.json] [--seeds ...] [--limit N] [--no_fast_fit] [--no_share_learners]
+
+| Profile | What it runs |
+|---|---|
+| `pilot` | 2 validation seeds, both phase modes, sigma_eps in {0.05, 0.2}, all local learners, a few W0/M1 heads |
+| `tune` | W0 grid m x eps x beta on validation seeds 1000-1009, oracle tau |
+| `tune2` | Exp 2 mixing flags (alpha, start weight, eta) on the validation seeds, oracle and wCUSUM tau; needs `--tuned` |
+| `p1` | 30 test seeds (0-29): oracle / wCUSUM / BOCPD tau, PS and shared baselines, heads off, default, M1, M1T, M2, W1, W3est, W3oracle |
+| `p2rho`, `p2delay`, `p2S`, `p2sigma` | rho_s sweep, delayed oracle tau, design S, sigma_eps = 0.2 |
+
+Outputs: `figs/recall/<profile>/{raw,retr,labels}/*.csv.gz` (per-forecast rows, retrieval diagnostics, estimated labels),
+`meta/*.json` (timing, archive bytes, peak memory, audit, detected and true tau), `errors/`.
+
+    conda run -n BRPC python -m calib.recall.select --stage tune  --dir figs/recall/tune  --out figs/recall/tuned.json
+    conda run -n BRPC python -m calib.recall.select --stage tune2 --dir figs/recall/tune2 --out figs/recall/tuned.json
+    conda run -n BRPC python -m calib.recall.summarize --dir figs/recall/p1
+
+`select` picks hyperparameters on validation seeds only (mean paired gain in `ls_joint` over the head with recall off).
+`summarize` writes `summary/tables.md`, CSVs with paired differences and 95% t-intervals over seeds, and figures.
