@@ -13,6 +13,11 @@ P2 step 1 (the whole pipeline at sigma_eps = 0.2; the tuned file carries sigma_e
     python -m calib.run_recall_multiregime --profile p2s1    --workers 9 --tuned figs/recall/s02/tuned.json    --out_dir figs/recall/s02/step1
     python -m calib.run_recall_multiregime --profile p2s1b   --workers 9 --tuned figs/recall/s02/tuned.json    --out_dir figs/recall/s02/step1b
 
+P2 step 2 (sigma_eps = 0.2, one factor at a time against step 1: reflected theta random walk, pool
+weighted by all batches of the current segment; both at the tuned and at the strict threshold):
+
+    python -m calib.run_recall_multiregime --profile p2s2    --workers 9 --tuned figs/recall/s02/tuned.json    --out_dir figs/recall/s02/step2
+
 Each job = one stream (seed, phase mode, design) x one local learner (repository method) x
 one tau source, with a list of SR heads sharing that local learner and its archive.
 Raw per-forecast rows go to figs/recall/<profile>/raw/<job>.csv.gz, retrieval diagnostics
@@ -38,6 +43,7 @@ from typing import Dict, List
 VAL_SEEDS = list(range(1000, 1010))
 TEST_SEEDS = list(range(30))
 PS_LOCAL = {"oracle": "PS-Oracle-BRPC-F", "wcusum": "PS-C-BRPC-F", "bocpd": "PS-B-BRPC-F"}
+REFL = "-Refl"      # method-name suffix of the reflected-random-walk variant (calib/recall/local.py)
 SHARED_LOCAL = {"oracle": "Oracle-BRPC-F", "wcusum": "C-BRPC-F", "bocpd": "B-BRPC-F", "none": "BRPC-F"}
 
 
@@ -45,10 +51,42 @@ def _sr_name(tau_src: str) -> str:
     return {"oracle": "SR-Oracle-BRPC-F", "wcusum": "SR-C-BRPC-F", "bocpd": "SR-B-BRPC-F"}[tau_src]
 
 
-def heads_for(profile: str, tau_src: str, tuned: Dict):
+def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
     from calib.recall.driver import HeadSpec
     base = _sr_name(tau_src)
     H = []
+    if profile == "p2s2":
+        # P2 step 2.  Two kinds of pass per stream, told apart by the local method name:
+        #   plain local learner      only the new heads with the pool weighted by all current-segment batches
+        #                            (":wseg"); the step 1 heads they are compared with are in the step 1 folders;
+        #   "-Refl" local learner    theta random walk reflected into [0, 3] for every learner of the pass; the
+        #                            step 1 heads are run again under it, and the ":wseg" heads ride along.
+        refl = local.endswith(REFL)
+        base = base + (REFL if refl else "")
+        mk = dict(mix="M1", alpha=tuned.get("alpha", 0.05), pi_start=tuned.get("pi_start", "half"))
+        kn = dict(eps=1e6, beta=0.0, m=tuned["m"], max_ent=10 ** 6)      # history pool without matching (as in p2s1b)
+        sets = [("", dict(eps=tuned["eps"], beta=tuned["beta"], m=tuned["m"]))]
+        sets += [(":" + alt["name"], dict(eps=alt["eps"], beta=alt["beta"], m=alt["m"])) for alt in tuned.get("alt", [])]
+        H.append(HeadSpec(f"{base}:off", disabled=True))
+        for tag, k in sets:
+            if refl:
+                H.append(HeadSpec(f"{base}{tag}", **k))                           # R1, hard decision
+                H.append(HeadSpec(f"{base}{tag}:M1", **mk, **k))                  # R1, M1 mixture
+                if tag:
+                    H.append(HeadSpec(f"{base}{tag}:R2lab", cont="R2", spawn="label", **mk, **k))
+                H.append(HeadSpec(f"{base}{tag}:R2each", cont="R2", spawn="each", **mk, **k))
+                if not tag:
+                    H.append(HeadSpec(f"{base}:ctrl", ctrl="matched", **mk, **k))
+            H.append(HeadSpec(f"{base}{tag}:wseg", pool_w="seg", **k))
+            H.append(HeadSpec(f"{base}{tag}:wseg:M1", pool_w="seg", **mk, **k))
+        if refl:
+            H.append(HeadSpec(f"{base}:nomatch", **kn))
+            H.append(HeadSpec(f"{base}:nomatch:M1", **mk, **kn))
+        else:
+            # the unmatched pool with the same weighting: selection by the likelihood of theta alone
+            H.append(HeadSpec(f"{base}:nomatch:wseg", pool_w="seg", **kn))
+            H.append(HeadSpec(f"{base}:nomatch:wseg:M1", pool_w="seg", **mk, **kn))
+        return H
     if profile == "pilot":
         H.append(HeadSpec(f"{base}:off", disabled=True))
         for eps, beta in [(0.45, 10.0), (0.6, 10.0), (0.8, 3.0)]:
@@ -183,6 +221,13 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
             for phase in ("reset", "random"):
                 for ts in ("oracle", "wcusum", "bocpd"):
                     add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True)
+    elif profile == "p2s2":
+        sig = tuned.get("sigma_eps", 0.05)
+        for seed in (seeds_override or TEST_SEEDS):
+            for phase in ("reset", "random"):
+                for ts in ("oracle", "wcusum", "bocpd"):
+                    add(seed, phase, "H", sig, ts, PS_LOCAL[ts] + REFL, True)
+                    add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True)
     elif profile == "p2rho":
         sig = tuned.get("sigma_eps", 0.05)
         for seed in (seeds_override or TEST_SEEDS):
@@ -261,7 +306,7 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
     fastfit.STATS.update(calls=0, fallbacks=0)
     key = job_key(j)
     od = Path(out_dir)
-    heads = heads_for(j["profile"], j["tau_source"], tuned) if j["heads"] and j["tau_source"] != "none" else []
+    heads = heads_for(j["profile"], j["tau_source"], tuned, j["local"]) if j["heads"] and j["tau_source"] != "none" else []
     sig = _job_signature(j, heads)
     meta_path = od / "meta" / f"{key}.json"
     redo = ""
@@ -317,16 +362,20 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
         return f"ERROR {key}"
 
 
-_LATER_HEAD_FIELDS = dict(cont="R1", spawn="label", k_e=3, ctrl="none")     # options added after P1, with their defaults
+# options added after P1, with their defaults: one group per round of additions
+_LATER_HEAD_FIELDS = [dict(cont="R1", spawn="label", k_e=3, ctrl="none"),      # P2 step 1
+                      dict(pool_w="last")]                                      # P2 step 2
 
 
 def _head_sig(h) -> Dict:
-    """A head's settings for the job signature.  Options added after P1 are left out while they have their
-    default value, so folders written before those options existed still count as finished."""
+    """A head's settings for the job signature.  A group of options added after P1 is left out while all
+    of them have their default values, so folders written before those options existed still count as
+    finished."""
     d = asdict(h)
-    if all(d.get(k) == v for k, v in _LATER_HEAD_FIELDS.items()):
-        for k in _LATER_HEAD_FIELDS:
-            d.pop(k, None)
+    for grp in _LATER_HEAD_FIELDS:
+        if all(d.get(k) == v for k, v in grp.items()):
+            for k in grp:
+                d.pop(k, None)
     return d
 
 

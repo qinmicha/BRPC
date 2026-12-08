@@ -19,6 +19,12 @@ Opt-in head options added for P2 (defaults leave every earlier head unchanged):
               restart learner (no recall), to separate the effect of averaging from recall.
 Both kinds of head follow an R1 head with the same retrieval settings (their leader) and share
 its search phase, so they differ from that head's M1 mixture only through the added part.
+
+Opt-in options added for P2 step 2:
+  pool_w="seg"  at every rebuild in the search phase the pooled particles are weighted by the likelihood
+                of all batches of the current segment so far (default "last": the newest batch only);
+  a local method name ending in "-Refl" (see calib/recall/local.py) runs the whole pass with the theta
+  random walk reflected into [0, 3]: the local learner, every recalled learner and the control learner.
 """
 from __future__ import annotations
 
@@ -33,7 +39,7 @@ from scipy.stats import rankdata
 
 from .fingerprint import FPConfig, fingerprints
 from .learner import Checkpoint, DeltaKw, RecalledLearner, TorchRNG, snapshot
-from .local import anchor_index, build_calibrator
+from .local import REFL, anchor_index, build_calibrator, split_variant
 from .multiregime import GRID_H, Stream
 from .predictive import Frozen, VecSimulator, finish, freeze_calibrator, freeze_expert, mix, mix_stats, score, stats
 
@@ -66,6 +72,11 @@ class HeadSpec:
                                 #   matched  the second learner enters when, and with the weight with which, the
                                 #            leader's recalled learner enters the M1 mixture
                                 #   always   it is in the mixture from every restart on, starting at (1/2, 1/2)
+    pool_w: str = "last"        # last | seg: which current-segment batches weight the pool at a rebuild (n <= m)
+                                #   last  only the newest batch B_t (through the learner's ordinary step)
+                                #   seg   all batches B_tau..B_t: the pooled particles get the weight
+                                #         q_a w_i prod_{b<t} p(Y_b | X_b, theta_i) before the M particles are
+                                #         drawn, and the ordinary step then assimilates B_t
 
 
 def window_offsets(window: str, n: int, m: int) -> List[int]:
@@ -106,7 +117,8 @@ class Tracker:
 
 def retrieval_key(sp: HeadSpec) -> tuple:
     """Everything that determines the search and the recalled learner (not the mixing rule)."""
-    return (sp.eps, sp.beta, sp.m, sp.window, sp.prior, sp.gamma, sp.kappa, sp.init, sp.max_ent, sp.q_floor, sp.disabled)
+    return (sp.eps, sp.beta, sp.m, sp.window, sp.prior, sp.gamma, sp.kappa, sp.init, sp.max_ent, sp.q_floor, sp.disabled,
+            sp.pool_w)
 
 
 class Head:
@@ -204,8 +216,9 @@ class ControlLearner:
     the local learner's tau source is.  It runs on its own torch RNG stream, so the local learner
     and every other head are unchanged by its presence."""
 
-    def __init__(self, emu, sigma_eps: float, num_particles: int, rng_seed: int):
+    def __init__(self, emu, sigma_eps: float, num_particles: int, rng_seed: int, method: str = "PS-Oracle-BRPC-F"):
         self.emu, self.sigma_eps, self.num_particles = emu, float(sigma_eps), int(num_particles)
+        self.method = method         # "PS-Oracle-BRPC-F", or its "-Refl" variant when the local learner is one
         self.rng = TorchRNG(rng_seed)
         self.cal = None
         self._fc = None
@@ -215,7 +228,7 @@ class ControlLearner:
             if self.cal is None:
                 if not restart:          # nothing to mix before the local learner's first restart
                     return
-                self.cal, _ = build_calibrator("PS-Oracle-BRPC-F", self.emu, self.sigma_eps, self.num_particles, ())
+                self.cal, _ = build_calibrator(self.method, self.emu, self.sigma_eps, self.num_particles, ())
             elif restart:
                 self.cal.bocpd.restart_batches.add(int(self.cal.bocpd._batch_idx))
             self.cal.step_batch(X, Y)
@@ -270,7 +283,8 @@ def run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: i
     leaders: Dict[tuple, Head] = {}
     ctrl = None
     if any(hs.ctrl != "none" for hs in heads_spec):
-        ctrl = ControlLearner(emu, pc.sigma_eps, pc.num_particles, rng_seed=seed * 1000 + 7)
+        ctrl = ControlLearner(emu, pc.sigma_eps, pc.num_particles, rng_seed=seed * 1000 + 7,
+                              method="PS-Oracle-BRPC-F" + (REFL if split_variant(pc.local_method)[1] else ""))
     for i, hs in enumerate(heads_spec):
         k = retrieval_key(hs)
         if is_dependent(hs):
@@ -282,6 +296,8 @@ def run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: i
                 raise ValueError(f"head {hs.name!r}: cont='R2' is defined for the M1 mixture only")
             if hs.ctrl != "none" and hs.mix != "M1":
                 raise ValueError(f"head {hs.name!r}: control heads use the M1 mixture")
+            if hs.cont == "R2" and hs.pool_w != "last":
+                raise ValueError(f"head {hs.name!r}: pool_w={hs.pool_w!r} is defined for the search phase (R1) only")
             hd = Head(hs, rng_seed=seed * 1000 + 17 + i, leader=lead)
             hd.ctrl_learner = ctrl
         else:
@@ -549,10 +565,19 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
             h.last_q = (ents_sel, qsel)
         if ents_sel.size:
             cks = [archive[int(a) + n - 1] for a in ents_sel]
+            pre = None
+            if sp.pool_w == "seg":
+                # earlier batches of the current segment, tau..t-1 (the step below assimilates B_t)
+                pre = [(torch.tensor(tr.st.batches[r]["x"], dtype=torch.float64)[:, None],
+                        torch.tensor(tr.st.batches[r]["y"], dtype=torch.float64)) for r in range(tr.tau, t)]
+            elif sp.pool_w != "last":
+                raise ValueError(sp.pool_w)
             with h.rng:
                 first = h.learner is None
                 h.learner = RecalledLearner.from_checkpoints(cks, [int(a) for a in ents_sel], qsel.tolist(),
-                                                             pc.num_particles, cal.cfg.pf, emu, kw)
+                                                             pc.num_particles, cal.cfg.pf, emu, kw,
+                                                             pre=pre, sigma_eps=pc.sigma_eps)
+                h.retrieval_rows[-1].update(getattr(h.learner, "build_diag", {}))   # this batch's retrieval row
                 h.learner.step(X, Y, emu, rho, pc.sigma_eps)
             h.search_hit_t = t
             h.last_dmin = float(np.sqrt(np.min(D2[inQ])))

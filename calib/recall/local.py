@@ -3,6 +3,11 @@
 The configuration mirrors ``calib/run_synthetic_cpd_suite.py`` (``_base_bocpd_meta`` +
 ``_controller_meta``) and the ``type == "bocpd"`` branch of
 ``calib/run_synthetic_suddenCmp_tryThm.run_one_sudden``; no repository class is modified.
+
+Opt-in variant (P2 step 2): a method name with the suffix ``-Refl`` (for example
+``PS-Oracle-BRPC-F-Refl``) is the same method with ``PFConfig.theta_reflect_bounds = (0, 3)``:
+after the particle filter's random-walk move, particles that left the prior range [0, 3] are
+reflected back into it.  Names without the suffix are built exactly as before.
 """
 from __future__ import annotations
 
@@ -26,6 +31,15 @@ BASELINES: Dict[str, tuple] = {
     "PS-B-BRPC-F": ("BOCPD", True),
     "PS-Oracle-BRPC-F": ("Oracle", True),
 }
+
+
+REFL = "-Refl"                 # method-name suffix of the reflected-random-walk variant
+THETA_RANGE = (0.0, 3.0)       # support of prior_sampler below
+
+
+def split_variant(name: str) -> tuple:
+    """(repository method name, reflected variant?)"""
+    return (name[: -len(REFL)], True) if name.endswith(REFL) else (name, False)
 
 
 class OracleSegmentController(SingleSegmentController):
@@ -52,6 +66,7 @@ class OracleSegmentController(SingleSegmentController):
 
 
 def method_meta(name: str, num_particles: int = 1024) -> dict:
+    name, refl = split_variant(name)
     ctrl, ps = BASELINES[name]
     base = _base_bocpd_meta(num_particles=num_particles, delta_bpc_lambda=1.0)
     meta = dict(base, **_controller_meta("None" if ctrl == "Oracle" else ctrl),
@@ -60,6 +75,8 @@ def method_meta(name: str, num_particles: int = 1024) -> dict:
     if ps:
         meta["particle_delta_mode"] = "particle_gp_fixedsupport_online_bpc_shared_hyper"
     meta["oracle"] = ctrl == "Oracle"
+    if refl:
+        meta["pf_theta_reflect_bounds"] = THETA_RANGE
     return meta
 
 
@@ -93,6 +110,9 @@ def build_cfg(meta: dict, sigma_eps: float) -> CalibrationConfig:
     cfg.bocpd.cusum_mode = "cumulative"
     cfg.bocpd.particle_delta_mode = str(meta.get("particle_delta_mode", "shared_gp"))
     cfg.pf.num_particles = int(meta.get("num_particles", cfg.pf.num_particles))
+    if meta.get("pf_theta_reflect_bounds") is not None:      # opt-in; absent for every earlier method
+        lo, hi = meta["pf_theta_reflect_bounds"]
+        cfg.pf.theta_reflect_bounds = (float(lo), float(hi))
     cfg.model.sigma_eps = float(sigma_eps)
     cfg.model.use_discrepancy = meta.get("use_discrepancy", False)
     cfg.model.bocpd_use_discrepancy = meta.get("bocpd_use_discrepancy", cfg.model.use_discrepancy)

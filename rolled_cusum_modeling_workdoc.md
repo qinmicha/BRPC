@@ -2973,3 +2973,89 @@ uses no matching" (`nomatch_paired.csv`): `nomatch:M1 - PS`, `M1 - nomatch:M1` a
 forecasts, by subset and by detection state. The step 1 tables also split the forecasts made before detection into the
 change batch itself (`undetected_pos1`) and later batches (`undetected_later`). `diag_theta` now labels the default head
 with the eps of the run's tuned file instead of a fixed "eps=0.6".
+
+### P2 step 2 (2026-12-08): reflected theta random walk, pool weighted by the current segment
+
+Step 2 keeps `sigma_eps` = 0.2 and the step 1 settings (m = 6, eps = 1.5, beta = 0.3, alpha = 0.2, distance-based start
+weight; side setting `e0.45`) and changes one factor at a time. Both new options are opt-in; with their defaults every
+earlier method and head gives the same numbers as before (checked: two `p2s1` jobs rerun with this code reproduce every
+stored forecast of all 16 methods with largest difference 0, and the job signatures of the `p1`, `p2s1` and `p2s1b`
+folders are unchanged).
+
+**Option 1: reflected theta random walk (`PFConfig.theta_reflect_bounds`).** Math object: the particle filter's move step.
+The repository's filter resamples when ESS < 0.5 N and then moves every particle by `theta' = theta + 0.1 xi`,
+`xi ~ N(0, 1)`, with no bound, although the prior is uniform on [0, 3]. With `theta_reflect_bounds = (lo, hi)` and
+`L = hi - lo`, a moved particle outside [lo, hi] is replaced by
+
+    theta'' = lo + L - | ((theta' - lo) mod 2L) - L |,
+
+its mirror image at the nearest bound (applied again if it is still outside). For [0, 3] and theta' in [-3, 6] this is the
+toy's `reflect`: `th = |th|; th = 3 - |3 - th|`. Particles inside the interval are not touched, and no random numbers are
+used, so the random streams of two runs with and without the option stay aligned. The likelihood and the PF weights
+(discrepancy-free) are not changed. Default `None`: the unbounded move.
+
+| Code hook | Role |
+|---|---|
+| `calib/configs.py`, `PFConfig.theta_reflect_bounds` | the switch, default `None` |
+| `calib/resampling.py`, `reflect_into` | the formula above |
+| `calib/pf.py`, `ParticleFilter._reflect_theta` | called at the end of `_maybe_move` and `_maybe_move_batch` (after any move strategy) |
+| `calib/recall/local.py`, `REFL`, `split_variant`, `method_meta`, `build_cfg` | runner metadata: a method name with the suffix `-Refl` sets `pf_theta_reflect_bounds = (0, 3)` |
+
+New method names (the names without the suffix are built exactly as before): `PS-Oracle-BRPC-F-Refl`, `PS-C-BRPC-F-Refl`,
+`PS-B-BRPC-F-Refl` (and the shared-discrepancy names with the same suffix). In a pass whose local learner is a `-Refl`
+method every learner uses the reflected move: all experts of the local controller (they share `cfg.pf`), every recalled
+learner (built with `cal.cfg.pf`) and the control learner (`PS-Oracle-BRPC-F-Refl`). The SR heads of such a pass are named
+`SR-Oracle-BRPC-F-Refl[:...]`, `SR-C-BRPC-F-Refl[:...]`, `SR-B-BRPC-F-Refl[:...]`.
+
+**Option 2: pool weighted by all batches of the current segment (`HeadSpec.pool_w = "seg"`).** Math object: the weights with
+which the recalled learner is drawn from the pooled checkpoints at a rebuild (search step n <= m, current segment
+tau..t, n = t - tau + 1). Pooled particle i of entrance a has archived weight `w_i^(a)` and entrance weight `q_a`.
+
+    pool_w = "last" (default):  log W_i = log q_a + log w_i^(a)
+    pool_w = "seg":             log W_i = log q_a + log w_i^(a) + sum_{b = tau}^{t-1} log p(Y_b | X_b, theta_i)
+
+with `p(Y | X, theta) = N(Y; eta(X, theta), sigma_eps^2 I)`, the same discrepancy-free likelihood the particle filter uses
+(`loglik_and_grads(..., use_discrepancy=False)`). M particles are then drawn by systematic resampling and the learner
+assimilates B_t by its ordinary step, in both cases. With "last" the learner rebuilt at step n has therefore been weighted by
+the newest batch only (the earlier batches of the current segment enter through the mean-curve distance alone); with "seg"
+by all n batches. The discrepancy state of a drawn particle is the checkpoint's in both cases, updated with B_t only.
+`pool_w` is part of `retrieval_key` (heads with different values do not share a learner) and is defined for the search
+phase only (`cont="R2"` with `pool_w="seg"` raises). Every rebuild now also records, in the retrieval rows (`retr/`), the
+number of pooled particles (`pool_n`), the effective sample size of the pool weights (`pool_ess`) and the number of
+distinct particles among the M drawn (`n_unique`); these three columns are diagnostics and do not affect the draw. Code: `calib/recall/learner.py` (`pool_loglik`,
+`RecalledLearner.from_checkpoints(..., pre=, sigma_eps=)`), `calib/recall/driver.py` (`head_step`).
+
+**Runner profile `p2s2`.** 30 test seeds, both phase modes, tau source oracle / wCUSUM / BOCPD, PS learner only; two
+passes per stream (360 jobs), told apart by the local method name.
+
+| Pass | Heads |
+|---|---|
+| local `PS-*-BRPC-F` (no reflection) | `:off`, `:wseg`, `:wseg:M1`, `:e0.45:wseg`, `:e0.45:wseg:M1`, `:nomatch:wseg`, `:nomatch:wseg:M1` |
+| local `PS-*-BRPC-F-Refl` | `:off`, default (hard decision), `:M1`, `:R2each`, `:ctrl`, `:wseg`, `:wseg:M1`, `:e0.45`, `:e0.45:M1`, `:e0.45:R2lab`, `:e0.45:R2each`, `:e0.45:wseg`, `:e0.45:wseg:M1`, `:nomatch`, `:nomatch:M1` |
+
+`:wseg` heads are the head of the same name without `:wseg` with `pool_w="seg"`; `:nomatch:wseg` is the unmatched pool of
+`p2s1b` (`eps = 1e6`, `beta = 0`, no cap) with `pool_w="seg"`, that is, selection among all archived particles by the
+likelihood of theta alone. The pass without reflection reruns the step 1 local learner (its rows are identical to the
+step 1 folder), so its heads are compared with the step 1 heads in `figs/recall/s02/step1` and `figs/recall/s02/step1b`.
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2s2 --workers 9 --tuned figs/recall/s02/tuned.json --out_dir figs/recall/s02/step2
+    conda run -n BRPC python -m calib.recall.summarize_s2 --dir figs/recall/s02/step2 --ref figs/recall/s02/step1 figs/recall/s02/step1b
+
+Flags of the runner are unchanged (`--profile`, `--workers`, `--out_dir`, `--tuned`, `--seeds`, `--limit`, `--no_fast_fit`,
+`--no_share_learners`, `--allow_config_change`); resume by rerunning the same command. Outputs as for the other profiles:
+`raw/`, `retr/`, `labels/`, `meta/` per job and `profile.json` in the output folder. Cost measured on one seed (12 jobs,
+9 processes): 270 to 375 s per stream for a `-Refl` pass, 280 to 505 s for a pass without reflection (most of it the
+`:nomatch:wseg` pool, up to about one million pooled particles per rebuild), peak memory 0.6 to 0.7 GB per worker; with
+360 jobs that is about four hours on 8 workers.
+
+`calib/recall/summarize_s2.py` (flags `--dir`, `--ref DIR [DIR ...]`, `--workers`) reads only the passes with a PS local
+learner, reduces every stream to the mean of each metric per method and subset (`summary/s2_agg.csv`), and writes
+`summary/tables.md`, `s2_paired.csv` and `s2_runs.csv`. Methods are named `variant/head` (variant `plain` or `refl`).
+Sections: 1. reflection (each method against itself without reflection; the step 1 comparisons side by side without and
+with reflection, all forecasts and by subset), 2. `wseg` (each head against itself with the default weighting; against the
+baseline and against the other pools), 3. levels, 4. detection and cost. Metrics: joint log score, CRPS, RMSE, theta
+error and `low`, the share of forecasts with theta_hat < 0.9. Subsets defined by the detection state are used only for
+methods with the same local learner. On this machine without conda: `.venv/Scripts/python -m ...`.
+
+The job signature treats the options added per round as a group (`_LATER_HEAD_FIELDS` in the runner): a group is left out
+while all its options have their defaults, so folders written before `pool_w` existed still count as finished.

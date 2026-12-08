@@ -108,8 +108,8 @@ def pool_log(root: Path, seeds, tuned: dict, K: int, rho_s: float, design: str, 
         cur.update(t=t, n=n)
         return o_hs(h, tr, t, n, *a, **k)
 
-    def fc(cls, cks, entrances, q, M, pf_cfg, emulator, kw):
-        L = o_fc(cls, cks, entrances, q, M, pf_cfg, emulator, kw)
+    def fc(cls, cks, entrances, q, M, pf_cfg, emulator, kw, **kwargs):
+        L = o_fc(cls, cks, entrances, q, M, pf_cfg, emulator, kw, **kwargs)
         th = L.pf.particles.theta[:, 0]
         ckm = np.array([float((ck.logw.double().exp() * ck.theta.double()).sum()) for ck in cks])
         qa = np.array(q)

@@ -24,6 +24,18 @@ def random_walk_move(theta: torch.Tensor, scale: float) -> torch.Tensor:
     return theta + scale * torch.randn_like(theta)
 
 
+def reflect_into(theta: torch.Tensor, lo: float, hi: float) -> torch.Tensor:
+    """Reflect the entries of theta that lie outside [lo, hi] back into it (mirror at the nearest bound,
+    repeated if needed).  Entries inside the interval are returned unchanged, bit for bit.  For lo = 0,
+    hi = 3 and theta in [-3, 6] this is th = |th|; th = 3 - |3 - th|."""
+    L = float(hi) - float(lo)
+    if not L > 0:
+        raise ValueError("reflect_into needs lo < hi")
+    u = torch.remainder(theta - lo, 2.0 * L)
+    folded = lo + (L - (u - L).abs())
+    return torch.where((theta < lo) | (theta > hi), folded, theta)
+
+
 def liu_west_move(theta: torch.Tensor, weights: torch.Tensor, a: float, h2: Optional[float] = None) -> torch.Tensor:
     if h2 is None:
         h2 = 1.0 - a**2

@@ -44,6 +44,9 @@ class PFConfig:
     laplace_beta: float = 1e-3
     laplace_eta: float = 0.01
     pmcmc_steps: int = 2
+    # Opt-in: (lo, hi).  After the rejuvenation move, particles that left [lo, hi] are reflected back into it
+    # (see resampling.reflect_into).  None (default) keeps the unbounded move of every existing method.
+    theta_reflect_bounds: Optional[Tuple[float, float]] = None
 
 
 # @dataclass

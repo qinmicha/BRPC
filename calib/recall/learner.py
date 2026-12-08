@@ -21,6 +21,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import torch
 
 from ..configs import PFConfig
+from ..likelihood import loglik_and_grads
 from ..particle_specific_discrepancy import KernelHyperSpec, ParticleSpecificFixedSupportOnlineBPCDeltaState
 from ..particles import ParticleSet
 from ..pf import ParticleFilter
@@ -193,7 +194,11 @@ class RecalledLearner:
 
     @classmethod
     def from_checkpoints(cls, cks: Sequence[Checkpoint], entrances: Sequence[int], q: Sequence[float],
-                         M: int, pf_cfg: PFConfig, emulator, kw: DeltaKw) -> "RecalledLearner":
+                         M: int, pf_cfg: PFConfig, emulator, kw: DeltaKw,
+                         pre: Optional[Sequence[tuple]] = None, sigma_eps: Optional[float] = None) -> "RecalledLearner":
+        """pre (opt-in): earlier batches (X, Y) of the current segment.  The pooled particles are then
+        weighted by q_a * w_i * prod_b p(Y_b | X_b, theta_i) before the M particles are drawn, with the
+        same discrepancy-free likelihood the particle filter uses.  pre = None: weights q_a * w_i as before."""
         th, lw, lab, col = [], [], [], []
         for c, (ck, qa) in enumerate(zip(cks, q)):
             P = ck.theta.numel()
@@ -202,8 +207,12 @@ class RecalledLearner:
             lab.append(torch.full((P,), c, dtype=torch.long))
             col.append(torch.arange(P))
         th = torch.cat(th); lw = torch.cat(lw); lab = torch.cat(lab); col = torch.cat(col)
+        if pre:
+            lw = lw + pool_loglik(th, pre, emulator, kw.rho, sigma_eps)
         w = torch.softmax(lw, 0)
         idx = systematic(w, M)
+        # diagnostics of the draw (no effect on it): pool size, ESS of the pool weights, distinct particles drawn
+        diag = dict(pool_n=int(w.numel()), pool_ess=float(1.0 / (w * w).sum()), n_unique=int(torch.unique(idx).numel()))
         th, lab, col = th[idx], lab[idx], col[idx]
         comps = []
         new_cols = torch.empty(M, dtype=torch.long)
@@ -212,7 +221,9 @@ class RecalledLearner:
             new_cols[sel] = torch.arange(sel.numel())
             comps.append(make_component(ck, col[sel], th[sel][:, None], emulator, kw) if sel.numel() > 0 else None)
         pf = ParticleFilter(ParticleSet(theta=th[:, None].clone(), logw=torch.full((M,), -math.log(M), dtype=F64)), pf_cfg, "cpu", F64)
-        return cls(pf, PooledDelta(comps, lab, new_cols, list(entrances)))
+        obj = cls(pf, PooledDelta(comps, lab, new_cols, list(entrances)))
+        obj.build_diag = diag
+        return obj
 
     def step(self, X, Y, emulator, rho: float, sigma_eps: float) -> dict:
         diag = self.pf.step_batch(X, Y, emulator, None, rho, sigma_eps, grad_info=False, use_discrepancy=False)
@@ -224,6 +235,21 @@ class RecalledLearner:
 
     def label_weights(self) -> Dict[int, float]:
         return self.delta_state.label_weights(self.pf.particles.weights())
+
+
+def pool_loglik(theta: torch.Tensor, batches: Sequence[tuple], emulator, rho: float, sigma_eps: float,
+                chunk: int = 16384) -> torch.Tensor:
+    """sum_b log p(Y_b | X_b, theta_i) for every pooled particle: the repository's particle-filter
+    likelihood with ``use_discrepancy=False`` (what ``ParticleFilter.step_batch`` adds to the log weights)."""
+    if sigma_eps is None:
+        raise ValueError("pool_loglik needs sigma_eps")
+    out = torch.zeros_like(theta)
+    for s in range(0, theta.numel(), chunk):
+        ps = ParticleSet(theta=theta[s:s + chunk, None], logw=torch.zeros(theta[s:s + chunk].numel(), dtype=theta.dtype))
+        for Xb, Yb in batches:
+            out[s:s + chunk] += loglik_and_grads(Yb, Xb, ps, emulator, None, rho, sigma_eps, need_grads=False,
+                                                 use_discrepancy=False)["loglik"]
+    return out
 
 
 def systematic(w: torch.Tensor, M: int) -> torch.Tensor:

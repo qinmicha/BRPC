@@ -6,7 +6,7 @@ from typing import Any, Callable, Dict
 import torch
 from .particles import ParticleSet
 from .likelihood import loglik_and_grads
-from .resampling import resample_indices, random_walk_move, liu_west_move, laplace_proposal, pmcmc_move
+from .resampling import resample_indices, random_walk_move, liu_west_move, laplace_proposal, pmcmc_move, reflect_into
 from .emulator import Emulator
 from .delta_gp import OnlineGPState
 from .configs import PFConfig
@@ -62,6 +62,13 @@ class ParticleFilter:
                 )["loglik"]
                 return ll  # flat prior
             self.particles.theta = pmcmc_move(self.particles.theta, logpost, steps=self.config.pmcmc_steps, proposal_scale=self.config.random_walk_scale)
+        self._reflect_theta()
+
+    def _reflect_theta(self) -> None:
+        # opt-in (PFConfig.theta_reflect_bounds); with the default None nothing changes
+        bounds = getattr(self.config, "theta_reflect_bounds", None)
+        if bounds is not None:
+            self.particles.theta = reflect_into(self.particles.theta, float(bounds[0]), float(bounds[1]))
 
     def step(self,
              x_t: torch.Tensor,
@@ -189,3 +196,4 @@ class ParticleFilter:
                 )["loglik"]
                 return ll  # flat prior
             self.particles.theta = pmcmc_move(self.particles.theta, logpost, steps=self.config.pmcmc_steps, proposal_scale=self.config.random_walk_scale)
+        self._reflect_theta()
