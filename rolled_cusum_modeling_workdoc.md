@@ -3145,7 +3145,11 @@ differences against the baseline, with the scores on the same subsets), 0e (retr
 `summary/s2_retr.csv`). New subsets: `rev3`, `first3` (batches 2
 to 4 of a true revisit / first visit), `det3` (the first three forecasts after a restart of the local learner, `n_det` in
 {2, 3, 4}), `det3_change` (the restart is within 2 batches after a true change), `det3_false` (the restart is a false
-alarm), `det_late` (`n_det` >= 5). New metric `pi_rec`, the weight of the recalled learner in the M1 mixture. A method that
+alarm), `det_late` (`n_det` >= 5), and `rev3_before` / `rev3_after`: the `rev3` forecasts with `n_det > n_true` (the local
+learner has not restarted since the true change, so the forecast is made by the learner of the previous segment) / with
+`n_det <= n_true` (it has restarted on the revisit). They split primary 2 by detection state as a secondary table (share
+of the forecasts in each, each method minus the baseline, contrasts); with oracle tau all `rev3` forecasts are after the
+restart. New metric `pi_rec`, the weight of the recalled learner in the M1 mixture. A method that
 occurs in several folders is compared across them (the largest difference is printed in the header) and merged, taking
 for each column the first folder that has it.
 

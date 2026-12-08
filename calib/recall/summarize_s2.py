@@ -49,6 +49,7 @@ NEED = ["method", "seed", "phase", "tau_source", "t", "n_true", "n_det", "revisi
 TRUTH_SUBSETS = ["all", "revisit", "first", "pos1", "firstm", "late", "rev3", "first3"]
 STATE_SUBSETS = ["undetected", "after_change", "after_false_alarm"]
 RESTART_SUBSETS = ["det3", "det3_change", "det3_false", "det_late"]
+REV3_SPLIT = ["rev3_before", "rev3_after"]   # rev3 forecasts made before / after the local learner restarted on the revisit
 RETR_METR = ["share", "borrowed", "corr_w", "corr_w_borrowed", "top1_reg_ok", "n_sel"]
 
 
@@ -84,6 +85,8 @@ def agg_file(arg) -> pd.DataFrame:
              "rev3": rev & (nt >= 2) & (nt <= 4), "first3": ~rev & (nt >= 2) & (nt <= 4),
              "undetected": lag < 0, "after_change": (lag >= 0) & (lag <= 2), "after_false_alarm": lag > 2,
              "det3": d3, "det3_change": d3 & (lag >= 0) & (lag <= 2), "det3_false": d3 & (lag > 2), "det_late": nd >= 5}
+    r3 = masks["rev3"]                             # primary 2 by detection state: before / after the restart on the revisit
+    masks.update({"rev3_before": r3 & (lag < 0), "rev3_after": r3 & (lag >= 0)})
     out = []
     for name, mk in masks.items():
         x = df[mk]
@@ -401,7 +404,8 @@ def main(argv=None):
                      "Subsets: `rev3` / `first3` = forecasts of batches 2 to 4 of a true revisit / first visit; `pos1` = the first batch "
                      f"of a true segment; `firstm` = batches 2 to {m + 1}; `late` = batches 9 and later; `det3` = the first three "
                      "forecasts after a restart of the local learner (`det3_change` after a restart within 2 batches of a true change, "
-                     "`det3_false` after a false alarm), `det_late` = the fourth forecast after a restart and later.", ""]
+                     "`det3_false` after a false alarm), `det_late` = the fourth forecast after a restart and later; `rev3_before` / "
+                     "`rev3_after` = the `rev3` forecasts made before / after the local learner restarted on the revisit.", ""]
     DG = {"ls_joint": 3, "crps": 4, "rmse_f": 4, "rmse_y": 4, "theta_err": 4, "low": 3, "sd_pred": 4, "cov90": 3, "cov50": 3,
           "cov90_g": 3, "cov50_g": 3}
 
@@ -428,6 +432,31 @@ def main(argv=None):
                T.table([(c[0], (P, c[1]), (P, c[2])) for c in hard_contrasts], metric, sname, "main: contrasts, hard decision", DG[metric]), "",
                f"### main table, {title}: levels", "",
                T.levels([(P, h) for h in ["PS"] + main_heads], metric, sname, DG[metric], ci=True), ""]
+    # primary 2 by detection state (secondary): with detected tau some rev3 forecasts are made before the restart
+    nn = agg[(agg.variant == P) & (agg["head"] == "PS") & agg.subset.isin(["rev3"] + REV3_SPLIT)].pivot_table(
+        index=["tau_source", "phase", "seed"], columns="subset", values="n").fillna(0.0)
+    if "rev3" in nn.columns:
+        recs = []
+        for sub in REV3_SPLIT:
+            if sub not in nn.columns:
+                continue
+            for (ts, ph), g in (nn[sub] / nn["rev3"]).groupby(level=["tau_source", "phase"]):
+                mean, lo, hi, _ = ci95(g.to_numpy())
+                recs.append(dict(tau_source=ts, phase=ph, subset=sub, cell=f"{mean:.3f} [{lo:.3f}, {hi:.3f}]"))
+        if recs:
+            piv = pd.DataFrame(recs).pivot_table(index=["tau_source", "phase"], columns="subset", values="cell", aggfunc="first", sort=False)
+            md += ["### primary 2 by detection state: share of the rev3 forecasts made before and after the restart", "",
+                   "`rev3_before`: the local learner has not restarted since the true change (the forecast is still made by the "
+                   "learner of the previous segment); `rev3_after`: it has. With oracle tau every rev3 forecast is after the restart.", "",
+                   to_md(_ordered(piv.reindex(columns=[c for c in REV3_SPLIT if c in piv.columns]))), ""]
+    for sname in REV3_SPLIT:
+        for metric in ("rmse_f", "ls_joint"):
+            md += [f"### primary 2 by detection state, {metric} on {sname}: each method minus the restart baseline (M1 mixture)", "",
+                   T.table([(h, (P, h), (P, "PS")) for h in main_heads], metric, sname, "main by detection state: method - PS", DG[metric]), "",
+                   f"### primary 2 by detection state, {metric} on {sname}: contrasts between methods (M1 mixture)", "",
+                   T.table([(c[0], (P, c[1]), (P, c[2])) for c in contrasts], metric, sname, "main by detection state: contrasts", DG[metric]), ""]
+        md += [f"### primary 2 by detection state, rmse_f on {sname}: each method minus the restart baseline (hard decision)", "",
+               T.table([(h, (P, h), (P, "PS")) for h in hard_heads], "rmse_f", sname, "main by detection state: method - PS, hard decision", DG["rmse_f"]), ""]
 
     # ------------------------------------------------------------------ 0b. random-history control
     md += ["## 0b. Random-history control: the method minus its control", "",
@@ -439,7 +468,7 @@ def main(argv=None):
     for metric in ("ls_joint", "rmse_f", "crps", "theta_err", "low"):
         md += [f"### method minus random-history control, {metric} (all forecasts)", "",
                T.table([(c[0], (P, c[1]), (P, c[2])) for c in ctl], metric, "all", "random control: all", DG[metric]), ""]
-    for sname in ["revisit", "first", "pos1", "rev3", "first3", "firstm", "late"] + STATE_SUBSETS + RESTART_SUBSETS:
+    for sname in ["revisit", "first", "pos1", "rev3", "first3", "firstm", "late"] + STATE_SUBSETS + RESTART_SUBSETS + REV3_SPLIT:
         for metric in ("ls_joint", "rmse_f"):
             md += [f"### method minus random-history control, {metric}, subset {sname}", "",
                    T.table([(c[0], (P, c[1]), (P, c[2])) for c in ctl], metric, sname, "random control: by subset", DG[metric]), ""]
@@ -467,7 +496,7 @@ def main(argv=None):
             ("when, how many, how concentrated", [(1, (P, f"{strict}:rand")), (-1, (P, "rand"))]),
             (f"{strict} - {strict}:rand", [(1, (P, f"{strict}")), (-1, (P, f"{strict}:rand"))]),
             ("M0 - rand", [(1, (P, "M0")), (-1, (P, "rand"))])]
-    for sname in ["all", "rev3", "revisit", "first3", "first", "pos1", "det3", "det_late", "undetected"]:
+    for sname in ["all", "rev3", "revisit", "first3", "first", "pos1", "det3", "det_late", "undetected"] + REV3_SPLIT:
         for metric in ("rmse_f", "ls_joint"):
             md += [f"### strict against tuned threshold in two parts (M1 mixture), {metric}, subset {sname}", "",
                    T.combo_table(dec, metric, sname, "strict against tuned: two parts", DG[metric]), ""]
