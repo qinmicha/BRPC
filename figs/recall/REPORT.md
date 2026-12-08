@@ -83,7 +83,7 @@ Readings I took where the prompt leaves a choice (each is a field of `MRConfig`)
 
 | Item | Reading taken | Consequence |
 |---|---|---|
-| Separation of regimes | The 8 base regimes are sampled with pairwise distance of at least 0.25 between their phase-averaged mean curves (RMS over x ~ U[0,1]). The 2 confusable partners copy a base regime with `a2` shifted by +-0.3. | On the test seeds a confusable pair is 0.19 apart on average (0.12 to 0.29). The smallest distance among all 10 regimes is 0.17 on average (minimum 0.09), because a partner can land near a third regime. Michael's numpy toy used a minimum separation of 0.15, so my non-confusable regimes are easier to tell apart than the toy's, and my confusable pairs are about as close as the toy's closest pairs. |
+| Separation of regimes | The 8 base regimes are sampled with pairwise distance of at least 0.25 between their phase-averaged noiseless curves (RMS over x ~ U[0,1]). The 2 confusable partners copy a base regime with `a2` shifted by +-0.3. | On the test seeds a confusable pair is 0.19 apart on average (0.12 to 0.29). The smallest distance among all 10 regimes is 0.17 on average (minimum 0.09), because a partner can land near a third regime. Michael's numpy toy used a minimum separation of 0.15, so my non-confusable regimes are easier to tell apart than the toy's, and my confusable pairs are about as close as the toy's closest pairs. |
 | rho_s = 0.25 with K = 10 | 2.5 structured sources rounds to 2 (Python's `round`). | 19% of the changepoints follow a structured source; about 14 structured transitions per stream. |
 | Structured transition | From a structured source the successor is taken with probability 0.9, otherwise uniform over the other regimes. | Each structured transition occurs 7 times per stream on average (1 to 14). |
 | First k forecasts | Positions 2 to k + 1 of the true segment, k = min(8, segment length - 1). | The forecast of a segment's first batch is made before any learner can know of the change, so it is not counted as "after the changepoint". |
@@ -108,8 +108,9 @@ How SR is wired into the repository (details in `rolled_cusum_modeling_workdoc.m
 
 - The local learner is an unchanged repository calibrator. It alone drives detection; a head never feeds back into it.
   After every batch its anchor expert is stored as a float32 checkpoint.
-- Fingerprints are the reference file's `model_mean`, computed from (x, y) only with the reference file's own settings
-  (noise 0.2, tempering 0.1, fixed kernel on 12 support points). No learner state enters a distance.
+- The batch mean curve mu_hat_b is the reference file's `model_mean`, computed from (x, y) only with the reference
+  file's own settings (noise 0.2, tempering 0.1, fixed kernel on 12 support points). No learner state enters a
+  distance.
 - When the controller opens a segment at tau, for n = 1..m the entrances `a` in completed segments are scored by
   `-beta |R| D^2(a)` (plus `kappa log P_hat` for W3), `Q = {a : D <= eps}`, and the recalled learner is rebuilt from the
   checkpoints `archive[a + n - 1]` of the at most 32 entrances with weight above 1e-4, then assimilates the batch with the
@@ -1125,7 +1126,7 @@ Not run in P1:
 - Exp 3 (retrieval after n = m, tracking, lower-bound pruning, the ANN index), the K sweep and the optional environments: P3.
 - W2 (dropped by the scope change; the window is implemented but was not run), the ENT and MM initialisations, the `fullT`
   label update and the Mahalanobis-overlap distance: not implemented. P1 used PART initialisation, labels that ride with
-  the particles, and the plain L2 fingerprint distance throughout.
+  the particles, and the plain L2 distance between mean curves throughout.
 
 Suggested order for P2, with the reason for each change from the prompt's order:
 

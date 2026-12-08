@@ -40,7 +40,7 @@ class MRConfig:
     len_max: int = 20
     phase_mode: str = "reset"        # reset | random
     design: str = "H"                # H | S
-    min_sep: float = 0.25            # min pairwise L2(F_X) distance between regime mean curves
+    min_sep: float = 0.25            # min pairwise L2(F_X) distance between noiseless regime curves
     n_confusable: int = 2
     confusable_shift: float = 0.3    # a2 shift of the confusable partner
     batch_size: int = 20             # design S
@@ -68,7 +68,7 @@ class Stream:
     successor: np.ndarray             # int [K]
     segments: List[Dict]              # reg, s0, len, tau, pred_type, revisit
     batches: List[Dict]               # x, y, f, seg, reg, phase, phi, th, N, lo, hi
-    regime_dist: np.ndarray           # [K, K] L2 distance between mean curves
+    regime_dist: np.ndarray           # [K, K] L2 distance between noiseless regime curves
     f_grid: np.ndarray = field(default=None)   # [T, J] noiseless curve on the grid
 
 

@@ -1,8 +1,14 @@
-"""Learner-free batch fingerprints mu_hat_b on a common grid (Section 1.2(a)).
+"""Learner-free batch mean curves mu_hat_b on a common grid (Section 1.2(a)).
 
-The fingerprint uses a fixed restart prior (uniform theta grid), the tempered projected
+The mean curve uses a fixed restart prior (uniform theta grid), the tempered projected
 likelihood and a fixed SE kernel on a fixed support. It never reads a stored learner, so
 recall cannot feed back into later distances.
+
+Naming: mu_hat_b is called the "mean curve" everywhere (reports, workdoc, the .tex note).
+The identifiers in this module keep their first names so that existing imports and
+stored outputs stay valid: module ``fingerprint``, ``FPConfig``, ``Fingerprinter``,
+``fingerprints`` and the ``fp`` timing key in ``profile.json`` all refer to the mean
+curve.
 """
 from __future__ import annotations
 
@@ -17,7 +23,7 @@ from .multiregime import GRID, GRID_H
 
 @dataclass
 class FPConfig:
-    sigma: float = 0.2        # noise sd used inside the fingerprint likelihood
+    sigma: float = 0.2        # noise sd used inside the mean-curve likelihood
     eta_theta: float = 0.1    # tempering of the projected likelihood
     eta_delta: float = 1.0
     k_var: float = 0.5
@@ -61,6 +67,7 @@ class Fingerprinter:
 
 
 def fingerprints(batches, cfg: FPConfig = FPConfig()) -> np.ndarray:
+    """Mean curves mu_hat_b of all batches on GRID, shape [T, J]."""
     fp = Fingerprinter(cfg)
     return np.array([fp.mean(b["x"], b["y"]) for b in batches])
 

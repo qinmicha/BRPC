@@ -213,7 +213,7 @@ def run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: i
         heads.append(hd)
     rows: List[dict] = []
     audit = dict(n_scored=0, tag_changed=0)
-    timing = dict(fp=t_fp, local=0.0, freeze=0.0, heads=0.0)
+    timing = dict(fp=t_fp, local=0.0, freeze=0.0, heads=0.0)   # fp = time spent on the mean curves
     seg_of_batch = [b["seg"] for b in st.batches]
 
     for t in range(T):

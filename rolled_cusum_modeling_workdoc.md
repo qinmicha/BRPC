@@ -2768,7 +2768,7 @@ New, opt-in code only (no existing method or file changed): the package `calib/r
   The local learner drives detection. After every batch a float32 snapshot of its anchor expert
   (theta particles, log-weights, fixed-support GP means, covariance, support and hyperparameters) goes to the archive
   (`learner.snapshot`, `learner.Checkpoint`).
-- **Fingerprints** (`fingerprint.py`): the reference file's `model_mean`, computed from (x, y) only; no learner state is used.
+- **Mean curves** mu_hat_b (`fingerprint.py`; the module and its `FPConfig`, `Fingerprinter`, `fingerprints` keep their first names, and "mean curve" is the term used everywhere else): the reference file's `model_mean`, computed from (x, y) only; no learner state is used.
 - **Search** (`driver.head_step`): after a restart at tau, for n = 1..m, entrances a in completed segments are scored by
   `-beta |R| D^2(a) + kappa log P_hat(c(a) | l_prev)`, with Q = {a : D^2 <= eps^2} and a softmax over Q.
   Windows: W0 `R = {0..n-1}`, W1 `R = {-n..n-1}`, W2 `R = {n-m..n-1}` (implemented, not run after the 2026-12-08 scope change).
