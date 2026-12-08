@@ -3263,3 +3263,71 @@ with recall on, mixture weight of the recalled learner, share of search steps wi
 entrances, weight on the regime's own entrances, true distance and age of the pooled entrances). Order of averaging:
 forecasts of a segment, segments of a group within a seed, then seeds (mean and 95% t-interval). Output:
 `summary/drift_tables.md`, `drift_seg.csv`, `drift_gain.csv`, `drift_paired.csv`.
+
+### P2 pilot (2026-12-08): widened baseline, vague mixture component, theta x delta borrowing ablation
+
+Why: in step 2 the log score gain of the recall mixtures did not need matching (the random-history control got all of
+it), and the baseline's intervals are too narrow (90% coverage 0.78 to 0.83). This pilot asks, on 5 test seeds, (1) how
+much of the gain a baseline with a wider predictive distribution gets without any history, (2) whether a mixture with an
+explicit vague component separates "width" from "matched history", and (3) which part of a checkpoint carries the
+benefit: the theta particles or the discrepancy. Everything is opt-in; with the defaults all earlier heads give the
+same numbers (the `:e0.45`, `:e0.45:M1`, `:nomatch`, `:nomatch:M1` heads of the pilot reproduce the `p2s2b` folder, see
+the reproduction line in `pilot_tables.md`).
+
+**Widened forecast, `calib/recall/predictive.py::widen(fr, c)`.** The local forecast is a mixture over experts e and
+particles p of N(mu_ep, Sigma_e). `widen` returns the mixture with the same weights and means and covariances
+c^2 Sigma_e. The predictive mean, RMSE and theta_hat are unchanged; the spread between particle means is not scaled,
+so the total predictive sd grows by somewhat less than c.
+
+**New `HeadSpec` fields (`calib/recall/driver.py`).**
+
+- `widen` (default 1.0): the factor c.
+- `vague` (default `none`; `wide` | `pool`), `vague_head`, `pi_vague` (default 0.5).
+  - `vague="none"` with `widen != 1` (requires `disabled=True`): the head is the widened baseline.
+  - `vague="wide"`: mixture component "vague" = the widened local forecast.
+  - `vague="pool"`: component "vague" = the recalled learner of the earlier head named `vague_head` (in the pilot the
+    equal-weight history pool `:nomatch`), present while that head has a recalled learner.
+  - Mixture (`vague_forecast`): components loc (local learner), rec (the head's own recalled learner, while there is
+    one; never for a `disabled` head), vague. Forecast p = sum_k pi_k p_k. Weights restart at every restart of the local
+    learner from pi_loc = 1. A component that appears enters with weight p and the others are multiplied by 1 - p
+    (p = `pi_vague` for vague; for rec the head's M1 start weight, i.e. the distance rule clip(1 - D_min/eps, 0.05,
+    0.95) or 1/2); if both appear at the same batch, vague enters first. A component that disappears is dropped and
+    the rest renormalised. After each forecast: pi_k <- pi_k p_k(Y_t | X_t), normalise, then (1 - alpha) pi + alpha / K
+    over the K components present (the M1 fixed-share update). New output columns `vague_on`, `pi_vague`.
+- `borrow` (default `both`; `theta` | `delta`): what the recalled learner takes from the selected checkpoints
+  (`RecalledLearner.from_checkpoints(borrow=..., local_ck=..., seg=...)` in `calib/recall/learner.py`). The search, the
+  selected entrances, their weights q and the mixing rule are those of the method.
+  - `theta`: the theta particles are pooled and drawn exactly as in the method; the discrepancy holds nothing from
+    history: one block with the local learner's support and kernel hyperparameters at this batch, started at mean 0
+    and the kernel covariance on the support, and updated with the earlier batches of the current segment under the
+    pooled particles (`fresh_component`); the ordinary step then assimilates the newest batch.
+  - `delta`: the theta particles and weights are the local learner's own after the newest batch; each is assigned to
+    an entrance in proportion to q (systematic draw, random order) and receives the discrepancy mean of that
+    checkpoint's particle with the nearest theta, with the checkpoint's support, hyperparameters and covariance. At
+    the build the particle filter is not stepped again (the particles already hold the newest batch); the discrepancy
+    is updated with the newest batch. Caveat: the historical discrepancy was fitted under the historical theta, so
+    pairing it with a local theta that is far from every historical particle is a mismatch by construction.
+  - As in the method the recalled learner is rebuilt at each of the first m batches of a segment and afterwards
+    continues by its own particle filter and discrepancy updates. `borrow` is part of the retrieval key, so each
+    ablation head owns its learner.
+
+**Runner profile `p2w`** (`calib/run_recall_multiregime.py`; constants `WIDE_GRID = (1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2,
+2.5)`, `VAGUE_GRID = (1.5, 2, 3)`). One pass per stream with the plain local learner and `intervals=True`; default
+seeds are test seeds 0 to 4 (2 phase modes x 3 tau sources = 30 jobs). Heads: `:off`, `:wide<c>` (widened baseline),
+`:LW<c>` (local + wide mixture, no history), `:e0.45`, `:e0.45:M1`, `:nomatch`, `:nomatch:M1` (as in `p2s2b`, same
+random streams), `:e0.45:M3w<c>` (local + strict recall + wide), `:e0.45:M3p` (local + strict recall + equal-weight
+pool), `:e0.45:thonly[:M1]`, `:e0.45:donly[:M1]` (ablation; with `:e0.45[:M1]` = borrow both and the baseline = borrow
+nothing this is the 2 x 2). The factor c of each family is chosen on validation seeds only.
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2w --workers 8 --tuned figs/recall/s02/tuned.json --seeds 1000 1001 1002 1003 1004 --out_dir figs/recall/s02/pilot_val
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2w --workers 8 --tuned figs/recall/s02/tuned.json --out_dir figs/recall/s02/pilot
+    conda run -n BRPC python -m calib.recall.summarize_pilot --dir figs/recall/s02/pilot --val figs/recall/s02/pilot_val --ref figs/recall/s02/step2b
+
+**`calib/recall/summarize_pilot.py`** (flags `--dir`, `--val`, `--ref`, `--workers`). Chooses c per family as the value
+with the best `ls_joint` over all forecasts, averaged over the six cells of the `--val` folder; then, on the `--dir`
+seeds, paired differences with 95% t-intervals (metrics and subsets of `summarize_s2`): log score against the baseline,
+against the widened baseline and against the local + wide mixture; `rmse_f` on `rev3`, `rev3_after`, `all`; interval
+coverage and predictive sd; the ablation for the hard decision and for the M1 mixture. `--ref` supplies heads that the
+pilot pass does not run (`:M1`, `:e0.45:rand:M1` from `p2s2b`, same seeds). Output: `summary/pilot_tables.md`,
+`pilot_paired.csv`, `pilot_chosen.json`. With 5 seeds the intervals are wide; the pilot is for deciding what to
+extend, not for claims.
