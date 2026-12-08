@@ -3341,3 +3341,73 @@ is the baseline's level table from `figs/recall/s02/step2/summary/s2_agg.csv`. I
 result file.
 
     conda run -n BRPC python -m calib.recall.build_summary_for_review
+
+### P2 follow-up (2026-12-08): discrepancy-strength control, archive theta diagnostic, x coverage split
+
+Added after an outside review of the pilot. Nothing here changes a forecast of an existing head: with the defaults
+(`lam = 1`, no `--lam`) streams, job keys, result files and manifests are identical to before, and the new retrieval
+columns are evaluation only (checked: a 120-batch oracle pass gives the same forecasts with and without them).
+
+**Discrepancy strength lambda** (`calib/recall/multiregime.py`: `MRConfig.lam`, default 1; `truth(x, phi, th, lam)`).
+With theta*_t the L2 projection of the truth f_t on [0, 1] (as before), the stream uses
+
+    f_{t,lambda}(x) = y_sim(x, theta*_t) + lambda * (f_t(x) - y_sim(x, theta*_t)),      lambda in [0, 1].
+
+lambda = 1 is the original truth, lambda = 0 a simulator that is exactly right at theta*_t. For every lambda the inputs
+x, the noise draws, the regime sequence, the segment lengths and theta*_t are the same (the random draws do not depend
+on lambda), and theta*_t is still the L2 projection of f_{t,lambda}: with r = f - y_sim(theta*) and
+Delta = y_sim(theta*) - y_sim(theta), ||f_lambda - y_sim(theta)||^2 - ||f_lambda - y_sim(theta*)||^2
+= (1 - lambda) ||Delta||^2 + lambda (||Delta + r||^2 - ||r||^2) >= 0. `f_grid` (mean curves on the grid, evaluation
+only) uses the same f_lambda.
+
+**Runner flag `--lam <value>`** (`calib/run_recall_multiregime.py`, any profile). Sets `lam` for every job; the job key
+gets the suffix `_lam<value>`, the result files a column `lam`, the manifest `config["lam"]`. Without the flag nothing
+changes. Thresholds, m, beta and the factors c are not tuned again for lambda < 1.
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2w --workers 8 --tuned figs/recall/s02/tuned.json --out_dir figs/recall/s02/lam1
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2w --workers 8 --tuned figs/recall/s02/tuned.json --lam 0.5 --out_dir figs/recall/s02/lam0.5
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2w --workers 8 --tuned figs/recall/s02/tuned.json --lam 0 --out_dir figs/recall/s02/lam0
+
+(`lam1` is the pilot again, run after the diagnostic columns below were added.)
+
+**Archive theta columns** (`calib/recall/driver.py`, retrieval rows of every search step; they use the true labels and
+theta*_t and never enter a forecast). `Tracker.thbar[s]` is the posterior mean of theta of the local learner's
+checkpoint after batch s. At search step n of a segment that the local learner started at tau (the last observed batch
+is t = tau + n - 1), the checkpoint that belongs to an entrance a is `archive[a + n - 1]`, a learner that has also seen
+n batches since its restart, and its error is e(a) = |thbar[a + n - 1] - theta*_t|.
+
+| column | meaning |
+|---|---|
+| `th_loc_err` | error of the local learner, \|thbar[t] - theta*_t\| |
+| `th_sel_err` | sum_a q_a e(a) over the pooled entrances (NaN when nothing is pooled) |
+| `th_selmean_err` | error of the pooled mean, \|sum_a q_a thbar[a + n - 1] - theta*_t\| |
+| `th_sel_best` | min of e(a) over the pooled entrances |
+| `th_all_err`, `th_best_err` | mean and min of e(a) over all available entrances |
+| `th_better` | share of all available entrances with e(a) < `th_loc_err` |
+| `th_reg_err`, `th_reg_best`, `th_reg_better` | the same three over the entrances of the true regime |
+| `th_regend_err`, `th_regend_best` | mean and min error of the last checkpoint of every earlier visit of the true regime |
+
+`th_best_err` and `th_reg_best` are minima over many candidates chosen with theta*_t, so they are optimistic by
+construction; the means and the shares are the fair comparison with the local learner.
+
+**`calib/recall/summarize_followup.py`** (flags `--cov <folders>`, `--lam <value>=<folder> ...`, `--out`, `--wide`,
+`--lw`, `--workers`). Offline; runs no experiment.
+
+    conda run -n BRPC python -m calib.recall.summarize_followup --cov figs/recall/s02/step2b --lam 1=figs/recall/s02/lam1 0.5=figs/recall/s02/lam0.5 0=figs/recall/s02/lam0 --out figs/recall/s02/followup
+
+- Part A, x coverage. The stream is regenerated from the seed (and checked against the stored theta*) to get the x
+  range of every batch. For a forecast of batch t by a local learner with `n_det` = position in its detected segment,
+  the learner has seen batches t - n_det + 1 .. t - 1. [0, 1] is cut into four quarters; `cover` = number of quarters
+  covered by the union of the seen ranges: 2 "half" (one half interval only), 3 "three quarters", 4 "full".
+  `inside` = 1 when the range of the forecast batch lies in that union. Tables by `n_det` group (2, 3, 4, 5-8, >= 9):
+  theta error, `rmse_f`, `ls_joint` of the baseline and of the recall heads minus the baseline. At `n_det` = 2 one batch
+  has been seen, full with probability 0.5 independently of everything else, so half against full is a randomized
+  comparison there.
+- Part B, archive theta: the columns above on the search steps of true revisits with an entrance of the true regime,
+  by search step, with paired differences against the local learner.
+- Part C, lambda: levels and the theta x delta ablation (M1 and hard decision) for every lambda, theta error on
+  `all` / `det3` / `rev3`, `rmse_f` on `rev3` / `all`, `ls_joint` on `all`; the coverage tables by lambda.
+
+Output: `<out>/followup_tables.md`, `cover_<folder>.csv`, `cover_lam<value>.csv`, `agg_lam<value>.csv`,
+`archive_theta_lam<value>.csv`. Cells are means over seeds with 95% t-intervals; "mean of the six cells" averages the
+six tau source x phase cells within a seed first.
