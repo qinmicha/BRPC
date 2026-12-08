@@ -106,6 +106,14 @@ class HeadSpec:
                                 #   theta  only the theta particles; discrepancy from the current segment alone
                                 #   delta  only the discrepancy; theta particles are the local learner's
                                 # (RecalledLearner.from_checkpoints; the search and the mixture are unchanged)
+    pf_gate: str = "none"       # none | cover | batch: when the recalled learner may reweight its theta particles on
+                                # the newest batch B_t (ParticleFilter.step_batch, discrepancy-free likelihood)
+                                #   none   always (the method so far)
+                                #   cover  only when the inputs of the current segment's batches B_tau..B_t reach all
+                                #          four quarters of [0, 1]
+                                #   batch  only when the inputs of B_t itself reach all four quarters of [0, 1]
+                                # otherwise the step only adds B_t to the discrepancy of every particle (theta
+                                # particles and weights stay as pooled).  Uses the observed inputs only.
 
 
 def window_offsets(window: str, n: int, m: int) -> List[int]:
@@ -149,7 +157,27 @@ class Tracker:
 def retrieval_key(sp: HeadSpec) -> tuple:
     """Everything that determines the search and the recalled learner (not the mixing rule)."""
     return (sp.eps, sp.beta, sp.m, sp.window, sp.prior, sp.gamma, sp.kappa, sp.init, sp.max_ent, sp.q_floor, sp.disabled,
-            sp.pool_w, sp.pick) + ((sp.borrow,) if sp.borrow != "both" else ())
+            sp.pool_w, sp.pick) + ((sp.borrow,) if sp.borrow != "both" else ()) +         (("pf_gate", sp.pf_gate) if sp.pf_gate != "none" else ())
+
+
+def quarter_mask(x) -> int:
+    """bit q is set when some input of the batch lies in the quarter [q/4, (q+1)/4] of [0, 1]"""
+    q = np.clip(np.floor(4.0 * np.asarray(x, float).reshape(-1)).astype(int), 0, 3)
+    return int(sum(1 << int(v) for v in np.unique(q)))
+
+
+def pf_gate_skip(sp: HeadSpec, tr, t: int, X) -> bool:
+    """HeadSpec.pf_gate: True when the recalled learner must not reweight theta on batch t (inputs X)."""
+    if sp.pf_gate == "none":
+        return False
+    if sp.pf_gate == "batch":
+        return quarter_mask(X) != 15
+    if sp.pf_gate == "cover":
+        u = 0
+        for r in range(tr.tau, t + 1):
+            u |= quarter_mask(tr.st.batches[r]["x"])
+        return u != 15
+    raise ValueError(sp.pf_gate)
 
 
 class Head:
@@ -741,6 +769,9 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                                                              pc.num_particles, cal.cfg.pf, emu, kw,
                                                              pre=pre, sigma_eps=pc.sigma_eps, **bkw)
                 h.retrieval_rows[-1].update(getattr(h.learner, "build_diag", {}))   # this batch's retrieval row
+                if pf_gate_skip(sp, tr, t, X):
+                    h.learner.skip_pf_once = True          # theta stays as pooled; B_t only enters the discrepancy
+                    h.retrieval_rows[-1]["pf_skipped"] = 1
                 h.learner.step(X, Y, emu, rho, pc.sigma_eps)
             h.search_hit_t = t
             h.last_dmin = float(np.sqrt(np.min(D2[inQ])))
@@ -760,6 +791,8 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
         return
     if h.learner is not None:
         with h.rng:
+            if pf_gate_skip(sp, tr, t, X):
+                h.learner.skip_pf_once = True
             h.learner.step(X, Y, emu, rho, pc.sigma_eps)
 
 

@@ -155,6 +155,88 @@ def th_file(arg) -> pd.DataFrame:
     return a
 
 
+THC = ["th_loc_err", "th_sel_err", "th_selmean_err", "th_reg_err", "th_regend_err", "th_head_err", "head_to_local", "th_reg_better",
+       "d_sel", "d_selmean", "d_reg", "d_regend", "d_head"]
+
+
+def thcov_file(arg) -> pd.DataFrame:
+    """Archive theta by the x coverage of the current segment so far (batches tau..t), true revisits with an entrance of
+    the true regime, per head and search step.  Also what the recall head then forecasts with: the hard-decision head
+    builds its learner from the pooled checkpoints and lets it assimilate batch t (one PF step, discrepancy-free
+    likelihood); th_head_err = |theta_hat of that head at the forecast of batch t + 1 - theta*_t| (rows where it
+    forecasts with the recalled learner), head_to_local = |theta_hat of the head - theta_hat of the baseline|."""
+    path, lam = arg
+    r = pd.read_csv(path)
+    if r.empty or "th_loc_err" not in r.columns:
+        return pd.DataFrame()
+    if "event" in r.columns:
+        r = r[r.event.isna()]
+    ts = str(r.tau_source.iloc[0])
+    if ts not in TS:
+        return pd.DataFrame()
+    r = r[(r.revisit == 1) & (r.any_reg == 1)].copy()
+    seed, phase = int(r.seed.iloc[0]), str(r.phase.iloc[0])
+    meta = json.loads((Path(path).parent.parent / "meta" / (Path(path).name[:-len(".csv.gz")] + ".json")).read_text())
+    masks, th, _ = stream_masks(seed, phase, lam, meta)
+    cov = []
+    for t, tau in zip(r.t.to_numpy(), r.tau.to_numpy()):
+        u = 0
+        for b in range(int(tau), int(t) + 1):
+            u |= int(masks[b])
+        cov.append(bin(u).count("1"))
+    r["cover"] = cov
+    raw = pd.read_csv(str(path).replace("retr", "raw"), usecols=["method", "t", "theta_hat", "recall_on"])
+    core = f"{TS[ts]}-BRPC-F"
+    ps = raw[raw.method == f"PS-{core}"].set_index("t").theta_hat
+    out = []
+    for head, x in r.groupby("head"):
+        variant, hd = parse_method(head, ts)
+        if variant != "plain":
+            continue
+        x = x.copy()
+        hh = raw[raw.method == head].set_index("t")
+        tf = x.t.to_numpy() + 1                                   # the forecast made after this search step
+        on = hh.recall_on.reindex(tf).to_numpy() == 1
+        hat = hh.theta_hat.reindex(tf).to_numpy()
+        x["th_head_err"] = np.where(on, np.abs(hat - th[x.t.to_numpy()]), np.nan)
+        x["head_to_local"] = np.where(on, np.abs(hat - ps.reindex(tf).to_numpy()), np.nan)
+        for c, a in (("d_sel", "th_sel_err"), ("d_selmean", "th_selmean_err"), ("d_reg", "th_reg_err"), ("d_regend", "th_regend_err"),
+                     ("d_head", "th_head_err")):
+            x[c] = x[a] - x.th_loc_err                            # paired with the local learner on the same step
+        x["step"] = x.n.astype(int).astype(str)
+        for keys in (["step", "cover"], ["cover"]):
+            g = x.groupby(keys)[THC].mean()
+            g["rows"] = x.groupby(keys).size()
+            g = g.reset_index()
+            if "step" not in keys:
+                g["step"] = "all"
+            g["head"] = hd
+            out.append(g)
+    a = pd.concat(out, ignore_index=True) if out else pd.DataFrame()
+    if a.empty:
+        return a
+    a["seed"], a["phase"], a["tau_source"], a["lam"] = seed, phase, ts, lam
+    return a
+
+
+def thcov_table(tc: pd.DataFrame, head: str, cols: List[str], steps: List[str], signed: bool = False) -> str:
+    """rows: search step x coverage; mean of the six cells per seed, then over seeds"""
+    x = tc[(tc["head"] == head) & tc.step.isin(steps)]
+    g = x.groupby(["seed", "step", "cover"]).agg({**{c: "mean" for c in cols}, "rows": "sum"}).reset_index()
+    recs = []
+    for (stp, cov), y in g.groupby(["step", "cover"]):
+        row = {"search step": stp, "seen so far": COVER[int(cov)], "steps per seed": f"{y.rows.mean():.0f}"}
+        for c in cols:
+            v = y[c].dropna()
+            row[c] = _fmt(v, signed=signed) if len(v) >= 2 else ""
+        recs.append(row)
+    if not recs:
+        return "_no data_"
+    t = pd.DataFrame(recs)
+    t["o"] = [steps.index(v) for v in t["search step"]]
+    return to_md(t.sort_values(["o"], kind="stable").drop(columns="o").set_index(["search step", "seen so far"]))
+
+
 def _pmap(fn, args, workers):
     if workers > 1 and len(args) > 1:
         with ProcessPoolExecutor(max_workers=workers) as ex:
@@ -316,10 +398,26 @@ def lam_table(aggs: Dict[str, pd.DataFrame], pairs: List[tuple], metric: str, su
     return _cells_table(recs, idx, "col", [p[0] for p in pairs])
 
 
+def spec_table(agg: pd.DataFrame, pairs: List[tuple], specs: List[tuple], digits: int = 3) -> str:
+    """rows: (metric, subset); columns: pairs (label, head A, head B or "" for the level of A); mean of the six cells
+    per seed, then mean over seeds [95% t-interval]"""
+    recs = []
+    for metric, subset in specs:
+        x = agg[(agg.subset == subset) & (agg.variant == "plain")]
+        w = x.pivot_table(index=["tau_source", "phase", "seed"], columns="head", values=metric)
+        for lab, a, b in pairs:
+            if a not in w.columns or (b and b not in w.columns):
+                continue
+            d = (w[a] - w[b] if b else w[a]).dropna().groupby(level="seed").mean()
+            recs.append(dict(row=f"{metric}, {subset}", col=lab, cell=_fmt(d, digits, signed=bool(b))))
+    return _cells_table(recs, ["row"], "col", [p[0] for p in pairs])
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--cov", nargs="*", default=[], help="folders (lambda = 1) for the x coverage split, e.g. the 30-seed p2s2b folder")
     ap.add_argument("--lam", nargs="*", default=[], help="<lambda>=<folder> of --profile p2w runs")
+    ap.add_argument("--gate", default="", help="folder of a --profile p2g run (gated theta step of the recalled learner)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--wide", default="1.5", help="factor c of the widened baseline (validation choice of the pilot)")
     ap.add_argument("--lw", default="3", help="factor c of the local + wide mixture")
@@ -367,13 +465,16 @@ def main(argv=None):
                    "theta error:", "", cov_diff(cv, "e0.45:M1", "theta_err", base="PS"), ""]
 
     # ---------- B / C. lambda folders ----------
-    aggs, covs, ths = {}, {}, {}
+    aggs, covs, ths, thcs = {}, {}, {}, {}
     for lam, folder in lam_dirs.items():
         prof = json.loads((folder / "profile.json").read_text()) if (folder / "profile.json").exists() else {}
         m = int(prof.get("tuned", {}).get("m", 6))
         aggs[lam] = _pmap(agg_file, [(f, m) for f in _files(folder, "raw")], a.workers)
         covs[lam] = _pmap(cov_file, [(f, float(lam)) for f in _files(folder, "raw")], a.workers)
         ths[lam] = _pmap(th_file, [(f, float(lam)) for f in _files(folder, "retr")], a.workers)
+        thcs[lam] = _pmap(thcov_file, [(f, float(lam)) for f in _files(folder, "retr")], a.workers)
+        if len(thcs[lam]):
+            thcs[lam].to_csv(out / f"archive_theta_cover_lam{lam}.csv", index=False)
         aggs[lam].to_csv(out / f"agg_lam{lam}.csv", index=False)
         covs[lam].to_csv(out / f"cover_lam{lam}.csv", index=False)
         ths[lam].to_csv(out / f"archive_theta_lam{lam}.csv", index=False)
@@ -407,6 +508,19 @@ def main(argv=None):
                        f"### B.3 lambda = {lam}, {tag}, revisits: shares (borrowed: something pooled; th_better: share of all checkpoints "
                        "with a smaller error than the local learner; th_reg_better: the same among the true regime)", "",
                        th_table(th, head, "revisit", sh, True, steps_all), ""]
+            tc = thcs.get(lam, pd.DataFrame())
+            if len(tc) and "e0.45" in set(tc["head"]):
+                st3 = ["1", "2", "3", "all"]
+                md += [f"### B.6 lambda = {lam}, revisits, by the part of [0, 1] the current segment has covered so far (strict threshold, "
+                       "mean of the six cells)", "",
+                       "th_selmean_err: error of the q-weighted mean of the pooled checkpoints; th_head_err: error of the hard-decision head's "
+                       "theta at the next forecast, that is, after its learner (built from the pooled checkpoints) has assimilated the current "
+                       "batch; head_to_local: distance between that theta and the baseline's.", "",
+                       thcov_table(tc, "e0.45", ["th_loc_err", "th_sel_err", "th_selmean_err", "th_reg_err", "th_regend_err", "th_head_err",
+                                                 "head_to_local", "th_reg_better"], st3), "",
+                       f"### B.7 lambda = {lam}, the same, paired differences against the local learner on the same search step", "",
+                       "d_sel = th_sel_err - th_loc_err, d_selmean, d_reg, d_regend, d_head likewise.", "",
+                       thcov_table(tc, "e0.45", ["d_sel", "d_selmean", "d_reg", "d_regend", "d_head"], st3, signed=True), ""]
             head = "e0.45" if "e0.45" in set(th["head"]) else th["head"].iloc[0]
             md += [f"### B.4 lambda = {lam}, revisits: levels by cell (all search steps, head {head})", "", th_table(th, head, "revisit", lv, False), "",
                    f"### B.5 lambda = {lam}, first visits (no checkpoint of the true regime): levels, mean of the six cells", "",
@@ -451,6 +565,46 @@ def main(argv=None):
         for lam, cv in covs.items():
             md += [f"lambda = {lam}:", "",
                    cov_by_head(cv, ["PS", "e0.45:M1", "e0.45:thonly:M1", "e0.45:donly:M1", "nomatch:M1"], "rmse_f", "n_det=2", inside=True), ""]
+    # ---------- D. gated theta step ----------
+    if a.gate:
+        folder = Path(a.gate)
+        prof = json.loads((folder / "profile.json").read_text()) if (folder / "profile.json").exists() else {}
+        m = int(prof.get("tuned", {}).get("m", 6))
+        ag = _pmap(agg_file, [(f, m) for f in _files(folder, "raw")], a.workers)
+        cg = _pmap(cov_file, [(f, 1.0) for f in _files(folder, "raw")], a.workers)
+        tg = _pmap(thcov_file, [(f, 1.0) for f in _files(folder, "retr")], a.workers)
+        ag.to_csv(out / "agg_gate.csv", index=False)
+        cg.to_csv(out / "cover_gate.csv", index=False)
+        tg.to_csv(out / "archive_theta_cover_gate.csv", index=False)
+        seeds = sorted(int(v) for v in ag.seed.unique())
+        specs = [("theta_err", "all"), ("theta_err", "rev3"), ("theta_err", "det3"), ("rmse_f", "rev3"), ("rmse_f", "rev3_after"),
+                 ("rmse_f", "all"), ("ls_joint", "all")]
+        md += [f"## D. Recalled learner with a gated theta step (HeadSpec.pf_gate; {folder.as_posix()}, seeds {seeds})", "",
+               "gc: the recalled learner reweights its theta particles on the newest batch only when the current segment's batches "
+               "cover [0, 1]; gb: only when the newest batch itself covers [0, 1]; otherwise the batch only enters the discrepancy.  "
+               "Mean of the six cells; differences paired within seed.", ""]
+        for title, b in (("theta and discrepancy borrowed", "e0.45"), ("only theta borrowed", "e0.45:thonly")):
+            for tag, suf in (("hard decision", ""), ("M1 mixture", ":M1")):
+                U, C, B = b + suf, b + ":gc" + suf, b + ":gb" + suf
+                pairs = [("ungated - PS", U, "PS"), ("gc - PS", C, "PS"), ("gb - PS", B, "PS"), ("gc - ungated", C, U), ("gb - ungated", B, U)]
+                md += [f"### D.1 {title}, {tag}", "", spec_table(ag, pairs, specs), ""]
+        hh = ["PS", "e0.45", "e0.45:gc", "e0.45:gb", "e0.45:thonly", "e0.45:thonly:gc", "e0.45:thonly:gb"]
+        hm = ["PS"] + [h + ":M1" for h in hh[1:]]
+        md += ["### D.2 One batch seen (n_det = 2), by x coverage: hard decision", "",
+               "theta error:", "", cov_by_head(cg, hh, "theta_err", "n_det=2", inside=True), "",
+               "rmse_f:", "", cov_by_head(cg, hh, "rmse_f", "n_det=2", inside=True), "",
+               "### D.3 One batch seen (n_det = 2), by x coverage: M1 mixture", "",
+               "theta error:", "", cov_by_head(cg, hm, "theta_err", "n_det=2", inside=True), "",
+               "rmse_f:", "", cov_by_head(cg, hm, "rmse_f", "n_det=2", inside=True), "",
+               "ls_joint:", "", cov_by_head(cg, hm, "ls_joint", "n_det=2", inside=True), "",
+               "### D.4 n_det = 3 and 4, by x coverage (M1 mixture, theta error)", "",
+               "n_det = 3:", "", cov_by_head(cg, hm, "theta_err", "n_det=3"), "",
+               "n_det = 4:", "", cov_by_head(cg, hm, "theta_err", "n_det=4"), ""]
+        cols = ["th_loc_err", "th_selmean_err", "th_head_err", "d_head"]
+        for hd in ("e0.45", "e0.45:gc", "e0.45:gb"):
+            if len(tg) and hd in set(tg["head"]):
+                md += [f"### D.5 The theta the hard-decision head forecasts with after a search step, head {hd} (revisits)", "",
+                       thcov_table(tg, hd, cols, ["1", "2", "3", "all"]), ""]
     (out / "followup_tables.md").write_text("\n".join(md), encoding="utf-8")
     print("->", out / "followup_tables.md")
 

@@ -3411,3 +3411,35 @@ construction; the means and the shares are the fair comparison with the local le
 Output: `<out>/followup_tables.md`, `cover_<folder>.csv`, `cover_lam<value>.csv`, `agg_lam<value>.csv`,
 `archive_theta_lam<value>.csv`. Cells are means over seeds with 95% t-intervals; "mean of the six cells" averages the
 six tau source x phase cells within a seed first.
+
+**Opt-in gate on the recalled learner's theta step: `HeadSpec.pf_gate`** (`calib/recall/driver.py`, default `"none"` =
+unchanged behaviour; added 2026-12-08 after Part B showed where the pooled theta is lost). At a search step n <= m the
+head pools the checkpoints `archive[a + n - 1]` and then lets the pooled learner assimilate the newest batch B_t with
+the ordinary step: the particle filter reweights (and moves) the theta particles with the discrepancy-free likelihood
+of B_t, then B_t is added to every particle's discrepancy. When the inputs of B_t lie in a half interval, that
+likelihood is maximal at the L2 projection of the truth on the half interval, not at theta*_t (projection on [0, 1]),
+so the step pulls the pooled theta away from theta*_t. The gate skips the particle-filter part of the step and keeps
+the discrepancy part (`RecalledLearner.skip_pf_once`):
+
+| `pf_gate` | the recalled learner reweights theta on B_t ... |
+|---|---|
+| `none` | always |
+| `cover` | only if the inputs of the current segment's batches B_tau..B_t reach all four quarters of [0, 1] |
+| `batch` | only if the inputs of B_t itself reach all four quarters of [0, 1] |
+
+The rule uses the observed inputs only (`driver.quarter_mask`), no labels and no theta*. It applies to the leader's
+search steps and to its steps after the decision (not to continued recall R2 and not to the control learners, which no
+gated head uses). `pf_gate` is part of `retrieval_key`, so gated and ungated heads never share a learner; retrieval
+rows get `pf_skipped = 1` on search steps where the theta step was skipped. The local learner is not changed.
+
+**Runner profile `p2g`** (`calib/run_recall_multiregime.py`; 5 test seeds x 2 phase modes x 3 tau sources = 30 jobs,
+`intervals=True`). Heads: `:off`; `:e0.45[:M1]` and `:e0.45:thonly[:M1]` (the ungated heads of `p2w` with the same
+random streams, `P2W_THONLY_POS`; they reproduce that folder); the same four with `:gc` (`pf_gate="cover"`) and `:gb`
+(`pf_gate="batch"`), for example `:e0.45:gc:M1`, `:e0.45:thonly:gb`.
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2g --workers 8 --tuned figs/recall/s02/tuned.json --out_dir figs/recall/s02/gate
+    conda run -n BRPC python -m calib.recall.summarize_followup --gate figs/recall/s02/gate --out figs/recall/s02/followup_gate
+
+`summarize_followup --gate <folder>` adds Part D: gated against ungated heads and against the baseline (theta error on
+`all` / `rev3` / `det3`, `rmse_f` on `rev3` / `all`, `ls_joint`), the same by x coverage at `n_det` = 2, and the Part B
+table of the theta the head forecasts with.

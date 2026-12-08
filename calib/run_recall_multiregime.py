@@ -85,6 +85,20 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
             H.append(HeadSpec(f"{base}{tag}:rand", pick="random", **k))
             H.append(HeadSpec(f"{base}{tag}:rand:M1", pick="random", **mk, **k))
         return H
+    if profile == "p2g":
+        # Pilot: recalled theta protected from the particle-filter step on batches that do not cover [0, 1]
+        # (HeadSpec.pf_gate).  ":e0.45[:M1]" and ":e0.45:thonly[:M1]" are the ungated heads of p2w with the same
+        # random streams (they reproduce that folder); ":gc" = pf_gate "cover", ":gb" = pf_gate "batch".
+        mk = dict(mix="M1", alpha=tuned.get("alpha", 0.05), pi_start=tuned.get("pi_start", "half"))
+        alt = [a for a in tuned.get("alt", []) if a["name"] == "e0.45"][0]
+        pos = 10 + 5 * [a["name"] for a in tuned["alt"]].index("e0.45")
+        ks = dict(eps=alt["eps"], beta=alt["beta"], m=alt["m"])
+        H.append(HeadSpec(f"{base}:off", disabled=True))
+        for tag, extra, ri in (("", {}, pos), (":thonly", dict(borrow="theta"), P2W_THONLY_POS)):
+            for gtag, g in (("", "none"), (":gc", "cover"), (":gb", "batch")):
+                H.append(HeadSpec(f"{base}:e0.45{tag}{gtag}", rng_index=ri, pf_gate=g, **extra, **ks))
+                H.append(HeadSpec(f"{base}:e0.45{tag}{gtag}:M1", rng_index=ri + 1, pf_gate=g, **extra, **mk, **ks))
+        return H
     if profile == "p2w":
         # Pilot: widened baseline and mixtures with a vague component (one pass per stream, plain local learner,
         # interval diagnostics on).  Heads:
@@ -290,6 +304,12 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
             for phase in ("reset", "random"):
                 for ts in ("oracle", "wcusum", "bocpd"):
                     add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True, intervals=True)
+    elif profile == "p2g":
+        sig = tuned.get("sigma_eps", 0.05)
+        for seed in (seeds_override or TEST_SEEDS[:5]):
+            for phase in ("reset", "random"):
+                for ts in ("oracle", "wcusum", "bocpd"):
+                    add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True, intervals=True)
     elif profile == "p2w":
         # pilot on 5 test seeds; run it with --seeds 1000 1001 1002 1003 1004 into another folder to choose c
         sig = tuned.get("sigma_eps", 0.05)
@@ -344,6 +364,7 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
 
 WIDE_GRID = (1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2.0, 2.5)    # profile p2w: factors of the widened baseline
 VAGUE_GRID = (1.5, 2.0, 3.0)                            # profile p2w: factors of the wide mixture component
+P2W_THONLY_POS = 1 + len(WIDE_GRID) + len(VAGUE_GRID) + 4 + len(VAGUE_GRID) + 1   # list position of ":e0.45:thonly" in p2w (20)
 DRIFT_RATE = 2.5      # profile p2s2d: a2 shift of every regime per 1000 batches of global time
 
 
@@ -464,7 +485,8 @@ _LATER_HEAD_FIELDS = [dict(cont="R1", spawn="label", k_e=3, ctrl="none"),      #
                       dict(pool_w="last"),                                      # P2 step 2
                       dict(pick="dist", rng_index=None),                        # P2 step 2, random-history control
                       dict(widen=1.0, vague="none", vague_head="", pi_vague=0.5),   # pilot: widened / vague component
-                      dict(borrow="both")]                                      # pilot: theta x delta ablation
+                      dict(borrow="both"),                                      # pilot: theta x delta ablation
+                      dict(pf_gate="none")]                                     # follow-up: gated theta reweighting
 
 
 def _head_sig(h) -> Dict:
