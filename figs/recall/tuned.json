@@ -1,0 +1,32 @@
+{
+ "m": 6,
+ "eps": 0.6,
+ "beta": 3.0,
+ "sigma_eps": 0.05,
+ "gamma": 0.5,
+ "kappa": 1.0,
+ "alt": [
+  {
+   "name": "e0.45",
+   "m": 4,
+   "eps": 0.45,
+   "beta": 3.0,
+   "val_gain": 2.371696419132122,
+   "within_1se_of_best": true
+  },
+  {
+   "name": "e0.3",
+   "m": 4,
+   "eps": 0.3,
+   "beta": 3.0,
+   "val_gain": 1.3999713348848442,
+   "within_1se_of_best": false
+  }
+ ],
+ "val_gain": 2.6662791134906785,
+ "alpha": 0.2,
+ "pi_start": "dist",
+ "alpha_T": 0.2,
+ "pi_start_T": "dist",
+ "eta": 0.1
+}

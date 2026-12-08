@@ -2801,6 +2801,11 @@ New, opt-in code only (no existing method or file changed): the package `calib/r
 - Heads with the same search settings share one recalled learner (`driver.retrieval_key`); followers keep only their own mixture
   weights. A follower's rows are bitwise identical to running that variant alone. `--no_share_learners` disables it.
 - One thread per worker (torch and BLAS); parallelism is across streams.
+- `learner.CachedPSState` (a subclass of the repository `ParticleSpecificFixedSupportOnlineBPCDeltaState`, used only for the
+  recalled learner's components) caches kernel matrices per (support, hyperparameters) and the conditional mapping per batch,
+  so entrances that share a discrepancy state do the linear algebra once. `predictive.stats` / `finish` / `mix_stats` let the
+  mixture heads reuse the per-component scores.
+- Net effect on the 28 pilot streams: 3550 s to 1326 s of compute (2.7x), identical restart times.
 
 ### Runner
 
@@ -2808,21 +2813,41 @@ Local fallback on this machine: `.venv\Scripts\python` instead of `conda run -n 
 
     conda run -n BRPC python -m calib.run_recall_multiregime --profile <profile> [--workers 9] [--out_dir DIR]
         [--tuned figs/recall/tuned.json] [--seeds ...] [--limit N] [--no_fast_fit] [--no_share_learners]
+        [--allow_config_change]
 
 | Profile | What it runs |
 |---|---|
 | `pilot` | 2 validation seeds, both phase modes, sigma_eps in {0.05, 0.2}, all local learners, a few W0/M1 heads |
 | `tune` | W0 grid m x eps x beta on validation seeds 1000-1009, oracle tau |
 | `tune2` | Exp 2 mixing flags (alpha, start weight, eta) on the validation seeds, oracle and wCUSUM tau; needs `--tuned` |
-| `p1` | 30 test seeds (0-29): oracle / wCUSUM / BOCPD tau, PS and shared baselines, heads off, default, M1, M1T, M2, W1, W3est, W3oracle |
+| `p1` | 30 test seeds (0-29): oracle / wCUSUM / BOCPD tau, PS and shared baselines, heads off, default, M1, M1T, M2, W1, W3est, W3oracle, plus the stricter side settings in `tuned.json["alt"]` (`:<name>`, `:<name>:M1`) |
 | `p2rho`, `p2delay`, `p2S`, `p2sigma` | rho_s sweep, delayed oracle tau, design S, sigma_eps = 0.2 |
+
+**Resuming.** Every stream is one unit. Its three CSVs are written atomically and its `meta/<key>.json` is written last, with a
+`signature` of the job and head settings. Rerunning the same command skips every unit whose signature matches and whose files
+exist, and recomputes the rest, so a run interrupted by a shutdown continues where it stopped. `<out_dir>/profile.json` is the
+manifest: the exact config (profile, tuned values, seeds, limit, speed flags), the job keys, and one entry per launch (time,
+argv, workers, git commit and dirty flag). A launch whose config differs from the manifest is refused (exit code 2) unless
+`--allow_config_change` is given.
 
 Outputs: `figs/recall/<profile>/{raw,retr,labels}/*.csv.gz` (per-forecast rows, retrieval diagnostics, estimated labels),
 `meta/*.json` (timing, archive bytes, peak memory, audit, detected and true tau), `errors/`.
 
     conda run -n BRPC python -m calib.recall.select --stage tune  --dir figs/recall/tune  --out figs/recall/tuned.json
     conda run -n BRPC python -m calib.recall.select --stage tune2 --dir figs/recall/tune2 --out figs/recall/tuned.json
-    conda run -n BRPC python -m calib.recall.summarize --dir figs/recall/p1
+    conda run -n BRPC python -m calib.recall.summarize --dir figs/recall/p1 [--no_fig]
+    conda run -n BRPC python -m calib.recall.build_report --template calib/recall/report_p1.tmpl.md         --tables figs/recall/p1/summary/tables.md --out figs/recall/REPORT.md
 
 `select` picks hyperparameters on validation seeds only (mean paired gain in `ls_joint` over the head with recall off).
-`summarize` writes `summary/tables.md`, CSVs with paired differences and 95% t-intervals over seeds, and figures.
+It also records, as `alt`, the best (m, beta) at each grid eps below the selected one; these are fixed on validation seeds and
+run on the test seeds as a strictness check, not as a second round of tuning.
+`summarize` writes `summary/tables.md`, CSVs with paired differences and 95% t-intervals over seeds, and figures. Besides
+the four metrics it reports `ls_joint_clip`, the joint log score per point with every forecast clipped below at -30
+(`CLIP` in `summarize.py`), because at `sigma_eps` = 0.05 a few catastrophic forecasts carry a large share of the raw score.
+It also splits the paired gains by position in the true segment (`pos1`, `firstk`, `late`, each for revisits and first
+visits), by detection state of the forecast (`undetected`, `after_change`, `after_false_alarm`), and writes
+`score_distribution.csv` (quantiles of the per-forecast score by method). About 2.5 minutes for the 420 runs of `p1`.
+`build_report` fills a report template: a line `{{table: <heading substring> | keep=col1,col2 | where=<regex> | drop=<regex>}}`
+is replaced by the table under the first heading of `tables.md` that contains the substring, with the listed columns and the
+rows whose cells (joined by ` | `) match `where` and do not match `drop`. No number in `figs/recall/REPORT.md` is typed by
+hand in a table; the prose is in `calib/recall/report_p1.tmpl.md`.

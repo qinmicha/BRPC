@@ -23,6 +23,8 @@ SRC = {"oracle": ("SR-Oracle-BRPC-F", "PS-Oracle-BRPC-F", "Oracle-BRPC-F"),
        "wcusum": ("SR-C-BRPC-F", "PS-C-BRPC-F", "C-BRPC-F"),
        "bocpd": ("SR-B-BRPC-F", "PS-B-BRPC-F", "B-BRPC-F")}
 SUBSETS = ["all", "revisit", "first", "firstk", "firstk_revisit", "firstk_first", "confusable", "structured", "uniform"]
+CLIP = -30.0          # floor for the tail-robust copy of the joint log score (ls_joint_clip)
+ALLM = METRICS + ["ls_joint_clip"]
 
 
 def add_columns(d: pd.DataFrame, m: int) -> pd.DataFrame:
@@ -30,6 +32,7 @@ def add_columns(d: pd.DataFrame, m: int) -> pd.DataFrame:
     lag = d["n_true"] - d["n_det"]          # detected segment start minus true segment start
     d["det_kind"] = np.where(lag < 0, "undetected", np.where(lag <= 2, "after_change", "after_false_alarm"))
     d["firstm"] = (d["n_true"] >= 2) & (d["n_true"] <= m + 1)
+    d["ls_joint_clip"] = d["ls_joint"].clip(lower=CLIP)
     return d
 
 
@@ -40,6 +43,10 @@ def sub(d: pd.DataFrame, name: str) -> pd.DataFrame:
         return d[d.firstm]
     if name in ("undetected", "after_change", "after_false_alarm"):
         return d[d.det_kind == name]
+    if name in ("late_revisit", "late_first"):          # positions 9 and later of the true segment
+        return d[(d.n_true >= 9) & (d.revisit == (1 if name == "late_revisit" else 0))]
+    if name in ("pos1_revisit", "pos1_first"):          # the first batch of a true segment (forecast made before any restart)
+        return d[(d.n_true == 1) & (d.revisit == (1 if name == "pos1_revisit" else 0))]
     if name == "none_pred":
         return d[d.pred_type == "none"]
     return subset(d, name)
@@ -50,7 +57,7 @@ def seed_means(d: pd.DataFrame, methods: Sequence[str], metric: str) -> pd.DataF
     return x.groupby(["phase", "seed", "method"])[metric].mean().unstack("method")
 
 
-def paired_rows(d: pd.DataFrame, a: str, b: str, metrics=METRICS, subsets=SUBSETS, extra: Dict = None) -> List[dict]:
+def paired_rows(d: pd.DataFrame, a: str, b: str, metrics=ALLM, subsets=SUBSETS, extra: Dict = None) -> List[dict]:
     out = []
     for sname in subsets:
         x = sub(d, sname)
@@ -70,7 +77,7 @@ def paired_rows(d: pd.DataFrame, a: str, b: str, metrics=METRICS, subsets=SUBSET
     return out
 
 
-def level_rows(d: pd.DataFrame, methods: Sequence[str], metrics=METRICS, subsets=("all", "revisit", "first", "firstk")) -> List[dict]:
+def level_rows(d: pd.DataFrame, methods: Sequence[str], metrics=ALLM, subsets=("all", "revisit", "first", "firstk")) -> List[dict]:
     out = []
     for sname in subsets:
         x = sub(d, sname)
@@ -83,6 +90,25 @@ def level_rows(d: pd.DataFrame, methods: Sequence[str], metrics=METRICS, subsets
     return out
 
 
+def to_md(df, index: bool = True) -> str:
+    """Small markdown table writer (pandas.to_markdown needs the optional tabulate package)."""
+    if isinstance(df, pd.Series):
+        df = df.to_frame()
+    if index:
+        df = df.reset_index()
+    cols = [" / ".join(str(x) for x in c) if isinstance(c, tuple) else str(c) for c in df.columns]
+
+    def cell(v) -> str:
+        if isinstance(v, float):
+            return "" if np.isnan(v) else f"{v:g}"
+        return "" if v is None else str(v)
+
+    lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+    for row in df.itertuples(index=False):
+        lines.append("| " + " | ".join(cell(v) for v in row) + " |")
+    return "\n".join(lines)
+
+
 def fmt(mean, lo, hi, digits=3) -> str:
     return f"{mean:+.{digits}f} [{lo:+.{digits}f}, {hi:+.{digits}f}]"
 
@@ -91,7 +117,7 @@ def md_table(df: pd.DataFrame, index: List[str], col: str, digits=3) -> str:
     df = df.copy()
     df["cell"] = [fmt(r["diff"], r["lo"], r["hi"], digits) for _, r in df.iterrows()]
     piv = df.pivot_table(index=index, columns=col, values="cell", aggfunc="first", sort=False)
-    return piv.to_markdown()
+    return to_md(piv)
 
 
 def main(argv=None):
@@ -131,23 +157,31 @@ def main(argv=None):
                 rows += paired_rows(x, f"{sr}{suffix}", ps, subsets=["all", "revisit", "first", "firstk", "firstk_first", "confusable"],
                                     extra=dict(tau_source=ts, cmp=f"SR[{lab}] - PS restart, by setting", setting="default"))
         rows += paired_rows(x, f"{sr}:off", ps, subsets=["all"], extra=dict(tau_source=ts, cmp="SR(off) - PS restart"))
+        pos_sub = ["pos1_revisit", "pos1_first", "firstk_revisit", "firstk_first", "late_revisit", "late_first"]
+        rows += paired_rows(x, sr, ps, metrics=["ls_joint", "ls_joint_clip", "rmse_f"], subsets=pos_sub, extra=dict(tau_source=ts, cmp="by position: M0"))
+        if f"{sr}:M1" in set(x.method):
+            rows += paired_rows(x, f"{sr}:M1", ps, metrics=["ls_joint", "ls_joint_clip", "rmse_f"], subsets=pos_sub, extra=dict(tau_source=ts, cmp="by position: M1"))
         rows += paired_rows(x, sr, sh, extra=dict(tau_source=ts, cmp="SR - shared restart"))
+        if f"{sr}:M1" in set(x.method):
+            rows += paired_rows(x, f"{sr}:M1", sh, extra=dict(tau_source=ts, cmp="SR:M1 - shared restart"))
+            rows += paired_rows(x, f"{sr}:M1", ps, subsets=["undetected", "after_change", "after_false_alarm"],
+                                extra=dict(tau_source=ts, cmp="SR:M1 - PS restart"))
         rows += paired_rows(x, ps, sh, subsets=["all", "revisit", "first", "firstk"], extra=dict(tau_source=ts, cmp="PS - shared restart"))
         if "BRPC-F" in set(d.method):
             y = pd.concat([x, d[d.method == "BRPC-F"]])
             rows += paired_rows(y, sr, "BRPC-F", subsets=["all", "revisit", "first", "firstk"], extra=dict(tau_source=ts, cmp="SR - BRPC-F (no CPD)"))
-        if ts != "oracle":
+        if True:   # with oracle tau, "undetected" is the forecast of each segment's first batch (made before the restart)
             rows += paired_rows(x, sr, ps, subsets=["undetected", "after_change", "after_false_alarm"],
                                 extra=dict(tau_source=ts, cmp="SR - PS restart"))
     e0 = pd.DataFrame(rows)
     e0.to_csv(out / "exp0_paired.csv", index=False)
-    lev = pd.DataFrame(level_rows(d, [mm for mm in d.method.unique() if ":" not in mm]))
+    lev = pd.DataFrame(level_rows(d, [mm for mm in d.method.unique() if ":" not in mm or mm.endswith("BRPC-F:M1")]))
     lev.to_csv(out / "levels.csv", index=False)
     if not e0.empty:
         md += ["## Exp 0. SR (default: W0, M0) minus the particle-specific restart baseline, joint log score per point", ""]
         t = e0[(e0.cmp == "SR - PS restart") & (e0.metric == "ls_joint")]
         md += [md_table(t, ["tau_source", "phase"], "subset"), ""]
-        for metric in ("ls_point", "crps", "rmse_f", "theta_err"):
+        for metric in ("ls_joint_clip", "ls_point", "crps", "rmse_f", "theta_err"):
             t = e0[(e0.cmp == "SR - PS restart") & (e0.metric == metric) & e0.subset.isin(["all", "revisit", "first", "firstk", "confusable"])]
             md += [f"### same comparison, {metric}", "", md_table(t, ["tau_source", "phase"], "subset", 4), ""]
         bs = e0[e0.cmp.str.contains("by setting")].copy()
@@ -155,16 +189,76 @@ def main(argv=None):
             bs["mix"] = bs.cmp.str.extract(r"\[(M\d)\]")[0]
             bs["setting"] = bs.setting.map(lambda v: f"{v} (eps={eps_of.get(v)})")
             md += ["### strictness of recall: argmax setting vs the stricter side settings (all fixed on validation seeds)", ""]
-            for metric, dg in (("ls_joint", 3), ("theta_err", 4), ("rmse_f", 4), ("crps", 4)):
+            for metric, dg in (("ls_joint", 3), ("ls_joint_clip", 3), ("theta_err", 4), ("rmse_f", 4), ("crps", 4)):
                 t = bs[(bs.metric == metric) & bs.subset.isin(["all", "revisit", "first"])]
                 md += [f"#### {metric}: SR minus PS restart", "", md_table(t, ["tau_source", "phase", "setting", "mix"], "subset", dg), ""]
+        t = e0[e0.cmp.str.startswith("by position")].copy()
+        if not t.empty:
+            t["mix"] = t.cmp.str[-2:]
+            for metric, dg in (("ls_joint", 2), ("ls_joint_clip", 2), ("rmse_f", 4)):
+                tt = t[t.metric == metric]
+                md += [f"### gain over PS restart by position in the true segment, {metric}", "",
+                       "pos1 = the segment's first batch (forecast made before any learner can react); firstk = positions 2 to k+1; late = positions 9 and later.", "",
+                       md_table(tt, ["tau_source", "phase", "mix"], "subset", dg), ""]
+        # detected tau: where the gain comes from (forecast made before the change was detected, after a
+        # restart that follows a true change, or after a false alarm)
+        kinds = ["undetected", "after_change", "after_false_alarm"]
+        base_m = d[d.method.isin([v[1] for v in SRC.values()])]
+        share = (base_m.groupby(["tau_source", "phase", "seed"]).det_kind.value_counts(normalize=True)
+                 .groupby(["tau_source", "phase", "det_kind"]).mean())
+        t = e0[e0.subset.isin(kinds) & (e0.metric.isin(["ls_joint", "ls_joint_clip", "rmse_f"])) & e0.cmp.isin(["SR - PS restart", "SR:M1 - PS restart"])].copy()
+        if not t.empty:
+            t["col"] = t.cmp.str.replace(" - PS restart", "", regex=False).str.replace("SR:M1", "M1").str.replace("SR", "M0") + " " + t.metric
+            t["cell"] = [fmt(r["diff"], r["lo"], r["hi"], 4 if r["metric"] == "rmse_f" else 2) for _, r in t.iterrows()]
+            piv = t.pivot_table(index=["tau_source", "phase", "subset"], columns="col", values="cell", aggfunc="first", sort=False)
+            piv = piv[[c for c in ("M0 ls_joint", "M1 ls_joint", "M0 ls_joint_clip", "M1 ls_joint_clip", "M0 rmse_f", "M1 rmse_f") if c in piv.columns]]
+            piv.insert(0, "share of forecasts", [f"{share.get((a_, b_, c_), float('nan')):.3f}" for a_, b_, c_ in piv.index])
+            md += ["### detected tau: gain over PS restart by detection state of the forecast", "",
+                   "undetected = the true regime has changed but the local learner has not restarted yet; after_change = the current "
+                   "detected segment started within 2 batches of a true change; after_false_alarm = it started later inside a true segment.", "",
+                   to_md(piv), ""]
+        for cmp_ in ("SR - shared restart", "SR:M1 - shared restart"):
+            for metric, dg in (("ls_joint", 3), ("ls_joint_clip", 3), ("crps", 4), ("rmse_f", 4), ("theta_err", 4)):
+                t = e0[(e0.cmp == cmp_) & (e0.metric == metric) & e0.subset.isin(["all", "revisit", "first", "firstk", "confusable"])]
+                if not t.empty:
+                    md += [f"### {cmp_} (the repository's shared-discrepancy variant with the same tau source), {metric}", "",
+                           md_table(t, ["tau_source", "phase"], "subset", dg), ""]
         md += ["### other comparisons, joint log score (all forecasts)", ""]
         t = e0[(e0.metric == "ls_joint") & (e0.subset == "all") & ~e0.cmp.str.contains("by setting")]
         md += [md_table(t, ["cmp", "phase"], "tau_source"), ""]
-        md += ["### levels, joint log score per point (all forecasts)", ""]
-        t = lev[(lev.metric == "ls_joint") & (lev.subset == "all")].copy()
-        t["cell"] = [f"{r['mean']:.3f} [{r['lo']:.3f}, {r['hi']:.3f}]" for _, r in t.iterrows()]
-        md += [t.pivot_table(index="method", columns="phase", values="cell", aggfunc="first").to_markdown(), ""]
+        order = ["BRPC-F"] + [mm for ts_ in SRC for mm in (SRC[ts_][2], SRC[ts_][1], SRC[ts_][0], SRC[ts_][0] + ":M1")]
+        dgs = {"ls_joint": 2, "ls_joint_clip": 2, "crps": 4, "rmse_f": 4, "theta_err": 3}
+        for phase in ("reset", "random"):
+            t = lev[(lev.subset == "all") & (lev.phase == phase)]
+            if t.empty:
+                continue
+            piv = t.pivot_table(index="method", columns="metric", values="mean", aggfunc="first")
+            piv = piv.reindex([mm for mm in order if mm in piv.index])[list(dgs)]
+            for c, dg in dgs.items():
+                piv[c] = [f"{v:.{dg}f}" for v in piv[c]]
+            md += [f"### levels by method, phase {phase} (all forecasts; mean over seeds)", "", to_md(piv), ""]
+        for metric, dg in (("ls_joint", 3), ("ls_joint_clip", 3), ("crps", 4), ("rmse_f", 4), ("theta_err", 4)):
+            md += [f"### levels, {metric} (all forecasts; mean over seeds [95% t-interval])", ""]
+            t = lev[(lev.metric == metric) & (lev.subset == "all")].copy()
+            t["cell"] = [f"{r['mean']:.{dg}f} [{r['lo']:.{dg}f}, {r['hi']:.{dg}f}]" for _, r in t.iterrows()]
+            md += [to_md(t.pivot_table(index="method", columns="phase", values="cell", aggfunc="first")), ""]
+
+    # ------------------------------------------------------------------ score distribution (tail check)
+    rows = []
+    for ts, (sr, ps, sh) in SRC.items():
+        for meth in (sh, ps, sr, f"{sr}:M1"):
+            x = d[(d.tau_source == ts) & (d.method == meth)]
+            for phase, g in x.groupby("phase"):
+                v = g.ls_joint.values
+                q = np.quantile(v, [0.01, 0.1, 0.5, 0.9])
+                rows.append(dict(tau_source=ts, phase=phase, method=meth, mean=v.mean(), q01=q[0], q10=q[1], median=q[2], q90=q[3],
+                                 share_below_clip=float((v < CLIP).mean()),
+                                 share_of_total_from_worst_1pct=float(np.sort(v)[: max(1, len(v) // 100)].sum() / v.sum())))
+    dist = pd.DataFrame(rows)
+    dist.to_csv(out / "score_distribution.csv", index=False)
+    if not dist.empty:
+        md += [f"## Distribution of the per-forecast joint log score per point (pooled over seeds; clip floor {CLIP:g})", "",
+               to_md(dist.round(3), index=False), ""]
 
     # ------------------------------------------------------------------ Exp 2
     rows = []
@@ -184,7 +278,7 @@ def main(argv=None):
         md += ["### variant minus the particle-specific restart baseline", ""]
         t = e2[(e2.cmp == "mix - PS restart") & (e2.metric == "ls_joint") & e2.subset.isin(["all", "revisit", "first", "firstk_first", "confusable"])]
         md += [md_table(t, ["tau_source", "phase", "variant"], "subset"), ""]
-        for metric in ("crps", "rmse_f", "theta_err"):
+        for metric in ("ls_joint_clip", "crps", "rmse_f", "theta_err"):
             t = e2[(e2.cmp == "mix - PS restart") & (e2.metric == metric) & e2.subset.isin(["all", "revisit", "first"])]
             md += [f"### variant minus PS restart, {metric}", "", md_table(t, ["tau_source", "phase", "variant"], "subset", 4), ""]
 
@@ -226,26 +320,27 @@ def main(argv=None):
         fr = g.groupby(["tau_source", "phase", "variant", "n"]).mean().reset_index()
         fr.to_csv(out / "retrieval_first_visits.csv", index=False)
         md += ["## Retrieval at n = 1 (search phase), revisited segments", "",
-               rr[rr.n == 1].round(3).to_markdown(index=False), "",
+               to_md(rr[rr.n == 1].round(3), index=False), "",
                "## False recall: share of first visits (restart within 2 batches of the true change) with a nonempty Q", "",
-               fr[fr.n.isin([1, m])].round(3).to_markdown(index=False), ""]
+               to_md(fr[fr.n.isin([1, m])].round(3), index=False), ""]
         for pt in ("structured", "uniform"):
             g = retr[(retr.revisit == 1) & (retr.pred_type == pt) & (retr.n == 1)].groupby(["tau_source", "phase", "variant", "seed"]).corr_label_w.mean()
             t = g.groupby(["tau_source", "phase", "variant"]).mean().unstack("variant")
-            md += [f"### correct-label weight at n = 1, revisits after a {pt} source", "", t.round(3).to_markdown(), ""]
+            md += [f"### correct-label weight at n = 1, revisits after a {pt} source", "", to_md(t.round(3)), ""]
     if not labs.empty:
         labs = labs.copy()
         labs["variant"] = labs["head"].str.split(":", n=1).str[1].fillna("W0")
+        labs = labs[labs.variant != "off"]       # with recall off every segment gets a new label (trivially correct)
         la = labs.groupby(["tau_source", "phase", "variant", "seed"]).correct.mean().groupby(["tau_source", "phase", "variant"]).mean().unstack("variant")
         la.to_csv(out / "label_accuracy.csv")
-        md += ["## Estimated-label accuracy (share of detected segments labelled consistently with their true regime)", "", la.round(3).to_markdown(), ""]
+        md += ["## Estimated-label accuracy (share of detected segments labelled consistently with their true regime)", "", to_md(la.round(3)), ""]
 
     # ------------------------------------------------------------------ recall usage, detection, cost
     h = d[d.method.str.startswith("SR-") & ~d.method.str.endswith(":off")]
     if not h.empty:
         use = h.groupby(["tau_source", "phase", "method"])[["recall_on", "Qsize", "qmax", "pi_rec"]].mean().round(3)
         use.to_csv(out / "recall_usage.csv")
-        md += ["## Recall diagnostics (mean over forecasts)", "", use.to_markdown(), ""]
+        md += ["## Recall diagnostics (mean over forecasts)", "", to_md(use), ""]
     metas = [json.loads(Path(f).read_text()) for f in glob.glob(str(root / "meta" / "*.json"))]
     if metas:
         rows = []
@@ -259,12 +354,13 @@ def main(argv=None):
                              n_true=len(tru), n_detected=len(det), detected_within2=float(np.mean(hit <= 2)) if len(tru) else np.nan,
                              false_alarm_share=float(np.mean(near > 2)) if det.size else np.nan,
                              wall_s=mm["wall"], local_s=mm["timing"]["local"], heads_s=mm["timing"]["heads"], n_heads=len(mm.get("heads", [])),
-                             archive_mb=mm["archive_bytes"] / 2 ** 20, peak_rss_mb=mm.get("peak_rss_mb", np.nan),
+                             archive_mb=mm["archive_bytes"] / 2 ** 20, kb_per_checkpoint=mm["archive_bytes"] / 1024.0 / max(mm["T"], 1),
+                             peak_rss_mb=mm.get("peak_rss_mb", np.nan),
                              audit_ok=mm["audit"]["n_scored"] == mm["audit"]["tag_changed"], n_scored=mm["audit"]["n_scored"]))
         mt = pd.DataFrame(rows)
         mt.to_csv(out / "runs.csv", index=False)
-        det = mt.groupby(["tau_source", "local", "phase"])[["n_true", "n_detected", "detected_within2", "false_alarm_share", "wall_s", "local_s", "heads_s", "archive_mb", "peak_rss_mb"]].mean().round(2)
-        md += ["## Detection and cost per stream (means over seeds)", "", det.to_markdown(), "",
+        det = mt.groupby(["tau_source", "local", "phase"])[["n_true", "n_detected", "detected_within2", "false_alarm_share", "wall_s", "local_s", "heads_s", "n_heads", "archive_mb", "kb_per_checkpoint", "peak_rss_mb"]].mean().round(2)
+        md += ["## Detection and cost per stream (means over seeds)", "", to_md(det), "",
                f"Forecast-timing audit: {int(mt.n_scored.sum())} scored batches, state changed after scoring in every one: {bool(mt.audit_ok.all())}.", ""]
 
     (out / "tables.md").write_text("\n".join(md), encoding="utf-8")
