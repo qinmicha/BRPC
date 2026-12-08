@@ -3252,8 +3252,10 @@ Cost: about 275 s per stream (two BOCPD streams of seed 0), about 2.5 hours for 
 **`calib/recall/summarize_drift.py`** (flags `--dir`, `--ref`, `--workers`). `--ref` is the `p2s2b` folder: the same
 heads on the same streams without drift. For every true revisit segment: gap (as above), a2 shift since the previous
 visit, and per method `rmse3` (mean `rmse_f` over the forecasts of batches 2 to 4 of the segment, the second metric
-fixed in advance), `ls3` (mean `ls_joint` over the same forecasts) and `ls_seg` (mean `ls_joint` over all forecasts of
-the segment). Gain = method minus restart baseline on the same forecasts. Tables: gain by gap quartile without drift,
+fixed in advance), `ls3` (mean `ls_joint` over the same forecasts), `ls_seg` (mean `ls_joint` over all forecasts of
+the segment) and `rmse3a` (mean `rmse_f` over those of the three `rmse3` forecasts made after the local learner has
+restarted on the revisit, `n_det <= n_true`; a segment without such a forecast is left out; equal to `rmse3` with oracle
+tau). Gain = method minus restart baseline on the same forecasts. Tables: gain by gap quartile without drift,
 with drift, and the paired difference "with drift minus without" for the same segment of the same seed; the same by
 a2 shift (<= 0.1, 0.1 to 0.3, 0.3 to 0.6, > 0.6); contrasts between methods by gap (method minus random-history control,
 method minus pool without matching, strict minus tuned threshold); how much is borrowed by gap (share of forecasts

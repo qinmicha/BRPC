@@ -19,6 +19,9 @@ Scores per segment:
           (batches 2 to 4 of the segment; the second metric fixed in advance for the main experiment)
   ls3     ls_joint, mean over the same forecasts
   ls_seg  ls_joint, mean over all forecasts of the segment
+  rmse3a  rmse_f, mean over those of the three rmse3 forecasts that were made after the local learner had
+          restarted on the revisit (n_det <= n_true); a segment without such a forecast is left out.  With
+          oracle tau it equals rmse3.
 """
 from __future__ import annotations
 
@@ -41,12 +44,13 @@ GAP_EDGES = [32, 71, 144]            # quartiles of the gap over the revisits of
 GAP_NAMES = ["gap <= 32", "32 < gap <= 71", "71 < gap <= 144", "gap > 144"]
 SHIFT_EDGES = [0.1, 0.3, 0.6]        # a2 shift of the regime since the end of its previous visit
 SHIFT_NAMES = ["shift <= 0.1", "0.1 < shift <= 0.3", "0.3 < shift <= 0.6", "shift > 0.6"]
-SCORES = ["rmse3", "ls3", "ls_seg", "on3", "pi3"]
+GAIN_SCORES = ["rmse3", "ls3", "ls_seg", "rmse3a"]        # scores whose gain against the restart baseline is tabulated
+SCORES = GAIN_SCORES + ["on3", "pi3"]
 
 
 def seg_file(arg) -> pd.DataFrame:
     path, label = arg
-    cols = ["method", "seed", "phase", "tau_source", "t", "seg", "reg", "seg_len", "n_true", "revisit", "ls_joint", "rmse_f",
+    cols = ["method", "seed", "phase", "tau_source", "t", "seg", "reg", "seg_len", "n_true", "n_det", "revisit", "ls_joint", "rmse_f",
             "recall_on", "pi_rec", "drift"]
     df = pd.read_csv(path, usecols=lambda c: c in cols)
     ts = str(df.tau_source.iloc[0])
@@ -77,6 +81,7 @@ def seg_file(arg) -> pd.DataFrame:
     a = e3.groupby(["method", "seg"]).agg(rmse3=("rmse_f", "mean"), ls3=("ls_joint", "mean"), on3=("recall_on", "mean"),
                                          pi3=("pi_rec", "mean"), n3=("t", "size"))
     a["ls_seg"] = x.groupby(["method", "seg"]).ls_joint.mean()
+    a["rmse3a"] = e3[e3.n_det <= e3.n_true].groupby(["method", "seg"]).rmse_f.mean()      # NaN when none of the three is after the restart
     a = a.reset_index().merge(sg[["seg", "reg", "seg_len", "gap", "shift", "tau"]], on="seg")
     vh = [parse_method(mm, ts) for mm in a.method]
     a["head"] = [h for _, h in vh]
@@ -163,19 +168,19 @@ def main(argv=None):
     S.to_csv(out / "drift_seg.csv", index=False)
     rate = float(S[S.run == "drift"].rate.iloc[0])
     key = ["tau_source", "phase", "seed", "seg"]
-    ps = S[S["head"] == "PS"].set_index(["run"] + key)[SCORES[:3]]
+    ps = S[S["head"] == "PS"].set_index(["run"] + key)[GAIN_SCORES]
     heads_m1 = ["M1", f"{strict}:M1", "nomatch:M1", "rand:M1", f"{strict}:rand:M1"]
     heads_m0 = ["M0", f"{strict}", "nomatch", "rand", f"{strict}:rand"]
 
     # gain of every head against the restart baseline, per segment and run
     G = S[S["head"] != "PS"].copy()
     base = ps.reindex(pd.MultiIndex.from_frame(G[["run"] + key])).to_numpy()
-    for i, sc in enumerate(SCORES[:3]):
+    for i, sc in enumerate(GAIN_SCORES):
         G["g_" + sc] = G[sc].to_numpy() - base[:, i]
     gd, gn = G[G.run == "drift"], G[G.run == "nodrift"]
     # paired at segment level: the same segment of the same seed with and without drift
-    PD_ = gd.merge(gn[key + ["head", "g_rmse3", "g_ls3", "g_ls_seg", "on3", "pi3"]], on=key + ["head"], suffixes=("", "_nd"))
-    for sc in ("rmse3", "ls3", "ls_seg"):
+    PD_ = gd.merge(gn[key + ["head"] + ["g_" + sc for sc in GAIN_SCORES] + ["on3", "pi3"]], on=key + ["head"], suffixes=("", "_nd"))
+    for sc in GAIN_SCORES:
         PD_["dd_" + sc] = PD_["g_" + sc] - PD_["g_" + sc + "_nd"]
     PD_["shift_group"] = pd.Categorical.from_codes(np.searchsorted(SHIFT_EDGES, PD_["shift"].to_numpy(), side="left"), SHIFT_NAMES, ordered=True)
     n_seg = S[(S.run == "drift") & (S["head"] == "PS")].groupby("gap_group", observed=True).size()
@@ -201,7 +206,8 @@ def main(argv=None):
                      "segment of the same seed.", "",
                      "a2 shift of a regime since the end of its previous visit, by gap (10%, median, 90%):", "", to_md(shq), ""]
     for sc, name, digits in (("rmse3", "rmse_f on the first three forecasts after the first batch of a revisit", 4),
-                             ("ls3", "ls_joint on the same three forecasts", 3), ("ls_seg", "ls_joint on all forecasts of the revisit segment", 3)):
+                             ("ls3", "ls_joint on the same three forecasts", 3), ("ls_seg", "ls_joint on all forecasts of the revisit segment", 3),
+                             ("rmse3a", "rmse_f on those of the three forecasts made after the restart on the revisit", 4)):
         md += [f"## {name}", ""]
         for heads, kind in ((heads_m1, "M1 mixture"), (heads_m0, "hard decision")):
             md += block(f"gain by gap, without drift ({kind}): {sc}", gn, "g_" + sc, heads, digits)
