@@ -6,7 +6,8 @@
 ``--dir`` is the folder written by ``--profile p2s2``; ``--ref`` are folders with other heads on the same
 streams and seeds: the ``p2s2b`` folder (main-table heads, random-history control, interval diagnostics) and
 the step 1 folders.  Writes <dir>/summary/tables.md, s2_agg.csv (per stream, method and subset: the mean of
-every metric), s2_paired.csv, s2_retr.csv (retrieval accuracy per stream) and s2_runs.csv.
+every metric), s2_paired.csv, s2_retr.csv (retrieval accuracy per stream), s2_split.csv (strict minus tuned
+threshold per stream, split by which of the two heads is borrowing) and s2_runs.csv.
 
 Every method is named by a variant and a head:
   variant  plain | refl   (refl: local method name ends in "-Refl", theta random walk reflected into [0, 3])
@@ -139,6 +140,77 @@ def retr_file(arg) -> pd.DataFrame:
         return a
     a["seed"], a["phase"], a["tau_source"] = int(r.seed.iloc[0]), str(r.phase.iloc[0]), ts
     return a
+
+
+SPLIT_CLASSES = ["both borrow", "only tuned borrows", "only strict borrows", "neither borrows"]
+SPLIT_VISITS = ["revisit", "first visit"]
+SPLIT_METR = ["rmse_f", "ls_joint"]
+
+
+def split_file(arg) -> pd.DataFrame:
+    """Strict minus tuned threshold on one stream, split over the forecasts by which of the two heads forecasts with
+    history (recall_on) and by first visit / revisit.  contribution = (forecasts in the cell / forecasts of the stream)
+    x (mean difference in the cell), so the contributions of all cells sum to the difference over all forecasts.  A head
+    that is not borrowing forecasts with the local learner, that is, it equals the restart baseline on that batch."""
+    path, strict = arg
+    want = {"method", "seed", "phase", "tau_source", "t", "revisit", "recall_on"} | set(SPLIT_METR)
+    df = pd.read_csv(path, usecols=lambda c: c in want)
+    ts = str(df.tau_source.iloc[0])
+    if ts not in TS:
+        return pd.DataFrame()
+    core = f"SR-{TS[ts]}-BRPC-F"
+    have = set(df.method.unique())
+    rows = []
+    for pair, ms, mt in (("M1 mixture", f"{core}:{strict}:M1", f"{core}:M1"), ("hard decision", f"{core}:{strict}", core)):
+        if not {ms, mt} <= have:
+            continue
+        w = df[df.method.isin([ms, mt])].pivot(index="t", columns="method", values=["recall_on"] + SPLIT_METR).dropna()
+        rev = df.drop_duplicates("t").set_index("t").revisit.reindex(w.index) == 1
+        on_s, on_t = w["recall_on"][ms] == 1, w["recall_on"][mt] == 1
+        classes = dict(zip(SPLIT_CLASSES, (on_s & on_t, ~on_s & on_t, on_s & ~on_t, ~on_s & ~on_t)))
+        N = len(w)
+        for cname, cm in classes.items():
+            for vname, vm in zip(SPLIT_VISITS, (rev, ~rev)):
+                k = (cm & vm).to_numpy()
+                row = dict(pair=pair, cls=cname, visit=vname, n=int(k.sum()), share=float(k.sum()) / N)
+                for metric in SPLIT_METR:
+                    d = (w[metric][ms] - w[metric][mt]).to_numpy()
+                    row[f"contrib_{metric}"] = float(d[k].sum()) / N
+                    row[f"mean_{metric}"] = float(d[k].mean()) if k.any() else np.nan
+                rows.append(row)
+        row = dict(pair=pair, cls="total", visit="all", n=N, share=1.0)
+        for metric in SPLIT_METR:
+            d = (w[metric][ms] - w[metric][mt]).to_numpy()
+            row[f"contrib_{metric}"] = row[f"mean_{metric}"] = float(d.mean())
+        rows.append(row)
+    a = pd.DataFrame(rows)
+    if a.empty:
+        return a
+    a["seed"], a["phase"], a["tau_source"] = int(df.seed.iloc[0]), str(df.phase.iloc[0]), ts
+    return a
+
+
+def split_table(sp: pd.DataFrame, pair: str, col: str, digits: int, signed: bool = True, min_share: float = 0.0) -> str:
+    """rows (tau_source, phase); one column per cell (class, visit) and, for contributions, the total.  Cells: mean over
+    seeds with a 95% t-interval.  Cells in which no stream has a forecast are left out."""
+    x = sp[sp.pair == pair]
+    if x.empty:
+        return "_no data_"
+    cols = [("total", "all")] if col.startswith("contrib") else []
+    cols += [(c, v) for c in SPLIT_CLASSES for v in SPLIT_VISITS]
+    keep = [cv for cv in cols if x[(x.cls == cv[0]) & (x.visit == cv[1])].n.sum() > 0]
+    recs = []
+    for (ts, ph), g in x.groupby(["tau_source", "phase"]):
+        for c, v in keep:
+            y = g[(g.cls == c) & (g.visit == v)][col].dropna().to_numpy()
+            if not len(y):
+                continue
+            mean, lo, hi, _ = ci95(y)
+            cell = _cell(mean, lo, hi, digits) if signed else f"{mean:.{digits}f} [{lo:.{digits}f}, {hi:.{digits}f}]"
+            recs.append(dict(tau_source=ts, phase=ph, col="total" if c == "total" else f"{c}, {v}", cell=cell))
+    piv = pd.DataFrame(recs).pivot_table(index=["tau_source", "phase"], columns="col", values="cell", aggfunc="first", sort=False)
+    order = ["total" if c == "total" else f"{c}, {v}" for c, v in keep]
+    return to_md(_ordered(piv.reindex(columns=[c for c in order if c in piv.columns])))
 
 
 def run_rows(folder: Path) -> List[dict]:
@@ -291,13 +363,17 @@ def main(argv=None):
         # only passes with a particle-specific local learner (plain or reflected) are used here
         files += [f for f in sorted(glob.glob(str(folder / "raw" / "*.csv.gz"))) if "_PS-" in Path(f).name]
         rfiles += [f for f in sorted(glob.glob(str(folder / "retr" / "*.csv.gz"))) if "_PS-" in Path(f).name]
+    strict = alts[0] if alts else "e0.45"
+    sfiles = [f for f in files if not Path(f).name.endswith(f"{REFL}.csv.gz")]      # the split is made without reflection
     if a.workers > 1:
         with ProcessPoolExecutor(max_workers=a.workers) as ex:
             parts = list(ex.map(agg_file, [(f, m) for f in files], chunksize=8))
             rparts = list(ex.map(retr_file, [(f, m) for f in rfiles], chunksize=8))
+            sparts = list(ex.map(split_file, [(f, strict) for f in sfiles], chunksize=8))
     else:
         parts = [agg_file((f, m)) for f in files]
         rparts = [retr_file((f, m)) for f in rfiles]
+        sparts = [split_file((f, strict)) for f in sfiles]
     agg = pd.concat([p for p in parts if len(p)], ignore_index=True)
     # the same (variant, head) can come from several folders: compare, then merge (first value present per column)
     key = ["tau_source", "phase", "seed", "subset", "variant", "head"]
@@ -310,7 +386,6 @@ def main(argv=None):
     T = Tables(agg)
     n_seeds = agg.seed.nunique()
     P, R = "plain", "refl"
-    strict = alts[0] if alts else "e0.45"
     have_int = "sd_pred" in T.wide
     md: List[str] = [f"# Step 2 summary tables for `{root.as_posix()}`", "",
                      f"Seeds: {n_seeds} | tuned: `{json.dumps(tuned)}` | cells: mean paired difference [95% t-interval] over seeds", "",
@@ -400,6 +475,26 @@ def main(argv=None):
         for metric in ("rmse_f", "ls_joint"):
             md += [f"### strict against tuned threshold in two parts (hard decision), {metric}, subset {sname}", "",
                    T.combo_table(dec0, metric, sname, "strict against tuned: two parts, hard decision", DG[metric]), ""]
+
+    # the same difference split over the forecasts by which of the two heads is borrowing
+    sp = pd.concat([p for p in sparts if len(p)], ignore_index=True) if any(len(p) for p in sparts) else pd.DataFrame()
+    if len(sp):
+        sp = sp.drop_duplicates(["tau_source", "phase", "seed", "pair", "cls", "visit"], keep="first")
+        sp.to_csv(out / "s2_split.csv", index=False)
+        md += ["### strict minus tuned threshold, split by which of the two is borrowing", "",
+               "Every forecast is put into one cell by whether the strict head and the tuned head forecast with history at that "
+               "batch (`recall_on`) and by whether the true segment is a revisit or a first visit. The contribution of a cell is "
+               "(forecasts in the cell / forecasts of the stream) x (mean difference strict minus tuned in the cell); the "
+               "contributions sum to the difference over all forecasts (`total`). A head that is not borrowing forecasts with the "
+               "local learner, so in the cells \"only tuned borrows\" the strict head equals the restart baseline and the "
+               "difference is the baseline minus the tuned head. Cells without any forecast are left out.", ""]
+        for pair in ("M1 mixture", "hard decision"):
+            md += [f"#### split by who borrows ({pair}): share of the forecasts", "", split_table(sp, pair, "share", 3, signed=False), ""]
+            for metric in SPLIT_METR:
+                md += [f"#### split by who borrows ({pair}): contribution to the difference in {metric}", "",
+                       split_table(sp, pair, f"contrib_{metric}", DG[metric]), "",
+                       f"#### split by who borrows ({pair}): mean difference in {metric} inside the cell", "",
+                       split_table(sp, pair, f"mean_{metric}", DG[metric]), ""]
 
     # ------------------------------------------------------------------ 0d. intervals
     if have_int:

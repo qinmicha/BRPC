@@ -3140,7 +3140,7 @@ third group (`pick`, `rng_index`), so the signatures of all earlier folders are 
 
 **`summarize_s2` additions.** Sections 0 (main table: the two fixed metrics; each method minus the restart baseline,
 contrasts between methods, levels; M1 mixture and hard decision), 0b (method minus random-history control, all forecasts
-and by subset), 0c (strict against tuned threshold in two parts, see below), 0d (interval width and coverage, levels and
+and by subset), 0c (strict against tuned threshold in two parts and split by which head is borrowing, see below), 0d (interval width and coverage, levels and
 differences against the baseline, with the scores on the same subsets), 0e (retrieval accuracy from `retr/`, written to
 `summary/s2_retr.csv`). New subsets: `rev3`, `first3` (batches 2
 to 4 of a true revisit / first visit), `det3` (the first three forecasts after a restart of the local learner, `n_det` in
@@ -3161,6 +3161,22 @@ entrances are pooled. The three terms are computed per seed (`Tables.combo`, a s
 mean and 95% t-interval over seeds, for `rmse_f` and `ls_joint` on the subsets all, rev3, revisit, first3, first, pos1,
 det3, det_late, undetected (M1 mixture) and all, rev3, first3 (hard decision). The rows are in `s2_paired.csv` with
 `section` starting with "strict against tuned".
+
+**Strict minus tuned threshold, split by which of the two is borrowing (section 0c, `split_file`, `split_table`,
+`summary/s2_split.csv`).** Uses the per-forecast rows of the streams that have both heads without reflection (first folder
+that has them). Every forecast `t` of a stream is put into one cell `c` by `recall_on` of the strict head and of the tuned
+head at that batch (both borrow / only tuned borrows / only strict borrows / neither borrows) and by the true segment being
+a revisit or a first visit. With `d_t = S_t(strict) - S_t(tuned)` for a per-forecast metric `S` (`rmse_f`, `ls_joint`) and
+`N` forecasts in the stream,
+
+    contribution(c) = (1 / N) * sum_{t in c} d_t,      sum_c contribution(c) = mean_t d_t = the difference over all forecasts.
+
+A head with `recall_on = 0` forecasts with the local learner, so on those batches it equals the restart baseline (checked
+on seed 0: largest absolute difference 0); in the cells "only tuned borrows" the difference is therefore the baseline minus
+the tuned head. Tables: share of the forecasts per cell, contribution per cell with the total, and the mean of `d_t` inside
+the cell; each as mean and 95% t-interval over seeds, for the M1 mixture (`e0.45:M1` against `M1`) and the hard decision
+(`e0.45` against `M0`). The cells are defined by what the two heads do, not by the outcome, and the true visit type is
+used for evaluation only.
 
 ### P2 step 2c (2026-12-08): slow-drift scenario
 
