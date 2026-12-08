@@ -3331,3 +3331,13 @@ coverage and predictive sd; the ablation for the hard decision and for the M1 mi
 pilot pass does not run (`:M1`, `:e0.45:rand:M1` from `p2s2b`, same seeds). Output: `summary/pilot_tables.md`,
 `pilot_paired.csv`, `pilot_chosen.json`. With 5 seeds the intervals are wide; the pilot is for deciding what to
 extend, not for claims.
+
+**`calib/recall/build_summary_for_review.py`** (2026-12-08; flags `--template`, `--agg`, `--out`, all with defaults).
+Builds `figs/recall/SUMMARY_FOR_REVIEW.md`, a self-contained summary of P1, P2 step 1, step 2, the slow-drift scenario
+and the pilot for readers without the code or data, from `calib/recall/summary_for_review.tmpl.md`. Tables are copied,
+not retyped: a marker `@@T|<source>|<anchor>|<k>@@` is replaced by the k-th table after the first line containing the
+anchor in `figs/recall/REPORT_P2S2.md` (`s2`) or `figs/recall/s02/pilot/summary/pilot_tables.md` (`pilot`); `@@LEVELS@@`
+is the baseline's level table from `figs/recall/s02/step2/summary/s2_agg.csv`. It runs no experiment and changes no
+result file.
+
+    conda run -n BRPC python -m calib.recall.build_summary_for_review
