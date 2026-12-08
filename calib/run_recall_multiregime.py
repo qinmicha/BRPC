@@ -50,6 +50,7 @@ VAL_SEEDS = list(range(1000, 1010))
 TEST_SEEDS = list(range(30))
 PS_LOCAL = {"oracle": "PS-Oracle-BRPC-F", "wcusum": "PS-C-BRPC-F", "bocpd": "PS-B-BRPC-F"}
 REFL = "-Refl"      # method-name suffix of the reflected-random-walk variant (calib/recall/local.py)
+GATE = "-Gate"      # method-name suffix of the variant with the gated theta step (calib/recall/local.py)
 SHARED_LOCAL = {"oracle": "Oracle-BRPC-F", "wcusum": "C-BRPC-F", "bocpd": "B-BRPC-F", "none": "BRPC-F"}
 
 
@@ -84,6 +85,21 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
         for tag, k, pos in sets:
             H.append(HeadSpec(f"{base}{tag}:rand", pick="random", **k))
             H.append(HeadSpec(f"{base}{tag}:rand:M1", pick="random", **mk, **k))
+        return H
+    if profile == "p2gb":
+        # Control for p2g: the gate is part of the particle filter of EVERY learner of the pass (local method name
+        # with the suffix "-Gate", PFConfig.theta_gate_x), so the baseline of this pass is a gated restart learner.
+        # Heads: the 2 x 2 of p2w at the strict threshold, with the random streams of p2w.
+        base = base + GATE
+        mk = dict(mix="M1", alpha=tuned.get("alpha", 0.05), pi_start=tuned.get("pi_start", "half"))
+        alt = [a for a in tuned.get("alt", []) if a["name"] == "e0.45"][0]
+        pos = 10 + 5 * [a["name"] for a in tuned["alt"]].index("e0.45")
+        ks = dict(eps=alt["eps"], beta=alt["beta"], m=alt["m"])
+        H.append(HeadSpec(f"{base}:off", disabled=True))
+        for tag, extra, ri in (("", {}, pos), (":thonly", dict(borrow="theta"), P2W_THONLY_POS),
+                               (":donly", dict(borrow="delta"), P2W_THONLY_POS + 2)):
+            H.append(HeadSpec(f"{base}:e0.45{tag}", rng_index=ri, **extra, **ks))
+            H.append(HeadSpec(f"{base}:e0.45{tag}:M1", rng_index=ri + 1, **extra, **mk, **ks))
         return H
     if profile == "p2g":
         # Pilot: recalled theta protected from the particle-filter step on batches that do not cover [0, 1]
@@ -304,6 +320,12 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
             for phase in ("reset", "random"):
                 for ts in ("oracle", "wcusum", "bocpd"):
                     add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True, intervals=True)
+    elif profile == "p2gb":
+        sig = tuned.get("sigma_eps", 0.05)
+        for seed in (seeds_override or TEST_SEEDS[:5]):
+            for phase in ("reset", "random"):
+                for ts in ("oracle", "wcusum", "bocpd"):
+                    add(seed, phase, "H", sig, ts, PS_LOCAL[ts] + GATE, True, intervals=True)
     elif profile == "p2g":
         sig = tuned.get("sigma_eps", 0.05)
         for seed in (seeds_override or TEST_SEEDS[:5]):

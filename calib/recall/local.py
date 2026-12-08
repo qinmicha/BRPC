@@ -8,6 +8,10 @@ Opt-in variant (P2 step 2): a method name with the suffix ``-Refl`` (for example
 ``PS-Oracle-BRPC-F-Refl``) is the same method with ``PFConfig.theta_reflect_bounds = (0, 3)``:
 after the particle filter's random-walk move, particles that left the prior range [0, 3] are
 reflected back into it.  Names without the suffix are built exactly as before.
+
+Opt-in variant (2026-12-08): the suffix ``-Gate`` (for example ``PS-Oracle-BRPC-F-Gate``) is the same method with
+``PFConfig.theta_gate_x = (0, 1)``: a batch whose inputs do not reach all four quarters of [0, 1] does not reweight
+(or move) the theta particles; it still enters the discrepancy and the run-length evidence.
 """
 from __future__ import annotations
 
@@ -37,9 +41,18 @@ REFL = "-Refl"                 # method-name suffix of the reflected-random-walk
 THETA_RANGE = (0.0, 3.0)       # support of prior_sampler below
 
 
+GATE = "-Gate"                 # method-name suffix of the variant with the gated theta step
+X_RANGE = (0.0, 1.0)           # input range of the synthetic environments
+
+
 def split_variant(name: str) -> tuple:
     """(repository method name, reflected variant?)"""
     return (name[: -len(REFL)], True) if name.endswith(REFL) else (name, False)
+
+
+def split_gate(name: str) -> tuple:
+    """(method name without the suffix, gated variant?)"""
+    return (name[: -len(GATE)], True) if name.endswith(GATE) else (name, False)
 
 
 class OracleSegmentController(SingleSegmentController):
@@ -66,6 +79,7 @@ class OracleSegmentController(SingleSegmentController):
 
 
 def method_meta(name: str, num_particles: int = 1024) -> dict:
+    name, gate = split_gate(name)
     name, refl = split_variant(name)
     ctrl, ps = BASELINES[name]
     base = _base_bocpd_meta(num_particles=num_particles, delta_bpc_lambda=1.0)
@@ -77,6 +91,8 @@ def method_meta(name: str, num_particles: int = 1024) -> dict:
     meta["oracle"] = ctrl == "Oracle"
     if refl:
         meta["pf_theta_reflect_bounds"] = THETA_RANGE
+    if gate:
+        meta["pf_theta_gate_x"] = X_RANGE
     return meta
 
 
@@ -113,6 +129,9 @@ def build_cfg(meta: dict, sigma_eps: float) -> CalibrationConfig:
     if meta.get("pf_theta_reflect_bounds") is not None:      # opt-in; absent for every earlier method
         lo, hi = meta["pf_theta_reflect_bounds"]
         cfg.pf.theta_reflect_bounds = (float(lo), float(hi))
+    if meta.get("pf_theta_gate_x") is not None:              # opt-in; absent for every earlier method
+        lo, hi = meta["pf_theta_gate_x"]
+        cfg.pf.theta_gate_x = (float(lo), float(hi))
     cfg.model.sigma_eps = float(sigma_eps)
     cfg.model.use_discrepancy = meta.get("use_discrepancy", False)
     cfg.model.bocpd_use_discrepancy = meta.get("bocpd_use_discrepancy", cfg.model.use_discrepancy)

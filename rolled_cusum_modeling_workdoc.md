@@ -3443,3 +3443,31 @@ random streams, `P2W_THONLY_POS`; they reproduce that folder); the same four wit
 `summarize_followup --gate <folder>` adds Part D: gated against ungated heads and against the baseline (theta error on
 `all` / `rev3` / `det3`, `rmse_f` on `rev3` / `all`, `ls_joint`), the same by x coverage at `n_det` = 2, and the Part B
 table of the theta the head forecasts with.
+
+**Opt-in gate in the particle filter itself: `PFConfig.theta_gate_x`** (`calib/configs.py`, `calib/pf.py`; default
+`None` = every existing method unchanged, checked: ungated passes reproduce the stored results exactly). With
+`theta_gate_x = (lo, hi)`, `ParticleFilter.step_batch` returns the batch evidence as before but leaves the theta
+particles and their weights untouched (no reweighting, no resampling, no move; `ancestor_indices = None`,
+`theta_step_skipped = True` in the returned dict) when the inputs of the batch (first coordinate) do not reach all four
+quarters of [lo, hi]. The controller then updates the discrepancy of every particle as usual, and the run-length /
+detector statistics use the returned evidence. PF weighting stays discrepancy-free; this only decides WHICH batches
+weight theta. Reason: under a discrepancy-free likelihood a batch on a sub-interval pulls theta to the L2 projection
+of the truth on that sub-interval, which differs from theta* (projection on the whole input range); see Part A of
+`summarize_followup`.
+
+**Local variant `-Gate`** (`calib/recall/local.py`: `GATE`, `split_gate`, `X_RANGE = (0, 1)`). A method name with the
+suffix, for example `PS-Oracle-BRPC-F-Gate`, is the same repository method built with `PFConfig.theta_gate_x = (0, 1)`.
+Because recalled learners are built with the pass's `PFConfig`, every learner of such a pass is gated (for a recalled
+learner this equals `pf_gate="batch"`). Names without the suffix are built exactly as before.
+
+**Runner profile `p2gb`** (5 test seeds x 2 phase modes x 3 tau sources = 30 jobs, local method `PS-*-BRPC-F-Gate`,
+`intervals=True`). Heads `SR-*-BRPC-F-Gate:off`, `:e0.45[:M1]`, `:e0.45:thonly[:M1]`, `:e0.45:donly[:M1]` (the 2 x 2 at
+the strict threshold with the random streams of `p2w`). With detected tau the gated local learner restarts at its own
+detections.
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2gb --workers 8 --tuned figs/recall/s02/tuned.json --out_dir figs/recall/s02/gate_ps
+    conda run -n BRPC python -m calib.recall.summarize_followup --cov figs/recall/s02/step2b --lam 1=figs/recall/s02/lam1 0.5=figs/recall/s02/lam0.5 0=figs/recall/s02/lam0 --gate figs/recall/s02/gate --gateps figs/recall/s02/gate_ps --out figs/recall/s02/followup
+
+`summarize_followup --gateps <folder>` (needs `--gate`) adds Part E: methods of the gated pass get the prefix `G/`
+(`summarize_s2.parse_method` now knows the variant `gate`); levels, `G/PS - PS`, recall heads against `G/PS` (the 2 x 2
+on top of the gated baseline, M1 and hard decision), and the x coverage tables of the gated pass.

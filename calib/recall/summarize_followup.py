@@ -41,6 +41,7 @@ from calib.recall.summarize import to_md
 from calib.recall.summarize_s2 import TS, _ordered, agg_file, parse_method
 
 COVER = {2: "half", 3: "three quarters", 4: "full"}
+GP = "G/"                    # prefix of the heads of a pass whose local learner has the gated theta step ("-Gate")
 NDET = [("n_det=2", 2, 2), ("n_det=3", 3, 3), ("n_det=4", 4, 4), ("n_det=5-8", 5, 8), ("n_det>=9", 9, 10 ** 9)]
 COV_METR = ["theta_err", "theta_err_seen", "rmse_f", "ls_joint"]
 TH_COLS = ["th_loc_err", "th_sel_err", "th_selmean_err", "th_sel_best", "th_all_err", "th_best_err", "th_better",
@@ -111,8 +112,8 @@ def cov_file(arg) -> pd.DataFrame:
         out.append(g)
     a = pd.concat(out, ignore_index=True)
     vh = [parse_method(mm, ts) for mm in a.method]
-    a["head"] = [h for _, h in vh]
-    a = a[[v == "plain" for v, _ in vh]].copy()
+    a["head"] = [GP + h if v == "gate" else h for v, h in vh]       # heads of a "-Gate" pass get the prefix "G/"
+    a = a[[v in ("plain", "gate") for v, _ in vh]].copy()
     a["seed"], a["phase"], a["tau_source"], a["lam"] = seed, phase, ts, lam
     return a
 
@@ -186,13 +187,13 @@ def thcov_file(arg) -> pd.DataFrame:
         cov.append(bin(u).count("1"))
     r["cover"] = cov
     raw = pd.read_csv(str(path).replace("retr", "raw"), usecols=["method", "t", "theta_hat", "recall_on"])
-    core = f"{TS[ts]}-BRPC-F"
-    ps = raw[raw.method == f"PS-{core}"].set_index("t").theta_hat
+    ps = raw[raw.method.str.startswith("PS-")].set_index("t").theta_hat        # the pass's own baseline
     out = []
     for head, x in r.groupby("head"):
         variant, hd = parse_method(head, ts)
-        if variant != "plain":
+        if variant not in ("plain", "gate"):
             continue
+        hd = GP + hd if variant == "gate" else hd
         x = x.copy()
         hh = raw[raw.method == head].set_index("t")
         tf = x.t.to_numpy() + 1                                   # the forecast made after this search step
@@ -418,6 +419,7 @@ def main(argv=None):
     ap.add_argument("--cov", nargs="*", default=[], help="folders (lambda = 1) for the x coverage split, e.g. the 30-seed p2s2b folder")
     ap.add_argument("--lam", nargs="*", default=[], help="<lambda>=<folder> of --profile p2w runs")
     ap.add_argument("--gate", default="", help="folder of a --profile p2g run (gated theta step of the recalled learner)")
+    ap.add_argument("--gateps", default="", help="folder of a --profile p2gb run (every learner gated, baseline included); needs --gate")
     ap.add_argument("--out", required=True)
     ap.add_argument("--wide", default="1.5", help="factor c of the widened baseline (validation choice of the pilot)")
     ap.add_argument("--lw", default="3", help="factor c of the local + wide mixture")
@@ -605,6 +607,50 @@ def main(argv=None):
             if len(tg) and hd in set(tg["head"]):
                 md += [f"### D.5 The theta the hard-decision head forecasts with after a search step, head {hd} (revisits)", "",
                        thcov_table(tg, hd, cols, ["1", "2", "3", "all"]), ""]
+    # ---------- E. the gate in the baseline itself ----------
+    if a.gateps and a.gate:
+        folder = Path(a.gateps)
+        prof = json.loads((folder / "profile.json").read_text()) if (folder / "profile.json").exists() else {}
+        m = int(prof.get("tuned", {}).get("m", 6))
+        ap_ = _pmap(agg_file, [(f, m) for f in _files(folder, "raw")], a.workers)
+        ap_ = ap_[ap_.variant == "gate"].copy()
+        ap_["head"], ap_["variant"] = GP + ap_["head"], "plain"
+        both = pd.concat([ag, ap_], ignore_index=True)
+        cp = _pmap(cov_file, [(f, 1.0) for f in _files(folder, "raw")], a.workers)
+        both.to_csv(out / "agg_gate_ps.csv", index=False)
+        cp.to_csv(out / "cover_gate_ps.csv", index=False)
+        G = lambda h: GP + h
+        specs2 = specs + [("ls_joint", "det3"), ("cov90", "all"), ("sd_pred", "all")]
+        md += [f"## E. The gate in every learner of the pass, baseline included ({folder.as_posix()}, local method with the suffix -Gate)", "",
+               "G/PS: the restart baseline whose particle filter leaves theta untouched on batches that do not cover [0, 1] "
+               "(PFConfig.theta_gate_x); G/<head>: recall heads of that pass (their learners are gated in the same way).  PS and "
+               "the heads without the prefix are from the pass of Part D on the same streams.  Mean of the six cells, paired within "
+               "seed.  With detected tau the gated pass restarts at its own detections.", "",
+               "### E.1 Levels", "",
+               spec_table(both, [("PS", "PS", ""), ("G/PS", G("PS"), ""), ("e0.45:M1", "e0.45:M1", ""), ("e0.45:gb:M1", "e0.45:gb:M1", ""),
+                                 ("G/e0.45:M1", G("e0.45:M1"), "")], specs2), "",
+               "### E.2 Against the ungated baseline PS", "",
+               spec_table(both, [("G/PS - PS", G("PS"), "PS"), ("e0.45:M1 - PS", "e0.45:M1", "PS"), ("e0.45:gb:M1 - PS", "e0.45:gb:M1", "PS"),
+                                 ("G/e0.45:M1 - PS", G("e0.45:M1"), "PS"), ("G/e0.45:donly:M1 - PS", G("e0.45:donly:M1"), "PS")], specs2), "",
+               "### E.3 Recall on top of the gated baseline (against G/PS), M1 mixture", "",
+               spec_table(both, [("theta+delta", G("e0.45:M1"), G("PS")), ("theta only", G("e0.45:thonly:M1"), G("PS")),
+                                 ("delta only", G("e0.45:donly:M1"), G("PS")), ("theta only - both", G("e0.45:thonly:M1"), G("e0.45:M1")),
+                                 ("delta only - both", G("e0.45:donly:M1"), G("e0.45:M1")), ("e0.45:gb:M1 - G/PS", "e0.45:gb:M1", G("PS"))], specs2), "",
+               "### E.4 Recall on top of the gated baseline (against G/PS), hard decision", "",
+               spec_table(both, [("theta+delta", G("e0.45"), G("PS")), ("theta only", G("e0.45:thonly"), G("PS")),
+                                 ("delta only", G("e0.45:donly"), G("PS")), ("theta only - both", G("e0.45:thonly"), G("e0.45")),
+                                 ("delta only - both", G("e0.45:donly"), G("e0.45"))], specs2), ""]
+        gh = [G("PS"), G("e0.45:M1"), G("e0.45:thonly:M1"), G("e0.45:donly:M1")]
+        md += ["### E.5 One batch seen (n_det = 2), by x coverage, gated pass (levels of G/PS; heads against G/PS)", "",
+               "theta error:", "", cov_by_head(cp, gh, "theta_err", "n_det=2", base=G("PS"), inside=True), "",
+               "rmse_f:", "", cov_by_head(cp, gh, "rmse_f", "n_det=2", base=G("PS"), inside=True), "",
+               "ls_joint:", "", cov_by_head(cp, gh, "ls_joint", "n_det=2", base=G("PS"), inside=True), "",
+               "The ungated pass for comparison (levels of PS; e0.45:M1 against PS):", "",
+               "rmse_f:", "", cov_by_head(cg, ["PS", "e0.45:M1", "e0.45:gb:M1"], "rmse_f", "n_det=2", inside=True), "",
+               "ls_joint:", "", cov_by_head(cg, ["PS", "e0.45:M1", "e0.45:gb:M1"], "ls_joint", "n_det=2", inside=True), "",
+               "### E.6 Baseline theta error by n_det and coverage, gated pass", "", cov_levels(cp, G("PS"), "theta_err", True), "",
+               "### E.7 Baseline rmse_f by n_det and coverage, gated pass", "", cov_levels(cp, G("PS"), "rmse_f", True), "",
+               "The ungated pass:", "", cov_levels(cg, "PS", "rmse_f", True), ""]
     (out / "followup_tables.md").write_text("\n".join(md), encoding="utf-8")
     print("->", out / "followup_tables.md")
 

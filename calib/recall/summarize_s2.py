@@ -40,6 +40,7 @@ from calib.recall.analysis import ci95
 from calib.recall.summarize import to_md
 
 REFL = "-Refl"
+GATE = "-Gate"               # local learner with the gated theta step (calib/recall/local.py); variant "gate"
 LOW = 0.9                    # a forecast is "low" when theta_hat < LOW (as in diag_theta.py)
 Z90 = 1.6448536269514722
 TS = {"oracle": "Oracle", "wcusum": "C", "bocpd": "B"}
@@ -56,7 +57,7 @@ RETR_METR = ["share", "borrowed", "corr_w", "corr_w_borrowed", "top1_reg_ok", "n
 def parse_method(method: str, ts: str) -> Tuple[str, str]:
     """method name -> (variant, head); ("", "") for methods this summary does not use."""
     core = f"{TS[ts]}-BRPC-F"
-    for variant, suf in (("refl", REFL), ("plain", "")):
+    for variant, suf in (("refl", REFL), ("gate", GATE), ("plain", "")):
         if method == f"PS-{core}{suf}":
             return variant, "PS"
         sr = f"SR-{core}{suf}"

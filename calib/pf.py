@@ -125,6 +125,18 @@ class ParticleFilter:
         # Evidence under current particles (mixture)
         logw = self.particles.logw
         logmix = torch.logsumexp(logw + loglik_n, dim=0)
+
+        # opt-in (PFConfig.theta_gate_x); with the default None nothing changes
+        if self._x_gate_skip(X_batch):
+            return {
+                "log_evidence": float(logmix),
+                "ess": self.particles.ess().item(),
+                "gini": self.particles.gini().item(),
+                "ancestor_indices": None,
+                "resampled": False,
+                "maybe_grad": info.get("grad", None),
+                "theta_step_skipped": True,
+            }
         
         # Weight update
         self.particles.logw = logw + loglik_n
@@ -153,6 +165,16 @@ class ParticleFilter:
             "resampled": resampled,
             "maybe_grad": info.get("grad", None),
         }
+
+    def _x_gate_skip(self, X_batch: torch.Tensor) -> bool:
+        """PFConfig.theta_gate_x = (lo, hi): True when the inputs of the batch do not reach all four quarters of [lo, hi]."""
+        gate = getattr(self.config, "theta_gate_x", None)
+        if gate is None:
+            return False
+        lo, hi = float(gate[0]), float(gate[1])
+        x = X_batch.detach().reshape(X_batch.shape[0], -1)[:, 0]
+        q = torch.clamp(torch.floor(4.0 * (x - lo) / (hi - lo)), 0, 3)
+        return int(torch.unique(q).numel()) < 4
 
     def _maybe_move_batch(self, emulator: Emulator, delta_state: OnlineGPState, 
                         X_batch: torch.Tensor, Y_batch: torch.Tensor,

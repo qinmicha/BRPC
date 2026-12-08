@@ -45,7 +45,7 @@ from scipy.stats import rankdata
 
 from .fingerprint import FPConfig, fingerprints
 from .learner import Checkpoint, DeltaKw, RecalledLearner, TorchRNG, snapshot
-from .local import REFL, anchor_index, build_calibrator, split_variant
+from .local import GATE, REFL, anchor_index, build_calibrator, split_gate, split_variant
 from .multiregime import GRID_H, Stream
 from . import predictive as _pred
 from .predictive import Frozen, VecSimulator, finish, freeze_calibrator, freeze_expert, mix, mix_stats, score, stats, widen
@@ -354,7 +354,8 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
     ctrl = None
     if any(hs.ctrl != "none" for hs in heads_spec):
         ctrl = ControlLearner(emu, pc.sigma_eps, pc.num_particles, rng_seed=seed * 1000 + 7,
-                              method="PS-Oracle-BRPC-F" + (REFL if split_variant(pc.local_method)[1] else ""))
+                              method="PS-Oracle-BRPC-F" + (REFL if split_variant(split_gate(pc.local_method)[0])[1] else "")
+                              + (GATE if split_gate(pc.local_method)[1] else ""))
     for i, hs in enumerate(heads_spec):
         k = retrieval_key(hs)
         if hs.pick not in ("dist", "random"):

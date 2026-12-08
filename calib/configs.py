@@ -47,6 +47,10 @@ class PFConfig:
     # Opt-in: (lo, hi).  After the rejuvenation move, particles that left [lo, hi] are reflected back into it
     # (see resampling.reflect_into).  None (default) keeps the unbounded move of every existing method.
     theta_reflect_bounds: Optional[Tuple[float, float]] = None
+    # Opt-in: (lo, hi).  ParticleFilter.step_batch leaves the particles and their weights untouched for a batch whose
+    # inputs (first coordinate) do not reach all four quarters of [lo, hi]; the evidence of the batch is still
+    # returned and the discrepancy is still updated by the caller.  None (default): every batch reweights, as before.
+    theta_gate_x: Optional[Tuple[float, float]] = None
 
 
 # @dataclass
