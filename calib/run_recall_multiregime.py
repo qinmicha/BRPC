@@ -11,6 +11,7 @@ P2 step 1 (the whole pipeline at sigma_eps = 0.2; the tuned file carries sigma_e
     python -m calib.run_recall_multiregime --profile tune_eb --workers 9 --tuned figs/recall/s02/tuned_in.json --out_dir figs/recall/s02/tune
     python -m calib.run_recall_multiregime --profile tune_eb2 --workers 9 --tuned figs/recall/s02/tuned_in.json --out_dir figs/recall/s02/tune_ext
     python -m calib.run_recall_multiregime --profile p2s1    --workers 9 --tuned figs/recall/s02/tuned.json    --out_dir figs/recall/s02/step1
+    python -m calib.run_recall_multiregime --profile p2s1b   --workers 9 --tuned figs/recall/s02/tuned.json    --out_dir figs/recall/s02/step1b
 
 Each job = one stream (seed, phase mode, design) x one local learner (repository method) x
 one tau source, with a list of SR heads sharing that local learner and its archive.
@@ -110,6 +111,16 @@ def heads_for(profile: str, tau_src: str, tuned: Dict):
             H.append(HeadSpec(f"{base}:{alt['name']}:R2each", cont="R2", spawn="each", **mk, **ka))
             H.append(HeadSpec(f"{base}:{alt['name']}:ctrl", ctrl="matched", **mk, **ka))
         return H
+    if profile == "p2s1b":
+        # P2 step 1, added control: the recalled learner is built from every past entrance with equal weight
+        # (no distance threshold, no distance weighting, no cap on the pool), then used exactly as in R1.
+        # M1 minus this head is what matching adds over starting from the pooled history.
+        mk = dict(mix="M1", alpha=tuned.get("alpha", 0.05), pi_start=tuned.get("pi_start", "half"))
+        kn = dict(eps=1e6, beta=0.0, m=tuned["m"], max_ent=10 ** 6)
+        H.append(HeadSpec(f"{base}:off", disabled=True))
+        H.append(HeadSpec(f"{base}:nomatch", **kn))
+        H.append(HeadSpec(f"{base}:nomatch:M1", **mk, **kn))
+        return H
     if profile in ("p1", "p2rho", "p2delay", "p2S", "p2sigma"):
         k = dict(eps=tuned["eps"], beta=tuned["beta"], m=tuned["m"])
         g = tuned.get("gamma", 0.5)
@@ -166,6 +177,12 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
                     add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True)
                     add(seed, phase, "H", sig, ts, SHARED_LOCAL[ts], False)
                 add(seed, phase, "H", sig, "none", "BRPC-F", False)
+    elif profile == "p2s1b":
+        sig = tuned.get("sigma_eps", 0.05)
+        for seed in (seeds_override or TEST_SEEDS):
+            for phase in ("reset", "random"):
+                for ts in ("oracle", "wcusum", "bocpd"):
+                    add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True)
     elif profile == "p2rho":
         sig = tuned.get("sigma_eps", 0.05)
         for seed in (seeds_override or TEST_SEEDS):

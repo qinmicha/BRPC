@@ -263,7 +263,7 @@ def main(argv=None):
                             "neither low: share": round(len(ok) / len(y), 3),
                             "neither low: theta_err PS": round(ok.e_ps.mean(), 3), "neither low: theta_err SR": round(ok.e_sr.mean(), 3),
                             "neither low: SR - PS": per_seed_ci(ok, "dd", 4)})
-            oth = {"tau_source": ts, "phase": ph, "low PS": round(y.low_ps.mean(), 3), "low SR (eps=0.6)": round(y.low_sr.mean(), 3)}
+            oth = {"tau_source": ts, "phase": ph, "low PS": round(y.low_ps.mean(), 3), f"low SR (eps={tuned.get('eps', 0.6):g})": round(y.low_sr.mean(), 3)}
             for name in (":e0.45", ":e0.3", ":M1"):
                 if sr + name in y:
                     oth[f"low {name[1:]}"] = round(float((y[sr + name] < LOW).mean()), 3)

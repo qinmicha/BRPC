@@ -2941,7 +2941,7 @@ learners, checkpoints, detected tau. The mean curves do not depend on `sigma_eps
 the tau sources of the run) among the grid points of `--dir` and of the `--more` folders, writes every grid point for M0 and
 M1 to `<dir>/selection_eb.csv`, and records eps = 0.45 at its best beta as the side setting `e0.45` when the selected eps is
 another value. Result at sigma_eps = 0.2: eps = 1.5, beta = 0.3 (`figs/recall/s02/tuned.json`). The validation gain is flat
-for eps >= 1.0 with beta <= 1 (all within 0.005 of each other), so with the M1 mixture the threshold does not bind: the 32
+for eps >= 1.0 with beta <= 1 (all within 0.006 of each other), so with the M1 mixture the threshold does not bind: the 32
 nearest windows are pooled at every search step and the mixture weight decides. A consequence for `spawn="label"`: when
 every segment recalls something, every segment inherits the first label, so no match is ever new and `:R2lab` equals `:M1`
 at this setting; the rule is informative at the strict side setting only. `summarize` adds, when the heads exist:
@@ -2949,3 +2949,27 @@ at this setting; the rule is informative at the strict side setting only. `summa
 against M1, M1 against the control heads; all forecasts, by subset and by detection state) and the counts of continued
 searches, matches, new experts and drops. `build_report` markers accept `file=k` to quote the k-th `--tables` file.
 The job signature leaves the new head options out while they have their defaults, so the P1 folder still counts as finished.
+
+**Added control `p2s1b`: history pool without matching (2026-12-07).** At the selected eps = 1.5 nearly every past
+entrance is inside the threshold, so `:M1 - :ctrl` compares "a learner started from pooled history" with "a learner
+started from the prior". To see what matching adds on top of pooled history, the profile `p2s1b` runs, on the same
+streams and local learners (30 test seeds, both phase modes, oracle / wCUSUM / BOCPD tau, PS learner only), the heads
+
+| Head | Recalled learner for n <= m |
+|---|---|
+| `:nomatch` | pooled from every past entrance with equal weight: `eps = 1e6`, `beta = 0`, `max_ent = 10^6` (no threshold, no distance weighting, no cap); hard decision at n = m |
+| `:nomatch:M1` | the same learner in the M1 mixture with the local learner (alpha and start weight rule as `:M1`; with `pi_start = dist` and eps = 1e6 the start weight is 0.95) |
+
+and `:off`. No new code path: it is the existing search phase with these `HeadSpec` values. The rows of the local learner
+and of `:off` are identical to those of the `p2s1` folder (checked by `summarize --more`, which prints the largest
+difference).
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2s1b --workers 9 --tuned figs/recall/s02/tuned.json --out_dir figs/recall/s02/step1b
+    conda run -n BRPC python -m calib.recall.summarize --dir figs/recall/s02/step1 --more figs/recall/s02/step1b
+
+`summarize --more DIR [DIR ...]` adds the forecasts of methods that exist only in the extra folders (same streams), after
+comparing the rows the folders share. It then writes the section "Step 1 control: the M1 mixture with a history pool that
+uses no matching" (`nomatch_paired.csv`): `nomatch:M1 - PS`, `M1 - nomatch:M1` and `<side setting>:M1 - nomatch:M1` for all
+forecasts, by subset and by detection state. The step 1 tables also split the forecasts made before detection into the
+change batch itself (`undetected_pos1`) and later batches (`undetected_later`). `diag_theta` now labels the default head
+with the eps of the run's tuned file instead of a fixed "eps=0.6".

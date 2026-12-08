@@ -47,6 +47,9 @@ def sub(d: pd.DataFrame, name: str) -> pd.DataFrame:
         return d[d.firstm]
     if name in ("undetected", "after_change", "after_false_alarm"):
         return d[d.det_kind == name]
+    if name in ("undetected_pos1", "undetected_later"):   # before detection: the change batch itself / later batches
+        u = d[d.det_kind == "undetected"]
+        return u[u.n_true == 1] if name == "undetected_pos1" else u[u.n_true >= 2]
     if name in ("late_revisit", "late_first"):          # positions 9 and later of the true segment
         return d[(d.n_true >= 9) & (d.revisit == (1 if name == "late_revisit" else 0))]
     if name in ("pos1_revisit", "pos1_first"):          # the first batch of a true segment (forecast made before any restart)
@@ -128,18 +131,35 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True)
     ap.add_argument("--no_fig", action="store_true")
+    ap.add_argument("--more", nargs="*", default=[],
+                    help="folders with extra heads run on the same streams (same local learners); their forecasts are "
+                         "added after checking that the baseline rows they share with --dir are identical")
     a = ap.parse_args(argv)
     root = Path(a.dir)
     out = root / "summary"
     out.mkdir(parents=True, exist_ok=True)
     prof = json.loads((root / "profile.json").read_text()) if (root / "profile.json").exists() else {}
     m = int(prof.get("tuned", {}).get("m", 4))
-    d = add_columns(load(str(root)), m)
+    d = load(str(root))
+    more_note = []
+    for extra in a.more:
+        e = load(str(extra))
+        key = ["method", "tau_source", "phase", "seed", "t"]
+        both = d.merge(e, on=key, suffixes=("", "_x"))
+        gap = float((both["ls_joint"] - both["ls_joint_x"]).abs().max()) if len(both) else float("nan")
+        new = e[~e.method.isin(set(d.method))]
+        more_note.append(f"`{Path(extra).as_posix()}`: {new.method.nunique()} added methods on {new.seed.nunique()} seeds; "
+                         f"{len(both)} forecasts shared with `{root.as_posix()}` (baseline and `:off` rows), "
+                         f"largest absolute difference in ls_joint on them {gap:.3g}")
+        d = pd.concat([d, new], ignore_index=True)
+    d = add_columns(d, m)
     retr = load(str(root), "retr")
     labs = load(str(root), "labels")
     md: List[str] = [f"# Summary tables for `{root.as_posix()}`", "",
                      f"Seeds: {d.seed.nunique()} | tuned: `{json.dumps(prof.get('tuned', {}))}` | cells: mean paired difference [95% t-interval] over seeds", ""]
 
+    if more_note:
+        md += ["Added from other folders (same streams and local learners): " + "; ".join(more_note), ""]
     alts = [al["name"] for al in prof.get("tuned", {}).get("alt", [])]
     eps_of = {"default": prof.get("tuned", {}).get("eps")}
     eps_of.update({al["name"]: al["eps"] for al in prof.get("tuned", {}).get("alt", [])})
@@ -179,7 +199,7 @@ def main(argv=None):
                                 extra=dict(tau_source=ts, cmp="SR - PS restart"))
     e0 = pd.DataFrame(rows)
     e0.to_csv(out / "exp0_paired.csv", index=False)
-    lev_tails = tuple(f"BRPC-F:{v}" for v in ("M1",) + R2_HEADS + CTRL_HEADS)
+    lev_tails = tuple(f"BRPC-F:{v}" for v in ("M1", "nomatch:M1") + R2_HEADS + CTRL_HEADS)
     lev = pd.DataFrame(level_rows(d, [mm for mm in d.method.unique() if ":" not in mm or mm.endswith(lev_tails)]))
     lev.to_csv(out / "levels.csv", index=False)
     if not e0.empty:
@@ -337,7 +357,7 @@ def main(argv=None):
 
     # ------------------------------------------------------------------ P2 step 1: continued recall and control heads
     rows = []
-    s1_sub = ["all", "revisit", "first", "firstk", "late_revisit", "late_first"] + KINDS
+    s1_sub = ["all", "revisit", "first", "firstk", "late_revisit", "late_first", "undetected_pos1", "undetected_later"] + KINDS
     for ts, (sr0, ps, sh) in SRC.items():
         x = d[d.tau_source == ts]
         have = set(x.method)
@@ -387,6 +407,51 @@ def main(argv=None):
                 piv = t.pivot_table(index=["tau_source", "phase", "subset"], columns="cmp", values="cell", aggfunc="first", sort=False)
                 piv.insert(0, "share of forecasts", [f"{share.get((a_, b_, c_), float('nan')):.3f}" for a_, b_, c_ in piv.index])
                 md += [f"### step 1, {tag}: by detection state of the forecast, {metric}", "", to_md(piv), ""]
+            und = base_m[base_m.det_kind == "undetected"]
+            sh_u = (und.assign(pos1=und.n_true == 1).groupby(["tau_source", "phase", "seed"]).pos1.mean().groupby(["tau_source", "phase"]).mean())
+            for metric, dg in (("ls_joint", 3), ("rmse_f", 4)):
+                t = ss[(ss.metric == metric) & ss.subset.isin(["undetected_pos1", "undetected_later"])
+                       & ss.cmp.isin(["M1 - PS", "R2each - M1", "R2lab - M1", "R2orc - M1", "M1 - ctrl"])].copy()
+                if t.empty:
+                    continue
+                t["cell"] = [fmt(r["diff"], r["lo"], r["hi"], dg) for _, r in t.iterrows()]
+                piv = t.pivot_table(index=["tau_source", "phase", "subset"], columns="cmp", values="cell", aggfunc="first", sort=False)
+                piv.insert(0, "share of undetected forecasts", [f"{(sh_u.get((a_, b_), float('nan')) if c_ == 'undetected_pos1' else 1 - sh_u.get((a_, b_), float('nan'))):.3f}"
+                                                                 for a_, b_, c_ in piv.index])
+                md += [f"### step 1, {tag}: forecasts before detection, the change batch against later batches, {metric}", "",
+                       "undetected_pos1 = the forecast of the first batch of a new true regime (nothing from it has been seen); "
+                       "undetected_later = later batches of the new regime, still before the restart.", "", to_md(piv), ""]
+    # ------------------------------------------------------------------ P2 step 1 control: history pool without matching
+    rows = []
+    nm_sub = ["all", "revisit", "first", "firstk", "late_revisit", "late_first"] + KINDS
+    for ts, (sr0, ps, sh) in SRC.items():
+        x = d[d.tau_source == ts]
+        have = set(x.method)
+        if f"{sr0}:nomatch:M1" not in have:
+            continue
+        pairs = [("nomatch (hard decision) - PS", f"{sr0}:nomatch", ps), ("nomatch:M1 - PS", f"{sr0}:nomatch:M1", ps),
+                 ("M1 - PS", f"{sr0}:M1", ps), ("M1 - nomatch:M1", f"{sr0}:M1", f"{sr0}:nomatch:M1")]
+        for al in alts:
+            pairs += [(f"{al}:M1 - PS", f"{sr0}:{al}:M1", ps), (f"{al}:M1 - nomatch:M1", f"{sr0}:{al}:M1", f"{sr0}:nomatch:M1")]
+        for name, a_, b_ in pairs:
+            if a_ in have and b_ in have:
+                rows += paired_rows(x, a_, b_, metrics=["ls_joint", "crps", "rmse_f", "theta_err"], subsets=nm_sub,
+                                    extra=dict(tau_source=ts, cmp=name))
+    nm = pd.DataFrame(rows)
+    nm.to_csv(out / "nomatch_paired.csv", index=False)
+    if not nm.empty:
+        md += ["## Step 1 control: the M1 mixture with a history pool that uses no matching", "",
+               "nomatch = the recalled learner is built for n <= m from every past entrance with equal weight (no distance threshold, "
+               "no distance weighting, no cap on the pool) and then used exactly as in R1. M1 - nomatch:M1 is what matching adds over "
+               "starting from the pooled history.", ""]
+        for metric, dg in (("ls_joint", 3), ("crps", 4), ("rmse_f", 4), ("theta_err", 4)):
+            t = nm[(nm.metric == metric) & (nm.subset == "all")]
+            md += [f"### no-matching control, {metric} (all forecasts)", "", md_table(t, ["tau_source", "phase"], "cmp", dg), ""]
+        for metric, dg in (("ls_joint", 3), ("rmse_f", 4)):
+            t = nm[(nm.metric == metric) & nm.subset.isin(["revisit", "first", "firstk", "late_revisit", "late_first"]) & (nm.cmp != "nomatch (hard decision) - PS")]
+            md += [f"### no-matching control by subset, {metric}", "", md_table(t, ["tau_source", "phase", "cmp"], "subset", dg), ""]
+            t = nm[(nm.metric == metric) & nm.subset.isin(KINDS) & (nm.cmp != "nomatch (hard decision) - PS")]
+            md += [f"### no-matching control by detection state of the forecast, {metric}", "", md_table(t, ["tau_source", "phase", "cmp"], "subset", dg), ""]
     if not r2ev.empty:
         r2ev["variant"] = r2ev["head"].str.split(":", n=1).str[1]
         r2ev["state"] = np.where(r2ev.seg_true_start > r2ev.tau, "change not detected yet", "inside the detected regime")
