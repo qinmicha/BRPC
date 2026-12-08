@@ -146,6 +146,21 @@ def make_component(ck: Checkpoint, cols: torch.Tensor, theta_sel: torch.Tensor, 
     return st
 
 
+def fresh_component(local_ck: Optional[Checkpoint], theta: torch.Tensor, emulator, kw: DeltaKw, batches: Sequence[tuple]):
+    """A discrepancy block that holds nothing from history (ablation borrow="theta"): the local learner's
+    support and kernel hyperparameters (``local_ck``), mean 0 and the kernel covariance on the support,
+    then updated with ``batches`` (earlier batches of the current segment) under the given particles.
+    None while the local learner's own discrepancy is not initialised."""
+    if local_ck is None or local_ck.means is None:
+        return None
+    st = make_component(local_ck, torch.zeros(theta.shape[0], dtype=torch.long), theta, emulator, kw)
+    st.mean_particles = torch.zeros(int(st.Z.shape[0]), theta.shape[0], dtype=F64)
+    st.cov_u = st.Kzz.clone()
+    for Xb, Yb in batches:
+        st.append_batch(X_batch=Xb, Y_batch=Yb, theta_particles=theta, ancestor_indices=None, emulator=emulator)
+    return st
+
+
 class PooledDelta:
     """Per-entrance fixed-support discrepancy blocks; particle i -> (labels[i], cols[i])."""
 
@@ -195,10 +210,26 @@ class RecalledLearner:
     @classmethod
     def from_checkpoints(cls, cks: Sequence[Checkpoint], entrances: Sequence[int], q: Sequence[float],
                          M: int, pf_cfg: PFConfig, emulator, kw: DeltaKw,
-                         pre: Optional[Sequence[tuple]] = None, sigma_eps: Optional[float] = None) -> "RecalledLearner":
+                         pre: Optional[Sequence[tuple]] = None, sigma_eps: Optional[float] = None,
+                         borrow: str = "both", local_ck: Optional[Checkpoint] = None,
+                         seg: Optional[Sequence[tuple]] = None) -> "RecalledLearner":
         """pre (opt-in): earlier batches (X, Y) of the current segment.  The pooled particles are then
         weighted by q_a * w_i * prod_b p(Y_b | X_b, theta_i) before the M particles are drawn, with the
-        same discrepancy-free likelihood the particle filter uses.  pre = None: weights q_a * w_i as before."""
+        same discrepancy-free likelihood the particle filter uses.  pre = None: weights q_a * w_i as before.
+
+        borrow (opt-in ablation; "both" is the method):
+          "theta"  the theta particles are pooled from history exactly as for "both" (same draws), the
+                   discrepancy is not borrowed: one block with the local learner's support and kernel
+                   hyperparameters at this batch (``local_ck``), started from its prior and updated with the
+                   earlier batches of the current segment (``seg``) under the pooled particles;
+          "delta"  the theta particles are the local learner's own (``local_ck``, already updated with the
+                   newest batch), the discrepancy is borrowed: every local particle is assigned to an entrance
+                   (in proportion to q) and gets the discrepancy mean of that checkpoint's particle with the
+                   nearest theta, together with the checkpoint's support, hyperparameters and covariance."""
+        if borrow == "delta":
+            return cls._delta_only(cks, entrances, q, pf_cfg, emulator, kw, local_ck)
+        if borrow not in ("both", "theta"):
+            raise ValueError(borrow)
         th, lw, lab, col = [], [], [], []
         for c, (ck, qa) in enumerate(zip(cks, q)):
             P = ck.theta.numel()
@@ -214,6 +245,12 @@ class RecalledLearner:
         # diagnostics of the draw (no effect on it): pool size, ESS of the pool weights, distinct particles drawn
         diag = dict(pool_n=int(w.numel()), pool_ess=float(1.0 / (w * w).sum()), n_unique=int(torch.unique(idx).numel()))
         th, lab, col = th[idx], lab[idx], col[idx]
+        if borrow == "theta":
+            comp = fresh_component(local_ck, th[:, None], emulator, kw, seg or [])
+            pf = ParticleFilter(ParticleSet(theta=th[:, None].clone(), logw=torch.full((M,), -math.log(M), dtype=F64)), pf_cfg, "cpu", F64)
+            obj = cls(pf, PooledDelta([comp], torch.zeros(M, dtype=torch.long), torch.arange(M), [-1]))
+            obj.build_diag = diag
+            return obj
         comps = []
         new_cols = torch.empty(M, dtype=torch.long)
         for c, ck in enumerate(cks):
@@ -225,7 +262,34 @@ class RecalledLearner:
         obj.build_diag = diag
         return obj
 
+    @classmethod
+    def _delta_only(cls, cks, entrances, q, pf_cfg: PFConfig, emulator, kw: DeltaKw, local_ck: Checkpoint) -> "RecalledLearner":
+        th = local_ck.theta.to(F64)
+        P = th.numel()
+        qq = torch.tensor(list(q), dtype=F64)
+        lab = systematic(qq, P)[torch.randperm(P)]
+        cols = torch.empty(P, dtype=torch.long)
+        comps = []
+        for c, ck in enumerate(cks):
+            sel = torch.nonzero(lab == c).reshape(-1)
+            cols[sel] = torch.arange(sel.numel())
+            if sel.numel() == 0 or ck.means is None:
+                comps.append(None)
+                continue
+            near = torch.argmin((th[sel][:, None] - ck.theta.to(F64)[None, :]).abs(), dim=1)
+            comps.append(make_component(ck, near, th[sel][:, None], emulator, kw))
+        lw = local_ck.logw.to(F64)
+        pf = ParticleFilter(ParticleSet(theta=th[:, None].clone(), logw=lw - torch.logsumexp(lw, 0)), pf_cfg, "cpu", F64)
+        obj = cls(pf, PooledDelta(comps, lab, cols, list(entrances)))
+        obj.build_diag = dict(pool_n=int(P), pool_ess=float("nan"), n_unique=int(P))
+        obj.skip_pf_once = True      # its particles already hold the newest batch: the next step only updates delta
+        return obj
+
     def step(self, X, Y, emulator, rho: float, sigma_eps: float) -> dict:
+        if getattr(self, "skip_pf_once", False):
+            self.skip_pf_once = False
+            self.delta_state.append(X, Y, self.pf.particles.theta, emulator)
+            return {}
         diag = self.pf.step_batch(X, Y, emulator, None, rho, sigma_eps, grad_info=False, use_discrepancy=False)
         anc = diag.get("ancestor_indices")
         if anc is not None:

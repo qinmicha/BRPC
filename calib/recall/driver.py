@@ -48,7 +48,7 @@ from .learner import Checkpoint, DeltaKw, RecalledLearner, TorchRNG, snapshot
 from .local import REFL, anchor_index, build_calibrator, split_variant
 from .multiregime import GRID_H, Stream
 from . import predictive as _pred
-from .predictive import Frozen, VecSimulator, finish, freeze_calibrator, freeze_expert, mix, mix_stats, score, stats
+from .predictive import Frozen, VecSimulator, finish, freeze_calibrator, freeze_expert, mix, mix_stats, score, stats, widen
 
 
 @dataclass
@@ -90,6 +90,22 @@ class HeadSpec:
                                 #           method's weights q, drawn without replacement from all entrances available
                                 #           at this batch; no match for the method means no recall for the control
     rng_index: Optional[int] = None   # position whose random stream the head uses (default: its place in the list)
+    widen: float = 1.0          # factor c of the "wide" forecast: the local learner's forecast with every particle's
+                                # conditional covariance multiplied by c^2 (predictive.widen).  With vague="none" and
+                                # c != 1 the head IS that forecast (widened baseline; needs disabled=True)
+    vague: str = "none"         # none | wide | pool: a broad extra component in the M1-type mixture
+                                #   wide  the local learner's forecast widened by ``widen`` (no history involved)
+                                #   pool  the recalled learner of the head named ``vague_head`` (for example the
+                                #         equal-weight history pool)
+                                # the mixture is then over [local, the head's own recalled learner (when there is
+                                # one), vague component (when there is one)], see vague_forecast
+    vague_head: str = ""        # vague="pool": name of an earlier head whose recalled learner is the vague component
+    pi_vague: float = 0.5       # weight with which the vague component enters the mixture
+    borrow: str = "both"        # both | theta | delta: what the recalled learner takes from the selected checkpoints
+                                #   both   theta particles and their discrepancy (the method)
+                                #   theta  only the theta particles; discrepancy from the current segment alone
+                                #   delta  only the discrepancy; theta particles are the local learner's
+                                # (RecalledLearner.from_checkpoints; the search and the mixture are unchanged)
 
 
 def window_offsets(window: str, n: int, m: int) -> List[int]:
@@ -131,7 +147,7 @@ class Tracker:
 def retrieval_key(sp: HeadSpec) -> tuple:
     """Everything that determines the search and the recalled learner (not the mixing rule)."""
     return (sp.eps, sp.beta, sp.m, sp.window, sp.prior, sp.gamma, sp.kappa, sp.init, sp.max_ent, sp.q_floor, sp.disabled,
-            sp.pool_w, sp.pick)
+            sp.pool_w, sp.pick) + ((sp.borrow,) if sp.borrow != "both" else ())
 
 
 class Head:
@@ -167,6 +183,7 @@ class Head:
         self.extra = []             # R2: recalled experts started after n = m (dicts: learner, label, born)
         self.pi_all = None          # R2: weights over [local, leader's recalled learner (if used), extra...]
         self.rec0_dropped = False   # R2: the leader's recalled learner was dropped from this head's mixture
+        self.pi3 = None             # vague heads: weights by component name ("loc", "rec", "vague")
 
     # ------------------------------------------------------------- labels / prior
     def seg_labels(self, tr: Tracker) -> List[int]:
@@ -314,6 +331,21 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
             raise ValueError(f"head {hs.name!r}: pick={hs.pick!r}")
         if hs.rng_index is not None:
             i = int(hs.rng_index)        # the head's random stream; the list position by default
+        vsrc = None
+        if hs.vague != "none" or hs.widen != 1.0:
+            if hs.vague not in ("none", "wide", "pool"):
+                raise ValueError(f"head {hs.name!r}: vague={hs.vague!r}")
+            if is_dependent(hs):
+                raise ValueError(f"head {hs.name!r}: widen / vague are defined for R1 heads without a control learner")
+            if hs.vague == "none" and not hs.disabled:
+                raise ValueError(f"head {hs.name!r}: widen without a vague component is the widened baseline (disabled=True)")
+            if hs.vague != "none" and hs.mix != "M1":
+                raise ValueError(f"head {hs.name!r}: a vague component needs the M1 mixture")
+            if hs.vague == "pool":
+                cand = [x for x in heads if x.spec.name == hs.vague_head]
+                if not cand:
+                    raise ValueError(f"head {hs.name!r}: vague_head={hs.vague_head!r} must be listed before it")
+                vsrc = cand[-1].leader if cand[-1].leader is not None else cand[-1]
         if is_dependent(hs):
             # continued-recall and control heads always follow the latest R1 head with the same retrieval settings
             lead = leaders.get(k)
@@ -332,6 +364,7 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
             hd = Head(hs, rng_seed=seed * 1000 + 17 + i, leader=lead)
             if lead is None:
                 leaders[k] = hd
+        hd.vague_src = vsrc
         heads.append(hd)
     rows: List[dict] = []
     audit = dict(n_scored=0, tag_changed=0)
@@ -420,6 +453,8 @@ def head_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sigm
         fr_loc._stats = st_l
     if sc_loc is None:
         sc_loc = finish(st_l, Y, F)
+    if sp.vague != "none" or sp.widen != 1.0:
+        return vague_forecast(h, cal, fr_loc, ai, X, Y, F, emu, rho, sigma_eps, st_l, out)
     if sp.ctrl != "none":
         return ctrl_forecast(h, cal, fr_loc, ai, X, Y, F, rho, sc_loc, st_l, out)
     if sp.cont == "R2" and h.extra:
@@ -474,6 +509,55 @@ def _share_update(pi: np.ndarray, lps: Sequence[float], alpha: float) -> np.ndar
     lw -= lw.max()
     p = np.exp(lw); p /= p.sum()
     return (1 - alpha) * p + alpha / len(p)
+
+
+def _wide_stats(fr_loc: Frozen, c: float, Y) -> dict:
+    """Quantities of the local forecast widened by c, computed once per batch and c (cached on fr_loc)."""
+    cache = fr_loc.__dict__.setdefault("_wide", {})
+    if c not in cache:
+        cache[c] = stats(widen(fr_loc, c), Y)
+    return cache[c]
+
+
+def vague_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sigma_eps, st_l: dict, out: dict) -> dict:
+    """Widened baseline (vague="none", widen=c) or the mixture with a vague component.
+
+    Mixture: components "loc" (local learner), "rec" (the head's recalled learner, while there is one) and
+    "vague" (widened local forecast, or the recalled learner of ``vague_head`` while there is one).  The weights
+    restart at every restart of the local learner from loc = 1.  A component that appears enters with weight p
+    and the others are scaled by 1 - p (p = pi_vague for "vague"; for "rec" the head's M1 start weight, that
+    is the distance rule or 1/2); when both appear at the same batch "vague" enters first.  A component that
+    disappears is dropped and the rest renormalised.  After the forecast the weights of the components present
+    get the fixed-share update of the M1 mixture (_share_update with alpha)."""
+    sp = h.spec
+    if sp.vague == "none":
+        out.update(finish(_wide_stats(fr_loc, sp.widen, Y), Y, F))
+        return out
+    src = h.leader if h.leader is not None else h
+    parts = {"loc": st_l}
+    if src.learner is not None:
+        parts["rec"] = leader_fc(src, cal, fr_loc, ai, X, Y, F, emu, rho, sigma_eps)["stats"]
+    if sp.vague == "wide":
+        parts["vague"] = _wide_stats(fr_loc, sp.widen, Y)
+    elif h.vague_src.learner is not None:
+        parts["vague"] = leader_fc(h.vague_src, cal, fr_loc, ai, X, Y, F, emu, rho, sigma_eps)["stats"]
+    w = {k: v for k, v in (h.pi3 or {"loc": 1.0}).items() if k in parts}
+    tot = sum(w.values())
+    w = {k: v / tot for k, v in w.items()}
+    for k in ("vague", "rec"):
+        if k in parts and k not in w:
+            p = float(sp.pi_vague) if k == "vague" else (float(h.pi[1]) if h.pi is not None else 0.5)
+            w = {j: v * (1.0 - p) for j, v in w.items()}
+            w[k] = p
+    keys = [k for k in ("loc", "rec", "vague") if k in parts]
+    pi = np.array([w[k] for k in keys])
+    out.update(finish(mix_stats([(float(p), parts[k]) for p, k in zip(pi, keys)]), Y, F))
+    out.update(recall_on=int("rec" in parts), pi_rec=float(w["rec"]) if "rec" in w else float("nan"),
+               vague_on=int("vague" in parts), pi_vague=float(w["vague"]) if "vague" in w else float("nan"))
+    if len(keys) > 1:
+        pi = _share_update(pi, [parts[k]["lp"] for k in keys], sp.alpha)
+    h.pi3 = dict(zip(keys, (float(p) for p in pi)))
+    return out
 
 
 def ctrl_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, rho, sc_loc: dict, st_l: dict, out: dict) -> dict:
@@ -620,11 +704,19 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                         torch.tensor(tr.st.batches[r]["y"], dtype=torch.float64)) for r in range(tr.tau, t)]
             elif sp.pool_w != "last":
                 raise ValueError(sp.pool_w)
+            bkw = {}
+            if sp.borrow != "both":
+                if sp.pool_w != "last":
+                    raise ValueError(f"head {sp.name!r}: borrow={sp.borrow!r} is defined for pool_w='last'")
+                bkw = dict(borrow=sp.borrow, local_ck=archive[t])
+                if sp.borrow == "theta":
+                    bkw["seg"] = [(torch.tensor(tr.st.batches[r]["x"], dtype=torch.float64)[:, None],
+                                   torch.tensor(tr.st.batches[r]["y"], dtype=torch.float64)) for r in range(tr.tau, t)]
             with h.rng:
                 first = h.learner is None
                 h.learner = RecalledLearner.from_checkpoints(cks, [int(a) for a in ents_sel], qsel.tolist(),
                                                              pc.num_particles, cal.cfg.pf, emu, kw,
-                                                             pre=pre, sigma_eps=pc.sigma_eps)
+                                                             pre=pre, sigma_eps=pc.sigma_eps, **bkw)
                 h.retrieval_rows[-1].update(getattr(h.learner, "build_diag", {}))   # this batch's retrieval row
                 h.learner.step(X, Y, emu, rho, pc.sigma_eps)
             h.search_hit_t = t

@@ -85,6 +85,37 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
             H.append(HeadSpec(f"{base}{tag}:rand", pick="random", **k))
             H.append(HeadSpec(f"{base}{tag}:rand:M1", pick="random", **mk, **k))
         return H
+    if profile == "p2w":
+        # Pilot: widened baseline and mixtures with a vague component (one pass per stream, plain local learner,
+        # interval diagnostics on).  Heads:
+        #   ":wide<c>"          widened baseline: the local forecast with covariance times c^2
+        #   ":LW<c>"            mixture of the local forecast and its widened version (no history)
+        #   ":e0.45[:M1]", ":nomatch[:M1]"   as in p2s2b, on the same random streams (they reproduce those folders)
+        #   ":e0.45:M3w<c>"     local + strictly matched recall + widened local
+        #   ":e0.45:M3p"        local + strictly matched recall + equal-weight history pool
+        #   ":e0.45:thonly[:M1]", ":e0.45:donly[:M1]"   2 x 2 ablation of what is borrowed at the strict threshold:
+        #                       only the theta particles / only the discrepancy (HeadSpec.borrow)
+        mk = dict(mix="M1", alpha=tuned.get("alpha", 0.05), pi_start=tuned.get("pi_start", "half"))
+        kn = dict(eps=1e6, beta=0.0, m=tuned["m"], max_ent=10 ** 6)
+        alt = [a for a in tuned.get("alt", []) if a["name"] == "e0.45"][0]
+        pos = 10 + 5 * [a["name"] for a in tuned["alt"]].index("e0.45")
+        ks = dict(eps=alt["eps"], beta=alt["beta"], m=alt["m"])
+        H.append(HeadSpec(f"{base}:off", disabled=True))
+        for c in WIDE_GRID:
+            H.append(HeadSpec(f"{base}:wide{c:g}", disabled=True, widen=c))
+        for c in VAGUE_GRID:
+            H.append(HeadSpec(f"{base}:LW{c:g}", disabled=True, vague="wide", widen=c, **mk))
+        H.append(HeadSpec(f"{base}:e0.45", rng_index=pos, **ks))
+        H.append(HeadSpec(f"{base}:e0.45:M1", rng_index=pos + 1, **mk, **ks))
+        H.append(HeadSpec(f"{base}:nomatch", rng_index=1, **kn))
+        H.append(HeadSpec(f"{base}:nomatch:M1", rng_index=2, **mk, **kn))
+        for c in VAGUE_GRID:
+            H.append(HeadSpec(f"{base}:e0.45:M3w{c:g}", vague="wide", widen=c, **mk, **ks))
+        H.append(HeadSpec(f"{base}:e0.45:M3p", vague="pool", vague_head=f"{base}:nomatch", **mk, **ks))
+        for tag, b in (("thonly", "theta"), ("donly", "delta")):
+            H.append(HeadSpec(f"{base}:e0.45:{tag}", borrow=b, **ks))
+            H.append(HeadSpec(f"{base}:e0.45:{tag}:M1", borrow=b, **mk, **ks))
+        return H
     if profile == "p2s2":
         # P2 step 2.  Two kinds of pass per stream, told apart by the local method name:
         #   plain local learner      only the new heads with the pool weighted by all current-segment batches
@@ -259,6 +290,13 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
             for phase in ("reset", "random"):
                 for ts in ("oracle", "wcusum", "bocpd"):
                     add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True, intervals=True)
+    elif profile == "p2w":
+        # pilot on 5 test seeds; run it with --seeds 1000 1001 1002 1003 1004 into another folder to choose c
+        sig = tuned.get("sigma_eps", 0.05)
+        for seed in (seeds_override or TEST_SEEDS[:5]):
+            for phase in ("reset", "random"):
+                for ts in ("oracle", "wcusum", "bocpd"):
+                    add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True, intervals=True)
     elif profile == "p2s2d":
         # slow-drift scenario: the p2s2b jobs on streams with the same segment order, lengths, designs and noise
         # draws, in which every regime's a2 moves with global time (DRIFT_RATE per 1000 batches)
@@ -304,6 +342,8 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
     return jobs
 
 
+WIDE_GRID = (1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2.0, 2.5)    # profile p2w: factors of the widened baseline
+VAGUE_GRID = (1.5, 2.0, 3.0)                            # profile p2w: factors of the wide mixture component
 DRIFT_RATE = 2.5      # profile p2s2d: a2 shift of every regime per 1000 batches of global time
 
 
@@ -417,7 +457,9 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
 # options added after P1, with their defaults: one group per round of additions
 _LATER_HEAD_FIELDS = [dict(cont="R1", spawn="label", k_e=3, ctrl="none"),      # P2 step 1
                       dict(pool_w="last"),                                      # P2 step 2
-                      dict(pick="dist", rng_index=None)]                        # P2 step 2, random-history control
+                      dict(pick="dist", rng_index=None),                        # P2 step 2, random-history control
+                      dict(widen=1.0, vague="none", vague_head="", pi_vague=0.5),   # pilot: widened / vague component
+                      dict(borrow="both")]                                      # pilot: theta x delta ablation
 
 
 def _head_sig(h) -> Dict:

@@ -182,6 +182,21 @@ def mix(frozens: List[Frozen], log_pis: List[float]) -> Frozen:
     return out
 
 
+def widen(fr: Frozen, c: float) -> Frozen:
+    """The same forecast with every component's conditional covariance multiplied by c^2 (opt-in, used by the
+    widened-baseline and "wide" mixture heads).  Each particle's Gaussian N(mu_p, Sigma) becomes N(mu_p, c^2 Sigma);
+    the particle means and all weights are unchanged, so the predictive mean (and RMSE) is that of ``fr`` and
+    only the spread grows.  c = 1 returns the same numbers as ``fr``."""
+    c = float(c)
+    out = Frozen(state_tag=fr.state_tag)
+    for comp in fr.comps:
+        N = comp.mu.shape[0]
+        out.comps.append(Component(log_we=comp.log_we, logw=comp.logw, mu=comp.mu,
+                                   groups=[(idx, L * c, ld + 2.0 * N * math.log(c)) for idx, L, ld in comp.groups],
+                                   diag=[d * (c * c) for d in comp.diag], theta_mean=comp.theta_mean))
+    return out
+
+
 def _norm_cdf(z):
     return 0.5 * (1.0 + torch.erf(z / math.sqrt(2.0)))
 
