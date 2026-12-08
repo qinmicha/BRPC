@@ -2836,7 +2836,8 @@ Outputs: `figs/recall/<profile>/{raw,retr,labels}/*.csv.gz` (per-forecast rows, 
     conda run -n BRPC python -m calib.recall.select --stage tune  --dir figs/recall/tune  --out figs/recall/tuned.json
     conda run -n BRPC python -m calib.recall.select --stage tune2 --dir figs/recall/tune2 --out figs/recall/tuned.json
     conda run -n BRPC python -m calib.recall.summarize --dir figs/recall/p1 [--no_fig]
-    conda run -n BRPC python -m calib.recall.build_report --template calib/recall/report_p1.tmpl.md         --tables figs/recall/p1/summary/tables.md --out figs/recall/REPORT.md
+    conda run -n BRPC python -m calib.recall.diag_theta --dir figs/recall/p1 [--pool_seeds 0 1 2]
+    conda run -n BRPC python -m calib.recall.build_report --template calib/recall/report_p1.tmpl.md --tables figs/recall/p1/summary/tables.md figs/recall/p1/summary/theta_diag.md --out figs/recall/REPORT.md
 
 `select` picks hyperparameters on validation seeds only (mean paired gain in `ls_joint` over the head with recall off).
 It also records, as `alt`, the best (m, beta) at each grid eps below the selected one; these are fixed on validation seeds and
@@ -2848,6 +2849,28 @@ It also splits the paired gains by position in the true segment (`pos1`, `firstk
 visits), by detection state of the forecast (`undetected`, `after_change`, `after_false_alarm`), and writes
 `score_distribution.csv` (quantiles of the per-forecast score by method). About 2.5 minutes for the 420 runs of `p1`.
 `build_report` fills a report template: a line `{{table: <heading substring> | keep=col1,col2 | where=<regex> | drop=<regex>}}`
-is replaced by the table under the first heading of `tables.md` that contains the substring, with the listed columns and the
-rows whose cells (joined by ` | `) match `where` and do not match `drop`. No number in `figs/recall/REPORT.md` is typed by
-hand in a table; the prose is in `calib/recall/report_p1.tmpl.md`.
+is replaced by the table under the first heading of the `--tables` files (searched in the order given) that contains the
+substring, with the listed columns and the rows whose cells (joined by ` | `) match `where` and do not match `drop`. No
+number in `figs/recall/REPORT.md` is typed by hand in a table; the prose is in `calib/recall/report_p1.tmpl.md`.
+
+**Theta diagnosis (`calib/recall/diag_theta.py`).** Reads `<dir>/raw` and `<dir>/retr`, regenerates the streams to get the
+design of every batch, and writes `<dir>/summary/theta_diag.md`; about 3 minutes, nothing is rerun. It answers why
+|theta_hat - theta*| is larger for SR than for PS restart. A forecast is called *low* when theta_hat < 0.9 (`LOW`); theta* is
+never below 1.2 on MultiRegime, so a low forecast means the particles sit in another mode of the simulator-only likelihood,
+near 0 or at negative theta. Tables: the split of the paired difference SR - PS into "only SR low", "only PS low" and
+"same state"; shares of low and of negative theta_hat; which earlier batch fixes the state (first batch for PS restart,
+batch m for SR); shares by retrieval weight on the true regime and by detection state; forecast quality by state.
+Optional `--pool_seeds s1 s2 ...` reruns those seeds (both phase modes, oracle tau, default head, about 35 s per stream)
+with wrappers around `ParticleFilter.step_batch`, `driver.head_step`, `driver.snapshot`, `RecalledLearner.from_checkpoints`
+and `RecalledLearner.step` that only read tensors and are removed afterwards. They log what the pooled learner holds at
+each rebuild, its state after the step, ESS and theta spread of both learners, and the range of the local learner's
+discrepancy support. The rerun is checked against the stored theta_hat; the log goes to `summary/theta_diag_pool.csv.gz`
+and is reused by later calls without the flag.
+
+What the diagnosis found on P1 (details in `figs/recall/REPORT.md`, Section 3.6). The mechanism involves two repository
+behaviours that the SR code leaves unchanged: PF weights are discrepancy-free with sd `sigma_eps`, so one batch decides
+where the particles go, and `random_walk_move` has no bounds, so particles leave the prior range [0, 3]. The simulator-only
+fit has a second mode near theta = 0 and at negative theta, which batches on [0, 0.5] (design H) prefer. A restart learner
+meets it only at its first batch. A recalled learner is rebuilt from pooled checkpoints at each of the m search steps, the
+pool often holds checkpoints of earlier learners that sat in that mode, and the batch of the last rebuild fixes the state
+for the rest of the segment.

@@ -4,7 +4,9 @@ Branch `recall-experiments` (local, not pushed). Run of 2026-12-07 on commit `d2
 `PROMPT_recall_experiments.md` with the scope change of 2026-12-07 (W2 dropped, one W1 run, W3 at fixed kappa = 1, gamma = 0.5,
 Exp 2 first). P2 and P3 have not been started.
 
-Every table below is copied by `calib/recall/build_report.py` from `figs/recall/p1/summary/tables.md`; nothing is retyped.
+Every table below is copied by `calib/recall/build_report.py` from `figs/recall/p1/summary/tables.md` and, for Section 3.6,
+from `figs/recall/p1/summary/theta_diag.md`; nothing is retyped. Revision of the same evening: Section 3.6 (why theta error
+rises under recall) was added and the reading of the theta result in Section 3.2 was replaced.
 Cells are the mean over the 30 test seeds of the within-seed paired difference, with a 95% t-interval. The two phase modes are
 never pooled. Unless a table says otherwise the metric is the exact joint log score of the batch divided by its size
 (`ls_joint`, nats per point, higher is better).
@@ -25,7 +27,11 @@ accuracy, only with the soft mixture. On theta, no.
   wCUSUM tau, 0.014 to 0.016 worse with BOCPD tau (on a level of 0.35 to 0.38). M1 is better in every cell, by 0.007 to 0.023.
   CRPS: M0 is 0.003 to 0.011 better (one of the six intervals includes zero), M1 0.021 to 0.026 better (level 0.27 to 0.28).
 - Theta error gets worse with recall in every cell: +0.08 to +0.13 for M0 and +0.04 to +0.08 for M1, on a level of
-  0.25 to 0.29. Recall improves the forecast of the response and degrades the estimate of theta.
+  0.25 to 0.29. The whole increase comes from forecasts in which the learner sits in a second mode of the simulator-only
+  fit, near theta = 0 or at negative theta: 7 to 10% of the forecasts of PS restart and 12 to 17% of SR's. Where neither
+  learner is in that mode the two errors are equal (0.10 to 0.11). The cause is not a wrong recalled regime, and the second
+  mode also costs forecast accuracy: with oracle tau, M0's RMSE is 0.010 to 0.016 better than PS restart on the forecasts
+  where neither learner is in it (Section 3.6).
 - Cost on first visits (M0, oracle or wCUSUM tau): the clipped log score drops by 0.6 to 0.9, RMSE rises by 0.027 to 0.037,
   CRPS by 0.011 to 0.017. The raw log score change (-0.7 to +0.5) cannot be told from zero.
 - Confusable pairs: no extra cost. The gain on segments whose regime has a confusable partner (+2.9 to +5.1) is the same
@@ -204,10 +210,12 @@ Absolute error of the posterior mean of theta against theta* (the L2 projection 
 
 Reading. With the hard decision, recall does not improve the mean forecast overall: it helps on revisits early in the
 segment and hurts on first visits and late in the segment (Section 3.3), and the two cancel. It improves the scores that
-reward an honest spread (log score, CRPS). Theta error rises by about a quarter to a half of its level. My reading of the theta
-result: a recalled particle carries a (theta, discrepancy) pair that fitted the response in some earlier segment, and the
-discrepancy can absorb a wrong theta, so the response is forecast well while theta sits away from theta*. The damage shrinks
-with a stricter threshold (Section 3.5) and is halved by the soft mixture (Section 4).
+reward an honest spread (log score, CRPS). Theta error rises by about a quarter to a half of its level. Section 3.6 traces
+that rise, and part of the missing RMSE gain, to one mechanism: the recalled learner jumps more often than the restart
+learner into a second mode of the simulator-only fit, near theta = 0 or below. The first version of this report read the
+theta result as the discrepancy absorbing a wrong theta at no cost to the forecast; the data do not support that reading,
+because forecasts made in that mode are clearly worse. The damage shrinks with a stricter threshold (Section 3.5) and is
+halved by the soft mixture (Section 4).
 
 ### 3.3 Where the gain comes from
 
@@ -299,6 +307,104 @@ tau (0.025 against 0.007). CRPS is 0.024 to 0.030 better (eps = 0.6: 0.021 to 0.
 I have not switched the default, because that would be selecting on test seeds; the validation criterion (log score only)
 could not tell 0.45 from 0.6. For P2 I suggest carrying eps = 0.45 next to the selected setting, as P1 did.
 
+### 3.6 Why theta error rises under recall
+
+**What is compared.** theta* of a batch is the L2 projection of the true curve onto the simulator family under x ~ U[0, 1],
+searched over the prior range [0, 3]; it is recomputed for every batch because a2 drifts. theta_hat is the weighted
+posterior mean of the forecasting state, by the same formula for every method. The error |theta_hat - theta*| of SR is
+compared with PS restart on the same stream: the same learner and detector, restarted from the prior U[0, 3] at every tau,
+with recall off. The tables of this section are written by `calib/recall/diag_theta.py` to `summary/theta_diag.md`.
+
+**The error has two levels.** Call a forecast *low* when theta_hat < 0.9. theta* is never below 1.24 here, so a low forecast
+has an error of about 2. The medians of the two methods are about 0.05 and SR's is never the higher one; the means differ
+because SR is low more often.
+
+{{table: level of the theta error and the part carried by low forecasts}}
+
+{{table: decomposition of SR - PS}}
+
+{{table: shares of low forecasts}}
+
+The difference SR - PS is the forecasts on which only SR is low, minus those on which only PS restart is low. Forecasts on
+which both are in the same state contribute +0.001 to +0.005. Where neither is low (78 to 84% of the forecasts) the two
+errors differ by at most 0.002. PS restart's own level is also mostly this: 53 to 63% of its mean error comes from its
+7 to 10% of low forecasts.
+
+**Where the second mode comes from.** The repository's particle filter weights a particle by how well the simulator alone
+fits the batch (the weights are discrepancy-free), with sd `sigma_eps` = 0.05, so a single batch decides where the
+particles go. The simulator-only fit has more than one minimum in theta. In 45% of the 300 regimes of the test seeds the
+best negative theta (median -1.02) fits the full interval better than theta*, which is searched inside [0, 3] only; the
+median ratio of the two RMS misfits is 1.02. And a batch that covers only [0, 0.5] usually prefers a theta far from theta*:
+
+{{table: batches whose own least-squares theta is far from theta*}}
+
+The filter's random walk has no bounds, so particles that start near 0 leave the prior range: theta_hat is negative on
+3 to 4% of PS restart's forecasts and on 10 to 14% of SR's.
+
+**Why SR is there more often (oracle tau).** PS restart is exposed once per segment. Its particles cover [0, 3] only at
+its first batch; after that they sit within about 0.1 of each other and cannot cross to the other mode. A PS restart
+learner that is low at forecast position 2 is still low at position 8 in 99.3% of the segments, and one that is not low
+at position 2 is low at position 8 in 0.1%. So its state is fixed by the design of the segment's first batch. SR's
+recalled learner is rebuilt from the pooled checkpoints at each of the m = 6 search steps, so it is exposed six times,
+and the batch of the last rebuild fixes its state for the rest of the segment.
+
+{{table: late forecasts by the design of one earlier batch}}
+
+{{table: by position and the design of the batch just assimilated}}
+
+A rerun of six streams with logging of the particle sets shows the route directly. The archive is the local learner's
+history, of which about 8% is low, so a pool of up to 32 entrances often holds a low one. The rebuilt learner ends low
+only when its pool held a low entrance, and then almost always if the batch covers [0, 0.5]:
+
+{{table: state of the rebuilt learner after it assimilates the batch}}
+
+**What it is not.**
+
+- Not a wrong recalled regime. SR is low more often than PS restart in every bin of the retrieval weight, also when more
+  than 90% of the weight is on the true regime (11.4% against 9.1%). The excess is smallest there (2 points against 4 to
+  8 in the other bins), which fits the pool mechanism: a pool concentrated on one regime holds fewer entrances. Where
+  neither learner is low the errors are equal in every bin except the last, where SR's is 0.006 lower:
+
+{{table: revisits by retrieval weight on the true regime}}
+
+- Not the phase mode or the phase gap: `reset` and `random` give the same shares and the same decomposition.
+- Not false alarms: with detected tau the share of low forecasts rises in each of the three detection states, by about
+  the same amount after a true change as after a false alarm, and by less before detection:
+
+{{table: Detected tau: share of low forecasts by detection state}}
+
+- Not a loss of particle diversity. Both learners resample at every batch and have the same spread afterwards:
+
+{{table: ESS before resampling and spread of theta after the step}}
+
+**It costs forecast accuracy.** The discrepancy does not make the second mode harmless. Oracle tau (the other tau sources
+are in `summary/theta_diag.md`):
+
+{{table: Forecast quality by theta state | where=oracle}}
+
+On the forecasts where only SR is low its RMSE is about 0.2 worse than PS restart's; where only PS restart is low the
+reverse holds. Where neither is low, SR with the hard decision is 0.010 to 0.016 better in RMSE with oracle tau
+(0.009 to 0.013 with wCUSUM tau, where one of the two intervals reaches zero; no difference with BOCPD tau). So the
+statement of Section 3.2 that M0 does not improve the RMSE holds for the average, and the average hides a gain on about
+80% of the forecasts and a loss on the forecasts where recall put the learner into the second mode. One reason the second mode forecasts badly: most low learners were
+born on a [0, 0.5] batch, and the repository takes the support of a learner's discrepancy from its first batch, so the
+discrepancy has no support on the other half of the interval (six logged streams):
+
+{{table: local learner checkpoints by state, with the range of the discrepancy support}}
+
+**What follows.**
+
+- The rise in theta error is produced by three things together: the half-interval batches of design H, the repository's
+  filter (discrepancy-free weights at `sigma_eps` = 0.05 and an unbounded random walk), and SR's rebuild from the pool at
+  every search step. Design S has no half-interval batches, so the P2 run on design S is a direct check.
+- A stricter threshold helps because the pool is smaller: at eps = 0.3 the share of low forecasts is 0.01 to 0.015 above
+  PS restart's with oracle and wCUSUM tau, and 0.03 to 0.04 above with BOCPD tau.
+
+{{table: share of low forecasts, other heads}}
+
+- A remedy that would stay opt-in, not implemented: at a rebuild, drop the pooled particles that lie outside the prior
+  range, and weight the pool on all batches of the current segment so far instead of on the newest batch only.
+
 ## 4. Q2: soft mixture against the hard decision
 
 Variant minus the hard decision M0, joint log score per point. `firstk_first` is the first k forecasts of first visits,
@@ -328,6 +434,8 @@ Theta error, variant minus PS restart:
 - M2 (hard switch on the last three scores) recovers about half of M1's margin with oracle tau, a fifth with wCUSUM tau and
   nothing with BOCPD tau, and its theta error is nearly as large as M0's.
 - The mixture roughly halves the theta damage of recall (+0.04 to +0.08 instead of +0.08 to +0.13) but does not remove it.
+  Its theta_hat is the weighted average of the two learners, so it carries the recalled learner's visits to the second
+  theta mode at the mixture weight (Section 3.6).
 - The mean weight on the recalled learner is 0.62 to 0.66 (Section 7): the mixture does not collapse onto one side.
 
 The caveat of Section 6 applies most strongly here: a mixture of two overconfident forecasts scores better than either
@@ -463,7 +571,8 @@ On this machine there is no conda, so `.venv\Scripts\python` stands in for `cond
     python -m calib.recall.select --stage tune2 --dir figs/recall/tune2 --out figs/recall/tuned.json
     python -m calib.run_recall_multiregime --profile p1    --workers 9 --tuned figs/recall/tuned.json
     python -m calib.recall.summarize --dir figs/recall/p1
-    python -m calib.recall.build_report --template calib/recall/report_p1.tmpl.md --tables figs/recall/p1/summary/tables.md --out figs/recall/REPORT.md
+    python -m calib.recall.diag_theta --dir figs/recall/p1 --pool_seeds 0 1 2
+    python -m calib.recall.build_report --template calib/recall/report_p1.tmpl.md --tables figs/recall/p1/summary/tables.md figs/recall/p1/summary/theta_diag.md --out figs/recall/REPORT.md
 
 Outputs: per-forecast rows in `figs/recall/p1/raw/*.csv.gz` (with regime, predecessor type, phase mode, rho_s, tau source and
 position in the true and the detected segment), retrieval diagnostics in `retr/`, estimated labels in `labels/`, run metadata
@@ -487,9 +596,12 @@ Suggested order for P2, with the reason for each change from the prompt's order:
    learners being overconfident, so this run comes first.
 2. A control head for Exp 2 that mixes the local learner with a second, independent restart learner under the M1 rule.
    It separates the gain of recalling from the gain of averaging. This is new, small code and one more local pass per stream.
-3. Design S for Exp 0 and Yang Xu's original environments.
+3. Design S for Exp 0 and Yang Xu's original environments. Design S is also the direct check of Section 3.6: without
+   half-interval batches the rise in theta error should mostly go away.
 4. The rho_s sweep and delayed tau for W1 and W3. P1 gives no sign that either helps, so I would run these last and only
    with oracle tau, as the prompt's best case for them (rho_s = 1, oracle labels).
 
-Open choices for Michael: whether to add the control head (my recommendation: yes), and whether to keep eps = 0.45 as a
-second setting in P2 (my recommendation: yes, it costs one more recalled learner per stream).
+Open choices for Michael: whether to add the control head (my recommendation: yes), whether to keep eps = 0.45 as a
+second setting in P2 (my recommendation: yes, it costs one more recalled learner per stream), and whether to add an
+opt-in head with the remedy of Section 3.6 next to the unchanged default (my recommendation: yes; it tells whether the
+theta damage and the missing RMSE gain of the hard decision are this one mechanism).

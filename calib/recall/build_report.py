@@ -1,7 +1,9 @@
-"""Fill a report template with tables copied verbatim from a summary/tables.md.
+"""Fill a report template with tables copied verbatim from summary files.
 
-    python -m calib.recall.build_report --template figs/recall/report_src/REPORT.tmpl.md \
-        --tables figs/recall/p1/summary/tables.md --out figs/recall/REPORT.md
+    python -m calib.recall.build_report --template calib/recall/report_p1.tmpl.md \
+        --tables figs/recall/p1/summary/tables.md figs/recall/p1/summary/theta_diag.md --out figs/recall/REPORT.md
+
+Several files may be given to --tables; a heading is looked up in them in the order given.
 
 A marker line in the template has the form
 
@@ -54,10 +56,10 @@ def get_table(lines: List[str], heading: str, keep=None, where=None, drop=None) 
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--template", required=True)
-    ap.add_argument("--tables", required=True)
+    ap.add_argument("--tables", required=True, nargs="+", help="one or more summary files, searched in this order")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
-    lines = Path(a.tables).read_text(encoding="utf-8").splitlines()
+    lines = [l for f in a.tables for l in Path(f).read_text(encoding="utf-8").splitlines() + [""]]
     out = []
     for line in Path(a.template).read_text(encoding="utf-8").splitlines():
         mt = re.fullmatch(r"\{\{table:(.*)\}\}", line.strip())
