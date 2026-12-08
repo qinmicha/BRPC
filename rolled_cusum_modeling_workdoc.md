@@ -3140,13 +3140,27 @@ third group (`pick`, `rng_index`), so the signatures of all earlier folders are 
 
 **`summarize_s2` additions.** Sections 0 (main table: the two fixed metrics; each method minus the restart baseline,
 contrasts between methods, levels; M1 mixture and hard decision), 0b (method minus random-history control, all forecasts
-and by subset), 0c (interval width and coverage, levels and differences against the baseline, with the scores on the same
-subsets), 0d (retrieval accuracy from `retr/`, written to `summary/s2_retr.csv`). New subsets: `rev3`, `first3` (batches 2
+and by subset), 0c (strict against tuned threshold in two parts, see below), 0d (interval width and coverage, levels and
+differences against the baseline, with the scores on the same subsets), 0e (retrieval accuracy from `retr/`, written to
+`summary/s2_retr.csv`). New subsets: `rev3`, `first3` (batches 2
 to 4 of a true revisit / first visit), `det3` (the first three forecasts after a restart of the local learner, `n_det` in
 {2, 3, 4}), `det3_change` (the restart is within 2 batches after a true change), `det3_false` (the restart is a false
 alarm), `det_late` (`n_det` >= 5). New metric `pi_rec`, the weight of the recalled learner in the M1 mixture. A method that
 occurs in several folders is compared across them (the largest difference is printed in the header) and merged, taking
 for each column the first folder that has it.
+
+**Strict against tuned threshold in two parts (section 0c).** For a metric `S`, per seed,
+
+    S(e0.45:M1) - S(M1) = [ (S(e0.45:M1) - S(e0.45:rand:M1)) - (S(M1) - S(rand:M1)) ] + [ S(e0.45:rand:M1) - S(rand:M1) ].
+
+The first bracket ("choice of entrances") is how much more the choice of entrances by distance is worth at the strict
+threshold than at the tuned one. The second bracket ("when, how many, how concentrated") is the difference between the two
+thresholds when both pool randomly drawn entrances; the two random controls copy from their own threshold the steps at
+which history is borrowed, the number of entrances and the weights, so this bracket holds everything except which
+entrances are pooled. The three terms are computed per seed (`Tables.combo`, a signed sum of methods) and reported as
+mean and 95% t-interval over seeds, for `rmse_f` and `ls_joint` on the subsets all, rev3, revisit, first3, first, pos1,
+det3, det_late, undetected (M1 mixture) and all, rev3, first3 (hard decision). The rows are in `s2_paired.csv` with
+`section` starting with "strict against tuned".
 
 ### P2 step 2c (2026-12-08): slow-drift scenario
 

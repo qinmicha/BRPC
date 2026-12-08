@@ -194,6 +194,33 @@ class Tables:
         self.rows += out
         return out
 
+    def combo(self, label: str, terms: Sequence[Tuple[float, Tuple[str, str]]], metric: str, subset: str, section: str) -> List[dict]:
+        """Per seed the linear combination sum_i c_i * method_i (for example a difference of two differences), then
+        the mean over seeds with a 95% t-interval."""
+        w = self.wide.get(metric)
+        if w is None or any(m not in w.columns for _, m in terms):
+            return []
+        x = w.xs(subset, level="subset")
+        val = sum(c * x[m] for c, m in terms).dropna()
+        out = []
+        for (ts, ph), g in val.groupby(level=["tau_source", "phase"]):
+            mean, lo, hi, n = ci95(g.to_numpy())
+            out.append(dict(section=section, cmp=label, A=" ".join(f"{c:+g}*{'/'.join(m)}" for c, m in terms), B="", metric=metric,
+                            subset=subset, tau_source=ts, phase=ph, diff=mean, lo=lo, hi=hi, n_seeds=n, wins=int((g > 0).sum()),
+                            A_mean=float("nan"), B_mean=float("nan")))
+        self.rows += out
+        return out
+
+    def combo_table(self, combos: Sequence[tuple], metric: str, subset: str, section: str, digits: int = 3) -> str:
+        """combos: (column label, [(coefficient, (variant, head)), ...])."""
+        recs = [r for lab, terms in combos for r in self.combo(lab, terms, metric, subset, section)]
+        if not recs:
+            return "_no data_"
+        t = pd.DataFrame(recs)
+        t["cell"] = [_cell(r["diff"], r["lo"], r["hi"], digits) for _, r in t.iterrows()]
+        piv = t.pivot_table(index=["tau_source", "phase"], columns="cmp", values="cell", aggfunc="first", sort=False)
+        return to_md(_ordered(piv.reindex(columns=[c[0] for c in combos if c[0] in piv.columns])))
+
     def table(self, pairs: Sequence[tuple], metric: str, subset: str, section: str, digits: int = 3, by_variant: bool = False) -> str:
         """pairs: (column label, A, B) or, with by_variant, (column label, head A, head B) run for both variants."""
         recs = []
@@ -341,17 +368,42 @@ def main(argv=None):
         for metric in ("ls_joint", "rmse_f"):
             md += [f"### method minus random-history control, {metric}, subset {sname}", "",
                    T.table([(c[0], (P, c[1]), (P, c[2])) for c in ctl], metric, sname, "random control: by subset", DG[metric]), ""]
-    md += ["### random-history control against the baseline and the history pool without matching (all forecasts)", ""]
     for metric in ("ls_joint", "rmse_f", "crps", "theta_err"):
-        md += [f"#### {metric}", "",
+        md += [f"### random-history control against the baseline and the pool without matching, {metric} (all forecasts)", "",
                T.table([("rand:M1 - PS", (P, "rand:M1"), (P, "PS")), (f"{strict}:rand:M1 - PS", (P, f"{strict}:rand:M1"), (P, "PS")),
                         ("rand:M1 - nomatch:M1", (P, "rand:M1"), (P, "nomatch:M1")),
                         (f"{strict}:rand:M1 - nomatch:M1", (P, f"{strict}:rand:M1"), (P, "nomatch:M1"))], metric, "all",
                        "random control: against PS and nomatch", DG[metric]), ""]
 
-    # ------------------------------------------------------------------ 0c. intervals
+    # ------------------------------------------------------------------ 0c. strict against tuned threshold
+    md += ["## 0c. Strict against tuned threshold: what the choice of entrances adds, and what the rest adds", "",
+           f"Identity per seed: (`{strict}:M1` - `M1`) = [(`{strict}:M1` - `{strict}:rand:M1`) - (`M1` - `rand:M1`)] + (`{strict}:rand:M1` - "
+           "`rand:M1`). The first part is how much more the choice of entrances by distance is worth at the strict threshold than "
+           "at the tuned one. The second part is the difference between the two thresholds when both pool randomly drawn "
+           "entrances: it holds what differs in when history is borrowed, how many entrances are pooled and how concentrated the "
+           "weights are, with the content made uninformative.", ""]
+    dec = [(f"{strict}:M1 - M1", [(1, (P, f"{strict}:M1")), (-1, (P, "M1"))]),
+           ("choice of entrances", [(1, (P, f"{strict}:M1")), (-1, (P, f"{strict}:rand:M1")), (-1, (P, "M1")), (1, (P, "rand:M1"))]),
+           ("when, how many, how concentrated", [(1, (P, f"{strict}:rand:M1")), (-1, (P, "rand:M1"))]),
+           (f"{strict}:M1 - {strict}:rand:M1", [(1, (P, f"{strict}:M1")), (-1, (P, f"{strict}:rand:M1"))]),
+           ("M1 - rand:M1", [(1, (P, "M1")), (-1, (P, "rand:M1"))])]
+    dec0 = [(f"{strict} - M0", [(1, (P, f"{strict}")), (-1, (P, "M0"))]),
+            ("choice of entrances", [(1, (P, f"{strict}")), (-1, (P, f"{strict}:rand")), (-1, (P, "M0")), (1, (P, "rand"))]),
+            ("when, how many, how concentrated", [(1, (P, f"{strict}:rand")), (-1, (P, "rand"))]),
+            (f"{strict} - {strict}:rand", [(1, (P, f"{strict}")), (-1, (P, f"{strict}:rand"))]),
+            ("M0 - rand", [(1, (P, "M0")), (-1, (P, "rand"))])]
+    for sname in ["all", "rev3", "revisit", "first3", "first", "pos1", "det3", "det_late", "undetected"]:
+        for metric in ("rmse_f", "ls_joint"):
+            md += [f"### strict against tuned threshold in two parts (M1 mixture), {metric}, subset {sname}", "",
+                   T.combo_table(dec, metric, sname, "strict against tuned: two parts", DG[metric]), ""]
+    for sname in ["all", "rev3", "first3"]:
+        for metric in ("rmse_f", "ls_joint"):
+            md += [f"### strict against tuned threshold in two parts (hard decision), {metric}, subset {sname}", "",
+                   T.combo_table(dec0, metric, sname, "strict against tuned: two parts, hard decision", DG[metric]), ""]
+
+    # ------------------------------------------------------------------ 0d. intervals
     if have_int:
-        md += ["## 0c. Prediction interval width and coverage", "",
+        md += ["## 0d. Prediction interval width and coverage", "",
                "`sd_pred`: predictive standard deviation per point, averaged over the points of a batch; the width of the central 90% "
                f"interval of the moment-matched Gaussian is {2 * Z90:.2f} x sd_pred. `cov90` / `cov50`: share of observed points "
                "inside the exact mixture's central 90% / 50% interval (from the exact marginal CDF at the observation). "
@@ -370,14 +422,14 @@ def main(argv=None):
                 md += [f"### intervals, subset {sname}: {metric}, each method minus the restart baseline", "",
                        T.table([(h, (P, h), (P, "PS")) for h in int_heads[1:]], metric, sname, "intervals: scores on the same subsets", DG[metric]), ""]
 
-    # ------------------------------------------------------------------ 0d. retrieval accuracy
+    # ------------------------------------------------------------------ 0e. retrieval accuracy
     rt = pd.concat([p for p in rparts if len(p)], ignore_index=True) if any(len(p) for p in rparts) else pd.DataFrame()
     if len(rt):
         rt = rt.drop_duplicates(["tau_source", "phase", "seed", "variant", "head", "group", "step"], keep="first")
         rt.to_csv(out / "s2_retr.csv", index=False)
         rh = ["M0", "rand", f"{strict}", f"{strict}:rand", "nomatch"]
         steps = ["n=1", f"n={m}", "all"]
-        md += ["## 0d. Retrieval accuracy (true regime labels, used for evaluation only)", "",
+        md += ["## 0e. Retrieval accuracy (true regime labels, used for evaluation only)", "",
                "One row per search step (a batch of the search phase with at least one entrance available). Heads are named by "
                f"their hard-decision head (`M0` = tuned threshold, `{strict}` = strict threshold); the M1 mixture uses the same "
                "search. `borrowed`: share of search steps with a match, that is, with a recalled learner built. `corr_w`: weight "
