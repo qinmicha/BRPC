@@ -3147,3 +3147,83 @@ to 4 of a true revisit / first visit), `det3` (the first three forecasts after a
 alarm), `det_late` (`n_det` >= 5). New metric `pi_rec`, the weight of the recalled learner in the M1 mixture. A method that
 occurs in several folders is compared across them (the largest difference is printed in the header) and merged, taking
 for each column the first folder that has it.
+
+### P2 step 2c (2026-12-08): slow-drift scenario
+
+Question: does history go stale? One scenario, run separately from the 30-seed main experiment; the main experiment
+is not enlarged. All opt-in; with `drift = 0` the stream generator returns the old streams bit for bit (checked against
+the committed generator on 20 streams: 5 seeds x 2 phase modes x 2 designs).
+
+**`MRConfig.drift` (default 0.0), `MRConfig.drift_lo = 4.7`, `MRConfig.drift_hi = 9.8`.** With `drift = v > 0` the
+frequency parameter a2 of regime k for the batch with global index t (0-based) and phase s is
+
+    a2 = b0_k + (b1_k - b0_k) s / 29 + D_k(t),      D_k(t) = reflect(b0_k + sign_k v t / 1000; lo, hi) - b0_k,
+
+`reflect(u; lo, hi) = lo + L - |((u - lo) mod 2L) - L|`, L = hi - lo. [lo, hi] = [4.7, 9.8] is the range b0 is sampled
+from (confusable partners included), so a2 stays in the range it has without drift. sign_k is +1 or -1 with probability
+1/2 each from a random stream of its own (`default_rng([seed, 41])`); a confusable partner takes the sign of its base
+regime, so the pair keeps its separation. a1, a3, the regimes at t = 0, the segment order, the segment lengths, the
+phases, the batch designs (N, x) and the noise draws are those of the stream without drift (checked on the 30 test
+seeds x 2 phase modes; the noise draws differ by at most 9e-16, rounding). theta* is recomputed for every batch.
+`batches[t]["shift"]` holds D_k(t). Code: `calib/recall/multiregime.py` (`drift_signs`, `drift_shift`, `make_stream`).
+
+**Rate.** `DRIFT_RATE = 2.5` a2 units per 1000 batches (`calib/run_recall_multiregime.py`), that is 0.0025 per batch and
+at most 0.05 inside a segment; the phase already moves a2 by up to 0.034 per batch inside a segment, so the change
+detectors and the local learner inside a segment see practically the same data. Between two visits of the same regime
+the drift is, on the 2,100 revisits of the 30 test streams (gap = number of batches between the end of the previous
+visit of the regime and the first batch of the revisit; quartiles 32, 71, 144):
+
+| gap | a2 shift since the previous visit, median (10% to 90%) | L2 distance between the regime's curve then and now, median (10% to 90%) | change of theta*, median |
+|---|---|---|---|
+| gap <= 32 | 0.050 (0.028 to 0.077) | 0.035 (0.018 to 0.062) | 0.010 |
+| 32 < gap <= 71 | 0.125 (0.091 to 0.170) | 0.091 (0.058 to 0.137) | 0.026 |
+| 71 < gap <= 144 | 0.245 (0.188 to 0.330) | 0.174 (0.112 to 0.263) | 0.049 |
+| gap > 144 | 0.510 (0.370 to 0.973) | 0.374 (0.210 to 0.757) | 0.108 |
+
+For scale, without drift: two different regimes are 0.32 / 0.91 / 1.57 apart (10% / median / 90%), and one regime at
+phase 0 and at phase 14 is 0.05 / 0.18 / 0.34 apart. So a revisit after a short gap finds the regime where it was, and a
+revisit in the longest quarter finds it as far away as a neighbouring regime. On the reset-mode streams a2 stays in [4.29, 10.35] and theta* in
+[1.23, 2.47] (random phase mode, seeds 0 to 2: theta* in [1.20, 2.47]); 176 of the 300 regimes reach a bound within the stream and turn back (the summary therefore also groups
+by the actual shift). Rates 1.5 and 4.0 were computed for comparison (longest quarter: L2 0.23 and 0.57); 2.5 was kept
+because short gaps stay negligible and long gaps are clearly stale. One rate only.
+
+**Designs considered and not used** (computed, not run): a drift common to all regimes that leaves the family, either a
+constant offset added to every curve or a change of the linear coefficient a3. Both would make all history stale with
+age and leave the distances between simultaneous regimes unchanged, but in this simulator they move the best theta to
+another mode: an offset of -1.0 changes theta* by more than 0.5 for 175 of 900 regime-and-phase cases (+0.5: 244 of
+900), and a3 - 5 >= +1 sends most regimes to theta* < 0.7. The scenario would then test the two modes of the simulator
+likelihood, not stale history. The a2 drift moves theta* smoothly.
+
+**What the a2 drift can and cannot show.** The method matches by mean-curve distance over all archived entrances and
+does not use regime identity, and the regimes share the same range of a2. A regime that has drifted can therefore
+resemble an archived entrance of another regime. The scenario tests whether the method keeps its gain when the same
+regime's own history is stale; it does not create a situation in which nothing in the archive is close.
+
+**Evaluation columns added to the retrieval rows** (`retr/`, true noiseless curves, evaluation only): `sel_Dtrue` =
+sum_j q_j Dtrue_j over the pooled entrances, where Dtrue_j is the distance already used for the retrieval diagnostics
+(root mean over the aligned batches r = 0..n-1 of the squared L2 distance between the true curves of entrance j and of
+the current detected segment); `min_Dtrue`, `mean_Dtrue` = the smallest and the average Dtrue over all available
+entrances; `sel_age` = sum_j q_j (tau - a_j), the weighted number of batches between the pooled entrances and the start
+of the current detected segment. Forecasts are unchanged by these columns (rerun of two full streams identical, 0.0).
+
+**Runner profile `p2s2d`.** The `p2s2b` jobs (same heads, `intervals=True`) with `drift=DRIFT_RATE`: 30 test seeds x 2
+phase modes x 3 tau sources = 180 jobs. A job with drift carries `_drift2.5` in its file name and a column `drift` in its
+result files; jobs without drift keep their names and signatures.
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2s2d --workers 8 --tuned figs/recall/s02/tuned.json --out_dir figs/recall/s02/drift
+    conda run -n BRPC python -m calib.recall.summarize_drift --dir figs/recall/s02/drift --ref figs/recall/s02/step2b
+
+Cost: about 275 s per stream (two BOCPD streams of seed 0), about 2.5 hours for 180 jobs on 8 workers.
+
+**`calib/recall/summarize_drift.py`** (flags `--dir`, `--ref`, `--workers`). `--ref` is the `p2s2b` folder: the same
+heads on the same streams without drift. For every true revisit segment: gap (as above), a2 shift since the previous
+visit, and per method `rmse3` (mean `rmse_f` over the forecasts of batches 2 to 4 of the segment, the second metric
+fixed in advance), `ls3` (mean `ls_joint` over the same forecasts) and `ls_seg` (mean `ls_joint` over all forecasts of
+the segment). Gain = method minus restart baseline on the same forecasts. Tables: gain by gap quartile without drift,
+with drift, and the paired difference "with drift minus without" for the same segment of the same seed; the same by
+a2 shift (<= 0.1, 0.1 to 0.3, 0.3 to 0.6, > 0.6); contrasts between methods by gap (method minus random-history control,
+method minus pool without matching, strict minus tuned threshold); how much is borrowed by gap (share of forecasts
+with recall on, mixture weight of the recalled learner, share of search steps with a match, number of pooled
+entrances, weight on the regime's own entrances, true distance and age of the pooled entrances). Order of averaging:
+forecasts of a segment, segments of a group within a seed, then seeds (mean and 95% t-interval). Output:
+`summary/drift_tables.md`, `drift_seg.csv`, `drift_gain.csv`, `drift_paired.csv`.

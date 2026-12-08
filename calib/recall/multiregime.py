@@ -45,6 +45,12 @@ class MRConfig:
     confusable_shift: float = 0.3    # a2 shift of the confusable partner
     batch_size: int = 20             # design S
     batch_sizes_H: tuple = (6, 10, 20, 40)
+    # opt-in slow drift of every regime with global time (0 = off, the stream is then unchanged):
+    # a2 of regime k at global batch index t is shifted by reflect(b0_k + sign_k * drift * t / 1000) - b0_k,
+    # reflected into [drift_lo, drift_hi] (the range b0 is sampled from, confusable partners included)
+    drift: float = 0.0
+    drift_lo: float = 4.7
+    drift_hi: float = 9.8
 
 
 @dataclass
@@ -105,6 +111,30 @@ def sample_regimes(cfg: MRConfig, rng: np.random.Generator) -> List[Regime]:
     return regs
 
 
+def _reflect(v: float, lo: float, hi: float) -> float:
+    L = hi - lo
+    u = (v - lo) % (2.0 * L)
+    return lo + (L - abs(u - L))
+
+
+def drift_signs(seed: int, regs: List[Regime]) -> np.ndarray:
+    """Drift direction (+1 / -1) per regime, from a random stream of its own; a confusable partner
+    moves with its base regime, so the pair keeps its separation."""
+    rng_m = np.random.default_rng([seed, 41])
+    sign = np.where(rng_m.random(len(regs)) < 0.5, 1.0, -1.0)
+    for i, r in enumerate(regs):
+        if 0 <= r.confusable_with < i:
+            sign[i] = sign[r.confusable_with]
+    return sign
+
+
+def drift_shift(cfg: MRConfig, reg: Regime, sign: float, t: int) -> float:
+    """a2 shift of a regime at global batch index t (0 when cfg.drift == 0)."""
+    if not cfg.drift:
+        return 0.0
+    return _reflect(reg.b0 + sign * cfg.drift * t / 1000.0, cfg.drift_lo, cfg.drift_hi) - reg.b0
+
+
 def make_stream(seed: int, cfg: MRConfig) -> Stream:
     # structure (regimes, transitions, segment order, lengths) does not depend on phase mode/design
     rng_s = np.random.default_rng([seed, 11])
@@ -130,6 +160,7 @@ def make_stream(seed: int, cfg: MRConfig) -> Stream:
     elif cfg.phase_mode != "random":
         raise ValueError(cfg.phase_mode)
 
+    signs = drift_signs(seed, regs) if cfg.drift else None     # no draw from the other random streams
     rng_d = np.random.default_rng([seed, 37, 0 if cfg.design == "S" else 1, 0 if cfg.phase_mode == "reset" else 1])
     segments, batches, seen = [], [], set()
     t = 0
@@ -144,6 +175,11 @@ def make_stream(seed: int, cfg: MRConfig) -> Stream:
             s = s0 + j
             phi = regs[reg].phi(s)
             key = (reg, s)
+            shift = 0.0
+            if cfg.drift:
+                shift = drift_shift(cfg, regs[reg], float(signs[reg]), t)
+                phi = (phi[0], phi[1] + shift, phi[2])
+                key = (reg, s, t)
             if key not in th_cache:
                 th_cache[key] = theta_star(phi)
             if cfg.design == "S":
@@ -161,6 +197,8 @@ def make_stream(seed: int, cfg: MRConfig) -> Stream:
             y = f + SIGMA * rng_d.standard_normal(N)
             batches.append(dict(x=x, y=y, f=f, seg=k, reg=reg, phase=s, phi=phi, th=th_cache[key],
                                 N=N, lo=lo, hi=hi, n_in_seg=j + 1))
+            if cfg.drift:
+                batches[-1]["shift"] = shift
             t += 1
     mc = [_mean_curve(r) for r in regs]
     D = np.array([[_l2(a, b) for b in mc] for a in mc])

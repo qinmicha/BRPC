@@ -126,10 +126,14 @@ def retr_file(arg) -> pd.DataFrame:
                 if y.empty:
                     continue
                 b = y[y.Qsize > 0]
-                out.append(dict(variant=variant, head=hd, group=gname, step=sname, n_steps=len(y), share=len(y) / max(int(sm.sum()), 1),
-                                borrowed=float((y.Qsize > 0).mean()), corr_w=float(y.sel_corr_w.mean()),
-                                corr_w_borrowed=float(b.sel_corr_w.mean()) if len(b) else np.nan,
-                                top1_reg_ok=float(y.top1_reg_ok.mean()), n_sel=float(b.n_sel.mean()) if len(b) else np.nan))
+                row = dict(variant=variant, head=hd, group=gname, step=sname, n_steps=len(y), share=len(y) / max(int(sm.sum()), 1),
+                           borrowed=float((y.Qsize > 0).mean()), corr_w=float(y.sel_corr_w.mean()),
+                           corr_w_borrowed=float(b.sel_corr_w.mean()) if len(b) else np.nan,
+                           top1_reg_ok=float(y.top1_reg_ok.mean()), n_sel=float(b.n_sel.mean()) if len(b) else np.nan)
+                if "sel_Dtrue" in y.columns:        # true distance and age of what is pooled (runs from 2026-12-08 on)
+                    row.update(sel_Dtrue=float(b.sel_Dtrue.mean()) if len(b) else np.nan, min_Dtrue=float(y.min_Dtrue.mean()),
+                               mean_Dtrue=float(y.mean_Dtrue.mean()), sel_age=float(b.sel_age.mean()) if len(b) else np.nan)
+                out.append(row)
     a = pd.DataFrame(out)
     if a.empty:
         return a
@@ -379,13 +383,19 @@ def main(argv=None):
                "search. `borrowed`: share of search steps with a match, that is, with a recalled learner built. `corr_w`: weight "
                "of the pooled entrances that belong to the current true regime, 0 when nothing is borrowed. `corr_w_borrowed`: the "
                "same over the steps with a match only. \"Correct history exists\": at least one available entrance belongs to the "
-               "current true regime. A first visit can have correct history only when the local learner restarted inside it.", ""]
-        for group, metrics in (("revisit, correct history exists", ["share", "borrowed", "corr_w", "corr_w_borrowed", "top1_reg_ok", "n_sel"]),
-                               ("first visit, no correct history", ["share", "borrowed", "n_sel"]),
+               "current true regime. A first visit can have correct history only when the local learner restarted inside it. "
+               "`sel_Dtrue`: distance between the noiseless curves of the pooled entrances and of the current segment (weighted "
+               "by the pooling weights; steps with a match); `min_Dtrue` / `mean_Dtrue`: the same for the closest / the average "
+               "available entrance; `sel_age`: weighted number of batches between the pooled entrances and the start of the "
+               "current detected segment.", ""]
+        dist = [c for c in ("sel_Dtrue", "min_Dtrue", "mean_Dtrue", "sel_age") if c in rt.columns]
+        for group, metrics in (("revisit, correct history exists", ["share", "borrowed", "corr_w", "corr_w_borrowed", "top1_reg_ok", "n_sel"] + dist),
+                               ("first visit, no correct history", ["share", "borrowed", "n_sel"] + dist),
                                ("revisit, no correct history", ["share", "borrowed"]),
                                ("first visit, correct history exists", ["share", "borrowed", "corr_w"])):
             for metric in metrics:
-                md += [f"### retrieval, {group}: {metric}", "", retr_table(rt, group, metric, rh, steps, 2 if metric == "n_sel" else 3), ""]
+                md += [f"### retrieval, {group}: {metric}", "",
+                       retr_table(rt, group, metric, rh, steps, 2 if metric == "n_sel" else 1 if metric == "sel_age" else 3), ""]
 
     # ------------------------------------------------------------------ 1. reflection
     md += ["## 1. Factor: theta random walk reflected into [0, 3]", ""]

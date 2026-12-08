@@ -19,7 +19,10 @@ weighted by all batches of the current segment; both at the tuned and at the str
     python -m calib.run_recall_multiregime --profile p2s2    --workers 9 --tuned figs/recall/s02/tuned.json    --out_dir figs/recall/s02/step2
     python -m calib.run_recall_multiregime --profile p2s2b   --workers 8 --tuned figs/recall/s02/tuned.json    --out_dir figs/recall/s02/step2b
 
-(p2s2b: the main-table heads again in one pass, with the "random history" control heads and interval diagnostics.)
+    python -m calib.run_recall_multiregime --profile p2s2d   --workers 8 --tuned figs/recall/s02/tuned.json    --out_dir figs/recall/s02/drift
+
+(p2s2b: the main-table heads again in one pass, with the "random history" control heads and interval diagnostics.
+ p2s2d: the p2s2b passes on the slow-drift version of the same streams, see MRConfig.drift.)
 
 Each job = one stream (seed, phase mode, design) x one local learner (repository method) x
 one tau source, with a list of SR heads sharing that local learner and its archive.
@@ -58,8 +61,8 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
     from calib.recall.driver import HeadSpec
     base = _sr_name(tau_src)
     H = []
-    if profile == "p2s2b":
-        # P2 step 2, main table and "random history" control.  One pass per stream with the plain local learner:
+    if profile in ("p2s2b", "p2s2d"):
+        # P2 step 2, main table and "random history" control (p2s2d: the same heads on the slow-drift streams).  One pass per stream with the plain local learner:
         #   the step 1 heads of the main table (tuned and strict threshold, hard decision and M1 mixture, and the
         #   history pool without matching), each on the random stream it had in step 1 (rng_index), so their
         #   forecasts are those of the step 1 folders;
@@ -256,6 +259,14 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
             for phase in ("reset", "random"):
                 for ts in ("oracle", "wcusum", "bocpd"):
                     add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True, intervals=True)
+    elif profile == "p2s2d":
+        # slow-drift scenario: the p2s2b jobs on streams with the same segment order, lengths, designs and noise
+        # draws, in which every regime's a2 moves with global time (DRIFT_RATE per 1000 batches)
+        sig = tuned.get("sigma_eps", 0.05)
+        for seed in (seeds_override or TEST_SEEDS):
+            for phase in ("reset", "random"):
+                for ts in ("oracle", "wcusum", "bocpd"):
+                    add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True, intervals=True, drift=DRIFT_RATE)
     elif profile == "p2s2":
         sig = tuned.get("sigma_eps", 0.05)
         for seed in (seeds_override or TEST_SEEDS):
@@ -293,9 +304,13 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
     return jobs
 
 
+DRIFT_RATE = 2.5      # profile p2s2d: a2 shift of every regime per 1000 batches of global time
+
+
 def job_key(j: Dict) -> str:
+    drift = f"_drift{j['drift']}" if j.get("drift") else ""      # only streams with drift carry it in the name
     return (f"s{j['seed']}_{j['phase']}_{j['design']}_sig{j['sigma_eps']}_K{j['K']}_rho{j['rho_s']}_"
-            f"{j['tau_source']}_d{j['delay']}_{j['local']}")
+            f"{j['tau_source']}_d{j['delay']}{drift}_{j['local']}")
 
 
 def _peak_rss_mb() -> float:
@@ -362,7 +377,7 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
         sys.stdout = devnull      # repository code prints a lot
         try:
             st = make_stream(j["seed"], MRConfig(K=j["K"], rho_s=j["rho_s"], phase_mode=j["phase"], design=j["design"],
-                                                 n_segments=j["n_segments"]))
+                                                 n_segments=j["n_segments"], drift=float(j.get("drift", 0.0))))
             tau_src = j["tau_source"] if j["delay"] == 0 else f"delayed{j['delay']}"
             pc = PassConfig(local_method=j["local"], sigma_eps=j["sigma_eps"], tau_source=tau_src, delay=j["delay"],
                             share_learners=bool(j.get("share_learners", True)), intervals=bool(j.get("intervals", False)))
@@ -371,6 +386,8 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
             sys.stdout = old
             devnull.close()
         fac = dict(phase=j["phase"], design=j["design"], rho_s=j["rho_s"], K=j["K"], delay=j["delay"])
+        if j.get("drift"):
+            fac["drift"] = j["drift"]
         for sub, data in (("raw", rows), ("retr", retr), ("labels", labs)):
             (od / sub).mkdir(parents=True, exist_ok=True)
             df = pd.DataFrame(data)

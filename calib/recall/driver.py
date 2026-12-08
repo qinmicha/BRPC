@@ -571,6 +571,7 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                 keep = order[q[order] >= sp.q_floor]
                 if keep.size == 0:
                     keep = order[:1]
+                sel_pos = np.flatnonzero(inQ)[keep]              # positions of the pooled entrances in ents
                 ents_sel = ents[inQ][keep]
                 qsel = q[keep] / q[keep].sum()
                 corr_w = float(q[ent_true_reg[inQ] == cur_reg].sum())
@@ -580,8 +581,10 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                     with h.rng:
                         perm = torch.randperm(len(ents))[: len(ents_sel)].numpy()
                     ents_sel = ents[perm]
+                    sel_pos = perm
             else:
                 ents_sel, qsel, corr_w = ents[:0], np.zeros(0), 0.0
+                sel_pos = np.zeros(0, int)
             auc = float("nan")
             if 0 < match.sum() < len(match):
                 auc = fast_auc(match, s)
@@ -596,6 +599,12 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                                          sel_corr_w=float(qsel[tr.reg_of_batch[ents_sel] == cur_reg].sum()) if ents_sel.size else 0.0,
                                          top1_reg_ok=int(ent_true_reg[np.argmax(s)] == cur_reg),
                                          any_reg=int((ent_true_reg == cur_reg).any()), n_sel=int(ents_sel.size),
+                                         # evaluation only (true noiseless curves): distance of the pooled entrances to
+                                         # the current segment (weighted by q), of the closest and of the average
+                                         # available entrance, and the weighted age of the pooled entrances in batches
+                                         sel_Dtrue=float(qsel @ Dtrue[sel_pos]) if ents_sel.size else float("nan"),
+                                         min_Dtrue=float(Dtrue.min()), mean_Dtrue=float(Dtrue.mean()),
+                                         sel_age=float(qsel @ (tr.tau - ents_sel)) if ents_sel.size else float("nan"),
                                          reg=int(cur_reg), pred_type=seg["pred_type"],
                                          seg_true_start=int(seg["tau"]), revisit=int(seg["revisit"])))
             h.last_q = (ents_sel, qsel)
