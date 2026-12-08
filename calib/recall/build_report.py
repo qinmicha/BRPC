@@ -7,11 +7,13 @@ Several files may be given to --tables; a heading is looked up in them in the or
 
 A marker line in the template has the form
 
-    {{table: <text contained in a heading of tables.md> | keep=col1,col2 | where=<regex> | drop=<regex>}}
+    {{table: <text contained in a heading of tables.md> | keep=col1,col2 | where=<regex> | drop=<regex> | file=2}}
 
 and is replaced by the first markdown table under that heading.  ``keep`` selects columns by name (in
-that order), ``where`` keeps rows matching the regex, ``drop`` removes rows matching the regex.  The
-numbers are never retyped, so the report cannot drift from the summary files.
+that order), ``where`` keeps rows matching the regex, ``drop`` removes rows matching the regex, and
+``file=k`` looks the heading up in the k-th ``--tables`` file only (counted from 1), for reports that
+quote two runs with the same headings.  The numbers are never retyped, so the report cannot drift from
+the summary files.
 """
 from __future__ import annotations
 
@@ -59,7 +61,8 @@ def main(argv=None):
     ap.add_argument("--tables", required=True, nargs="+", help="one or more summary files, searched in this order")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
-    lines = [l for f in a.tables for l in Path(f).read_text(encoding="utf-8").splitlines() + [""]]
+    per_file = [Path(f).read_text(encoding="utf-8").splitlines() + [""] for f in a.tables]
+    lines = [l for fl in per_file for l in fl]
     out = []
     for line in Path(a.template).read_text(encoding="utf-8").splitlines():
         mt = re.fullmatch(r"\{\{table:(.*)\}\}", line.strip())
@@ -69,7 +72,8 @@ def main(argv=None):
         parts = [p.strip() for p in mt.group(1).split(" | ")]
         opts = dict(p.split("=", 1) for p in parts[1:])
         keep = [c.strip() for c in opts["keep"].split(",")] if "keep" in opts else None
-        out.append(get_table(lines, parts[0], keep, opts.get("where"), opts.get("drop")))
+        src = per_file[int(opts["file"]) - 1] if "file" in opts else lines
+        out.append(get_table(src, parts[0], keep, opts.get("where"), opts.get("drop")))
     Path(a.out).write_text("\n".join(out) + "\n", encoding="utf-8")
     print("wrote", a.out)
 

@@ -10,6 +10,15 @@ Per batch t (all methods see the same stream):
 
 The local learner never sees anything a head does (private torch RNG stream per head), so
 each SR head with recall switched off reproduces the local baseline exactly.
+
+Opt-in head options added for P2 (defaults leave every earlier head unchanged):
+  cont="R2"   continued recall: after n = m a full search over the sliding window of the last m
+              batches runs at every batch; a new match starts one more recalled expert in the M1
+              mixture (at most k_e recalled experts; an existing expert is never re-initialised);
+  ctrl=...    control head: the M1 mixture of the local learner and a second, independent
+              restart learner (no recall), to separate the effect of averaging from recall.
+Both kinds of head follow an R1 head with the same retrieval settings (their leader) and share
+its search phase, so they differ from that head's M1 mixture only through the added part.
 """
 from __future__ import annotations
 
@@ -47,6 +56,16 @@ class HeadSpec:
     max_ent: int = 32           # keep at most this many top-weight entrances in the pool
     q_floor: float = 1e-4       # drop entrances with q below this (then renormalise)
     disabled: bool = False      # sanity check: Q_t always empty
+    cont: str = "R1"            # R1: retrieval only for n <= m | R2: full search at every batch after n = m as well
+    spawn: str = "label"        # R2 only: which match after n = m starts a new recalled expert
+                                #   label  its top estimated regime label is carried by no live recalled expert
+                                #   oracle same test with the true regime labels (diagnostic upper bound)
+                                #   each   every batch with a nonempty Q_t
+    k_e: int = 3                # R2 only: at most this many recalled experts in the mixture
+    ctrl: str = "none"          # none | matched | always: control head (second restart learner, no recall)
+                                #   matched  the second learner enters when, and with the weight with which, the
+                                #            leader's recalled learner enters the M1 mixture
+                                #   always   it is in the mixture from every restart on, starting at (1/2, 1/2)
 
 
 def window_offsets(window: str, n: int, m: int) -> List[int]:
@@ -120,6 +139,9 @@ class Head:
         self._fc = None             # per-batch forecast cache of the recalled learner (leaders only)
         self.search_hit_t = -1      # last batch at which the search phase produced a recalled learner
         self.last_dmin = float("nan")
+        self.extra = []             # R2: recalled experts started after n = m (dicts: learner, label, born)
+        self.pi_all = None          # R2: weights over [local, leader's recalled learner (if used), extra...]
+        self.rec0_dropped = False   # R2: the leader's recalled learner was dropped from this head's mixture
 
     # ------------------------------------------------------------- labels / prior
     def seg_labels(self, tr: Tracker) -> List[int]:
@@ -169,6 +191,48 @@ class Head:
         return max(sorted(acc), key=lambda k: acc[k])
 
 
+def is_dependent(sp: HeadSpec) -> bool:
+    """Heads that are defined relative to an R1 leader (continued recall, control heads)."""
+    return sp.cont != "R1" or sp.ctrl != "none"
+
+
+class ControlLearner:
+    """A second restart learner, independent of the local one (opt-in; used by control heads only).
+
+    It is the repository's particle-specific restart learner (the ``PS-Oracle-BRPC-F`` construction)
+    restarted from the prior at exactly the batches at which the local learner restarts, whatever
+    the local learner's tau source is.  It runs on its own torch RNG stream, so the local learner
+    and every other head are unchanged by its presence."""
+
+    def __init__(self, emu, sigma_eps: float, num_particles: int, rng_seed: int):
+        self.emu, self.sigma_eps, self.num_particles = emu, float(sigma_eps), int(num_particles)
+        self.rng = TorchRNG(rng_seed)
+        self.cal = None
+        self._fc = None
+
+    def step(self, X, Y, restart: bool) -> None:
+        with self.rng:
+            if self.cal is None:
+                if not restart:          # nothing to mix before the local learner's first restart
+                    return
+                self.cal, _ = build_calibrator("PS-Oracle-BRPC-F", self.emu, self.sigma_eps, self.num_particles, ())
+            elif restart:
+                self.cal.bocpd.restart_batches.add(int(self.cal.bocpd._batch_idx))
+            self.cal.step_batch(X, Y)
+
+    def forecast(self, cal, fr_loc: Frozen, ai: int, X, Y, F, rho: float) -> dict:
+        fc = self._fc
+        if fc is None or fc["key"] is not fr_loc:
+            e = self.cal.bocpd.experts[0]
+            with self.rng:
+                comp = freeze_expert(e.pf.particles.theta, e.pf.particles.logw, e.delta_state, X, self.emu, rho, self.sigma_eps)
+            fr = freeze_calibrator(cal, X, self.emu, rho, self.sigma_eps, substitute=(ai, comp), base=fr_loc)
+            st = stats(fr, Y)
+            fc = dict(key=fr_loc, stats=st)
+            self._fc = fc
+        return fc
+
+
 @dataclass
 class PassConfig:
     local_method: str = "PS-Oracle-BRPC-F"
@@ -204,16 +268,33 @@ def run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: i
     archive: List[Checkpoint] = []
     heads: List[Head] = []
     leaders: Dict[tuple, Head] = {}
+    ctrl = None
+    if any(hs.ctrl != "none" for hs in heads_spec):
+        ctrl = ControlLearner(emu, pc.sigma_eps, pc.num_particles, rng_seed=seed * 1000 + 7)
     for i, hs in enumerate(heads_spec):
         k = retrieval_key(hs)
-        lead = leaders.get(k) if pc.share_learners else None
-        hd = Head(hs, rng_seed=seed * 1000 + 17 + i, leader=lead)
-        if lead is None:
-            leaders[k] = hd
+        if is_dependent(hs):
+            # continued-recall and control heads always follow the latest R1 head with the same retrieval settings
+            lead = leaders.get(k)
+            if lead is None:
+                raise ValueError(f"head {hs.name!r} needs an R1 head with the same retrieval settings listed before it")
+            if hs.cont == "R2" and (hs.mix != "M1" or hs.ctrl != "none"):
+                raise ValueError(f"head {hs.name!r}: cont='R2' is defined for the M1 mixture only")
+            if hs.ctrl != "none" and hs.mix != "M1":
+                raise ValueError(f"head {hs.name!r}: control heads use the M1 mixture")
+            hd = Head(hs, rng_seed=seed * 1000 + 17 + i, leader=lead)
+            hd.ctrl_learner = ctrl
+        else:
+            lead = leaders.get(k) if pc.share_learners else None
+            hd = Head(hs, rng_seed=seed * 1000 + 17 + i, leader=lead)
+            if lead is None:
+                leaders[k] = hd
         heads.append(hd)
     rows: List[dict] = []
     audit = dict(n_scored=0, tag_changed=0)
     timing = dict(fp=t_fp, local=0.0, freeze=0.0, heads=0.0)   # fp = time spent on the mean curves
+    if ctrl is not None:
+        timing["ctrl"] = 0.0
     seg_of_batch = [b["seg"] for b in st.batches]
 
     for t in range(T):
@@ -257,6 +338,10 @@ def run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: i
             for h in heads:
                 h.close_segment(tr, s, e)
             tr.tau = t
+        if ctrl is not None:
+            s0 = time.time()
+            ctrl.step(X, Y, restart)
+            timing["ctrl"] += time.time() - s0
         # ---------------- 4. heads
         s0 = time.time()
         n = t - tr.tau + 1
@@ -292,17 +377,14 @@ def head_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sigm
         fr_loc._stats = st_l
     if sc_loc is None:
         sc_loc = finish(st_l, Y, F)
+    if sp.ctrl != "none":
+        return ctrl_forecast(h, cal, fr_loc, ai, X, Y, F, rho, sc_loc, st_l, out)
+    if sp.cont == "R2" and h.extra:
+        return r2_forecast(h, cal, fr_loc, ai, X, Y, F, emu, rho, sigma_eps, st_l, out)
     if src.learner is None:
         out.update(sc_loc)
         return out
-    fc = src._fc
-    if fc is None or fc["key"] is not fr_loc:
-        with src.rng:
-            comp = freeze_expert(src.learner.pf.particles.theta, src.learner.pf.particles.logw, src.learner.delta_state, X, emu, rho, sigma_eps)
-        fr_rec = freeze_calibrator(cal, X, emu, rho, sigma_eps, substitute=(ai, comp), base=fr_loc)
-        st_r = stats(fr_rec, Y)
-        fc = dict(key=fr_loc, stats=st_r, full=finish(st_r, Y, F))
-        src._fc = fc
+    fc = leader_fc(src, cal, fr_loc, ai, X, Y, F, emu, rho, sigma_eps)
     st_r = fc["stats"]
     out["recall_on"] = 1
     if sp.mix == "M0":
@@ -330,6 +412,62 @@ def head_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sigm
     return out
 
 
+def leader_fc(src: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sigma_eps) -> dict:
+    """Forecast of a leader's recalled learner for this batch, computed once and cached on the leader."""
+    fc = src._fc
+    if fc is None or fc["key"] is not fr_loc:
+        with src.rng:
+            comp = freeze_expert(src.learner.pf.particles.theta, src.learner.pf.particles.logw, src.learner.delta_state, X, emu, rho, sigma_eps)
+        fr_rec = freeze_calibrator(cal, X, emu, rho, sigma_eps, substitute=(ai, comp), base=fr_loc)
+        st_r = stats(fr_rec, Y)
+        fc = dict(key=fr_loc, stats=st_r, full=finish(st_r, Y, F))
+        src._fc = fc
+    return fc
+
+
+def _share_update(pi: np.ndarray, lps: Sequence[float], alpha: float) -> np.ndarray:
+    """pi_e <- pi_e p_e(Y_t | X_t), normalised, followed by the fixed share (1 - alpha) pi + alpha / E."""
+    lw = np.log(np.maximum(pi, 1e-300)) + np.asarray(lps, float)
+    lw -= lw.max()
+    p = np.exp(lw); p /= p.sum()
+    return (1 - alpha) * p + alpha / len(p)
+
+
+def ctrl_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, rho, sc_loc: dict, st_l: dict, out: dict) -> dict:
+    """Control head: M1 mixture of the local learner and the second restart learner (no recall)."""
+    sp, L, C = h.spec, h.leader, h.ctrl_learner
+    out.update(Qsize=0, qmax=float("nan"), ctrl_on=0)
+    on = C.cal is not None and h.pi is not None and (sp.ctrl == "always" or L.learner is not None)
+    if not on:
+        out.update(sc_loc)
+        return out
+    st_c = C.forecast(cal, fr_loc, ai, X, Y, F, rho)["stats"]
+    pi = h.pi
+    out.update(finish(mix_stats([(float(pi[0]), st_l), (float(pi[1]), st_c)]), Y, F))
+    out.update(pi_rec=float(pi[1]), ctrl_on=1)
+    h.pi = _share_update(pi, [st_l["lp"], st_c["lp"]], sp.alpha)
+    return out
+
+
+def r2_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sigma_eps, st_l: dict, out: dict) -> dict:
+    """Continued recall with at least one expert started after n = m: M1 mixture over the local learner,
+    the leader's recalled learner (unless dropped) and the extra recalled experts."""
+    sp, L = h.spec, h.leader
+    parts = [st_l]
+    if L.learner is not None and not h.rec0_dropped:
+        parts.append(leader_fc(L, cal, fr_loc, ai, X, Y, F, emu, rho, sigma_eps)["stats"])
+    for ex in h.extra:
+        with h.rng:
+            comp = freeze_expert(ex["learner"].pf.particles.theta, ex["learner"].pf.particles.logw, ex["learner"].delta_state, X, emu, rho, sigma_eps)
+        parts.append(stats(freeze_calibrator(cal, X, emu, rho, sigma_eps, substitute=(ai, comp), base=fr_loc), Y))
+    pi = h.pi_all
+    assert len(pi) == len(parts), (len(pi), len(parts))
+    out.update(finish(mix_stats([(float(w), st) for w, st in zip(pi, parts)]), Y, F))
+    out.update(recall_on=1, pi_rec=float(pi[1:].sum()), n_rec=len(parts) - 1, pi_extra=float(pi[len(pi) - len(h.extra):].sum()))
+    h.pi_all = _share_update(pi, [st["lp"] for st in parts], sp.alpha)
+    return out
+
+
 def fast_auc(match: np.ndarray, s: np.ndarray) -> float:
     """Area under the ROC curve (ties count one half); same value as sklearn.metrics.roc_auc_score."""
     r = rankdata(s)
@@ -351,6 +489,10 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                 h.pi = np.array([1 - pr, pr])
             else:
                 h.pi = np.array([0.5, 0.5])
+        if sp.ctrl == "always" and h.pi is None and h.ctrl_learner.cal is not None:
+            h.pi = np.array([0.5, 0.5])
+        if sp.cont == "R2":
+            r2_step(h, tr, t, n, X, Y, mu, archive, cal, emu, rho, pc, kw, seg_of_batch)
         return
     if n <= sp.m and not h.decided:
         R = window_offsets(sp.window, n, sp.m)
@@ -431,3 +573,101 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
     if h.learner is not None:
         with h.rng:
             h.learner.step(X, Y, emu, rho, pc.sigma_eps)
+
+
+def _top_label(labels: Sequence[int], q: np.ndarray) -> int:
+    acc: Dict[int, float] = {}
+    for l, w in zip(labels, q):
+        acc[int(l)] = acc.get(int(l), 0.0) + float(w)
+    return max(sorted(acc), key=lambda k: acc[k])
+
+
+def r2_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, archive, cal, emu, rho, pc: PassConfig, kw, seg_of_batch):
+    """Continued recall (R2) for a follower head, after its leader has done batch t.
+
+    For n > m the current window is the last m batches t-m+1..t; entrance a (window a..a+m-1 inside
+    one completed segment) is aligned with it and its checkpoint is a+m-1.  Q_t and q_t are formed as
+    in the search phase.  A new match (rule ``spawn``) starts one more recalled expert, pooled from
+    Q_t exactly as in the search phase and stepped on B_t.  It enters the mixture with the fixed-share
+    weight alpha / E; when k_e recalled experts are already there, the one with the lowest weight is
+    dropped first.  Existing experts are only stepped, never re-initialised."""
+    sp, L = h.spec, h.leader
+    for ex in h.extra:
+        with h.rng:
+            ex["learner"].step(X, Y, emu, rho, pc.sigma_eps)
+    if n <= sp.m:
+        return
+    m = sp.m
+    ents = tr.entrances(m, tr.tau, 0, m)
+    if not ents.size:
+        return
+    Ra = np.arange(m)
+    ia = (ents[:, None] + Ra[None, :]).reshape(-1)
+    ic = np.repeat((t - m + 1 + Ra)[None, :], len(ents), 0).reshape(-1)
+    d = mu[ia] - mu[ic]
+    D2 = ((d * d) @ GRID_H).reshape(len(ents), m).mean(1)
+    inQ = D2 <= sp.eps ** 2
+    seg = tr.st.segments[seg_of_batch[t]]
+    cur_reg = int(tr.reg_of_batch[t])
+    row = dict(head=sp.name, event="r2", t=t, tau=tr.tau, n=n, n_ent=int(len(ents)), Qsize=int(inQ.sum()), qmax=float("nan"),
+               corr_label_w=float("nan"), top1_reg_ok=float("nan"), spawned=0, dropped=-1, rep_true=float("nan"),
+               n_rec=int(L.learner is not None and not h.rec0_dropped) + len(h.extra),
+               reg=cur_reg, pred_type=seg["pred_type"], seg_true_start=int(seg["tau"]), revisit=int(seg["revisit"]))
+    if not inQ.any():
+        h.retrieval_rows.append(row)
+        return
+    sq = -sp.beta * m * D2[inQ]
+    sq = sq - sq.max()
+    q = np.exp(sq); q /= q.sum()
+    order = np.argsort(-q)[: sp.max_ent]
+    keep = order[q[order] >= sp.q_floor]
+    if keep.size == 0:
+        keep = order[:1]
+    ents_sel = ents[inQ][keep]
+    qsel = q[keep] / q[keep].sum()
+    ent_reg = tr.reg_of_batch[ents[inQ]]
+    use0 = L.learner is not None and not h.rec0_dropped
+    seg_true = [tr.true_label(*tr.completed[i]) for i in tr.seg_index_of(ents_sel)]
+    true_lab = _top_label(seg_true, qsel)
+    # is the current true regime already carried by a live recalled expert (diagnostic only)
+    live_true = [ex["true_label"] for ex in h.extra]
+    if use0 and L.last_q is not None and len(L.last_q[0]):
+        live_true.append(_top_label([tr.true_label(*tr.completed[i]) for i in tr.seg_index_of(L.last_q[0])], L.last_q[1]))
+    row.update(qmax=float(qsel.max()), corr_label_w=float(q[ent_reg == cur_reg].sum()),
+               top1_reg_ok=float(int(tr.reg_of_batch[ents_sel[0]]) == cur_reg), rep_true=float(cur_reg in live_true))
+    if sp.spawn == "each":
+        lab, new = None, True
+    elif sp.spawn == "label":
+        lab = L._label_from_q(tr, ents_sel, qsel)
+        live = [ex["label"] for ex in h.extra]
+        if use0 and L.cur_label is not None:
+            live.append(L.cur_label)
+        new = lab not in live
+    elif sp.spawn == "oracle":
+        lab = true_lab
+        new = lab not in live_true
+    else:
+        raise ValueError(sp.spawn)
+    if new and sp.k_e > 0:
+        cks = [archive[int(a) + m - 1] for a in ents_sel]
+        with h.rng:
+            lr = RecalledLearner.from_checkpoints(cks, [int(a) for a in ents_sel], qsel.tolist(), pc.num_particles, cal.cfg.pf, emu, kw)
+            lr.step(X, Y, emu, rho, pc.sigma_eps)
+        if h.pi_all is None:
+            h.pi_all = np.array(h.pi, float).copy() if use0 else np.array([1.0])
+        if int(use0) + len(h.extra) >= sp.k_e:
+            j = 1 + int(np.argmin(h.pi_all[1:]))            # recalled expert with the lowest weight
+            if use0 and j == 1:
+                h.rec0_dropped = True
+                row["dropped"] = 0
+            else:
+                k = j - 1 - int(use0)
+                row["dropped"] = k + 1
+                del h.extra[k]
+            h.pi_all = np.delete(h.pi_all, j)
+            h.pi_all = h.pi_all / h.pi_all.sum()
+        w0 = sp.alpha / (len(h.pi_all) + 1)
+        h.pi_all = np.append((1.0 - w0) * h.pi_all, w0)
+        h.extra.append(dict(learner=lr, label=lab, true_label=true_lab, born=t))
+        row["spawned"] = 1
+    h.retrieval_rows.append(row)

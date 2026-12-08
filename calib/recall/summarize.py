@@ -25,6 +25,10 @@ SRC = {"oracle": ("SR-Oracle-BRPC-F", "PS-Oracle-BRPC-F", "Oracle-BRPC-F"),
 SUBSETS = ["all", "revisit", "first", "firstk", "firstk_revisit", "firstk_first", "confusable", "structured", "uniform"]
 CLIP = -30.0          # floor for the tail-robust copy of the joint log score (ls_joint_clip)
 ALLM = METRICS + ["ls_joint_clip"]
+# heads added for P2 step 1 (continued recall after n = m, control heads without recall)
+R2_HEADS = ("R2each", "R2lab", "R2orc")
+CTRL_HEADS = ("ctrl", "ctrlA")
+KINDS = ["undetected", "after_change", "after_false_alarm"]
 
 
 def add_columns(d: pd.DataFrame, m: int) -> pd.DataFrame:
@@ -175,7 +179,8 @@ def main(argv=None):
                                 extra=dict(tau_source=ts, cmp="SR - PS restart"))
     e0 = pd.DataFrame(rows)
     e0.to_csv(out / "exp0_paired.csv", index=False)
-    lev = pd.DataFrame(level_rows(d, [mm for mm in d.method.unique() if ":" not in mm or mm.endswith("BRPC-F:M1")]))
+    lev_tails = tuple(f"BRPC-F:{v}" for v in ("M1",) + R2_HEADS + CTRL_HEADS)
+    lev = pd.DataFrame(level_rows(d, [mm for mm in d.method.unique() if ":" not in mm or mm.endswith(lev_tails)]))
     lev.to_csv(out / "levels.csv", index=False)
     if not e0.empty:
         md += ["## Exp 0. SR (default: W0, M0) minus the particle-specific restart baseline, joint log score per point", ""]
@@ -226,7 +231,8 @@ def main(argv=None):
         md += ["### other comparisons, joint log score (all forecasts)", ""]
         t = e0[(e0.metric == "ls_joint") & (e0.subset == "all") & ~e0.cmp.str.contains("by setting")]
         md += [md_table(t, ["cmp", "phase"], "tau_source"), ""]
-        order = ["BRPC-F"] + [mm for ts_ in SRC for mm in (SRC[ts_][2], SRC[ts_][1], SRC[ts_][0], SRC[ts_][0] + ":M1")]
+        order = ["BRPC-F"] + [mm for ts_ in SRC for mm in (SRC[ts_][2], SRC[ts_][1], SRC[ts_][0], SRC[ts_][0] + ":M1")
+                              + tuple(f"{SRC[ts_][0]}:{v}" for v in R2_HEADS + CTRL_HEADS)]
         dgs = {"ls_joint": 2, "ls_joint_clip": 2, "crps": 4, "rmse_f": 4, "theta_err": 3}
         for phase in ("reset", "random"):
             t = lev[(lev.subset == "all") & (lev.phase == phase)]
@@ -305,6 +311,99 @@ def main(argv=None):
         t = e1[e1.cmp.str.contains("after") & (e1.metric == "ls_joint")].copy()
         t["col"] = t.cmp.str.replace("variant - W0 | ", "", regex=False) + ", " + t.subset
         md += ["### by predecessor type (first m forecasts after the change; revisits)", "", md_table(t, ["tau_source", "phase", "variant"], "col"), ""]
+
+    r2ev = pd.DataFrame()
+    if not retr.empty and "event" in retr.columns:        # rows written by the continued search (R2) are summarised separately
+        r2ev = retr[retr.event == "r2"].copy()
+        retr = retr[retr.event.isna()]
+    # ------------------------------------------------------------------ W1 against W0 by detection state
+    rows = []
+    for ts, (sr, ps, sh) in SRC.items():
+        x = d[d.tau_source == ts]
+        for name, a_, b_ in (("W1 - W0 (hard decision)", f"{sr}:W1", sr), ("W1 - W0 (M1 mixture)", f"{sr}:W1:M1", f"{sr}:M1")):
+            if a_ in set(x.method) and b_ in set(x.method):
+                rows += paired_rows(x, a_, b_, metrics=["ls_joint", "ls_joint_clip", "rmse_f"], subsets=["all"] + KINDS,
+                                    extra=dict(tau_source=ts, cmp=name))
+    w1 = pd.DataFrame(rows)
+    w1.to_csv(out / "w1_by_detection_state.csv", index=False)
+    if not w1.empty:
+        md += ["## W1 minus W0 by detection state of the forecast", "",
+               "undetected = the true regime has changed but the local learner has not restarted yet; after_change = the current "
+               "detected segment started within 2 batches of a true change; after_false_alarm = it started later inside a true segment. "
+               "With oracle tau every restart is a true change.", ""]
+        for metric, dg in (("ls_joint", 3), ("ls_joint_clip", 3), ("rmse_f", 4)):
+            t = w1[w1.metric == metric]
+            md += [f"### W1 minus W0, {metric}", "", md_table(t, ["tau_source", "phase", "cmp"], "subset", dg), ""]
+
+    # ------------------------------------------------------------------ P2 step 1: continued recall and control heads
+    rows = []
+    s1_sub = ["all", "revisit", "first", "firstk", "late_revisit", "late_first"] + KINDS
+    for ts, (sr0, ps, sh) in SRC.items():
+        x = d[d.tau_source == ts]
+        have = set(x.method)
+        for setting in ["default"] + alts:
+            sr = sr0 if setting == "default" else f"{sr0}:{setting}"
+            if not any(f"{sr}:{v}" in have for v in R2_HEADS + CTRL_HEADS):
+                continue
+            pairs = [("M0 - PS", sr, ps), ("M1 - PS", f"{sr}:M1", ps), ("M1 - M0", f"{sr}:M1", sr)]
+            for v in R2_HEADS:
+                pairs += [(f"{v} - PS", f"{sr}:{v}", ps), (f"{v} - M1", f"{sr}:{v}", f"{sr}:M1")]
+            for v in CTRL_HEADS:
+                pairs += [(f"{v} - PS", f"{sr}:{v}", ps), (f"M1 - {v}", f"{sr}:M1", f"{sr}:{v}")]
+            for name, a_, b_ in pairs:
+                if a_ in have and b_ in have:
+                    rows += paired_rows(x, a_, b_, subsets=s1_sub, extra=dict(tau_source=ts, cmp=name, setting=setting))
+    s1 = pd.DataFrame(rows)
+    s1.to_csv(out / "step1_paired.csv", index=False)
+    if not s1.empty:
+        vs_ps = ["M0 - PS", "M1 - PS"] + [f"{v} - PS" for v in R2_HEADS + CTRL_HEADS]
+        iso = [f"{v} - M1" for v in R2_HEADS] + [f"M1 - {v}" for v in CTRL_HEADS]
+        md += ["## Step 1. Restart baseline, recall for n <= m, continued recall and the control heads", "",
+               "PS = the particle-specific restart baseline (no recall). M0 = recall for n <= m with the hard decision; M1 = the same "
+               "recalled learner in the M1 mixture with the local learner (R1). R2each / R2lab / R2orc = M1 plus continued recall after "
+               "n = m (a new recalled expert at every batch with a match / only for an estimated regime label not yet in the mixture / "
+               "the same with true labels). ctrl / ctrlA = the M1 mixture of the local learner with a second restart learner and no "
+               "recall (entering when the recalled learner would / always on).", ""]
+        base_m = d[d.method.isin([v[1] for v in SRC.values()])]
+        share = (base_m.groupby(["tau_source", "phase", "seed"]).det_kind.value_counts(normalize=True)
+                 .groupby(["tau_source", "phase", "det_kind"]).mean())
+        for setting in ["default"] + alts:
+            ss = s1[s1.setting == setting]
+            if ss.empty:
+                continue
+            tag = f"setting {setting} (eps={eps_of.get(setting)})"
+            for metric, dg in (("ls_joint", 3), ("crps", 4), ("rmse_f", 4), ("theta_err", 4)):
+                t = ss[(ss.metric == metric) & (ss.subset == "all")]
+                md += [f"### step 1, {tag}: against the restart baseline, {metric} (all forecasts)", "",
+                       md_table(t[t.cmp.isin(vs_ps)], ["tau_source", "phase"], "cmp", dg), "",
+                       f"### step 1, {tag}: what continued recall adds and what recall adds over averaging, {metric} (all forecasts)", "",
+                       md_table(t[t.cmp.isin(iso)], ["tau_source", "phase"], "cmp", dg), ""]
+            for metric, dg in (("ls_joint", 3), ("rmse_f", 4), ("theta_err", 4)):
+                t = ss[(ss.metric == metric) & ss.cmp.isin(iso + ["M1 - PS", "ctrl - PS"]) & ss.subset.isin(["revisit", "first", "firstk", "late_revisit", "late_first"])]
+                md += [f"### step 1, {tag}: by subset, {metric}", "", md_table(t, ["tau_source", "phase", "cmp"], "subset", dg), ""]
+            for metric, dg in (("ls_joint", 3), ("rmse_f", 4)):
+                t = ss[(ss.metric == metric) & ss.subset.isin(KINDS) & ss.cmp.isin(["M0 - PS", "M1 - PS", "R2each - M1", "R2lab - M1", "M1 - ctrl", "ctrl - PS"])].copy()
+                t["cell"] = [fmt(r["diff"], r["lo"], r["hi"], dg) for _, r in t.iterrows()]
+                piv = t.pivot_table(index=["tau_source", "phase", "subset"], columns="cmp", values="cell", aggfunc="first", sort=False)
+                piv.insert(0, "share of forecasts", [f"{share.get((a_, b_, c_), float('nan')):.3f}" for a_, b_, c_ in piv.index])
+                md += [f"### step 1, {tag}: by detection state of the forecast, {metric}", "", to_md(piv), ""]
+    if not r2ev.empty:
+        r2ev["variant"] = r2ev["head"].str.split(":", n=1).str[1]
+        r2ev["state"] = np.where(r2ev.seg_true_start > r2ev.tau, "change not detected yet", "inside the detected regime")
+        g = r2ev.groupby(["tau_source", "phase", "variant", "seed"]).agg(
+            searches=("t", "size"), Q_nonempty=("Qsize", lambda v: float((v > 0).mean())), spawns=("spawned", "sum"),
+            drops=("dropped", lambda v: float((v >= 0).sum())), n_rec=("n_rec", "mean"))
+        md += ["## Continued search after n = m: how often it runs, finds a match and starts a new recalled expert (per stream, mean over seeds)", "",
+               to_md(g.groupby(["tau_source", "phase", "variant"]).mean().round(2)), ""]
+        sp_ = r2ev[r2ev.spawned == 1]
+        g = sp_.groupby(["tau_source", "phase", "variant", "state"]).agg(
+            spawns=("t", "size"), top_entrance_in_true_regime=("top1_reg_ok", "mean"), weight_on_true_regime=("corr_label_w", "mean"),
+            true_regime_already_in_mixture=("rep_true", "mean"), revisit=("revisit", "mean"))
+        md += ["### new recalled experts by state (pooled over seeds)", "",
+               "top_entrance_in_true_regime: the top-weight entrance comes from the regime the stream is in; weight_on_true_regime: "
+               "retrieval weight of Q_t on that regime; true_regime_already_in_mixture: a live recalled expert already came from it.", "",
+               to_md(g.round(3)), ""]
+        r2ev.to_csv(out / "r2_events.csv.gz", index=False)
 
     # ------------------------------------------------------------------ retrieval diagnostics
     if not retr.empty:

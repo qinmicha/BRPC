@@ -2874,3 +2874,78 @@ fit has a second mode near theta = 0 and at negative theta, which batches on [0,
 meets it only at its first batch. A recalled learner is rebuilt from pooled checkpoints at each of the m search steps, the
 pool often holds checkpoints of earlier learners that sat in that mode, and the batch of the last rebuild fixes the state
 for the rest of the segment.
+
+### P2 step 1 (2026-12-07): sigma_eps = 0.2, continued recall (R2) and control heads
+
+All of it is opt-in. A `HeadSpec` with the default `cont="R1"`, `ctrl="none"` runs exactly the code of P1 (checked: the
+rows of the local learner and of the heads `:off`, default and `:M1` are identical to the last digit with and without the
+new heads in the same pass). PF weights stay discrepancy-free everywhere.
+
+**Continued recall, `cont="R2"`** (`driver.r2_step`, `driver.r2_forecast`). The head follows an R1 head with the same
+retrieval settings (its leader) and shares that head's search phase and recalled learner, so for n <= m it is the leader's
+M1 mixture. For n > m, at every batch t:
+
+- current window: the last m batches t-m+1..t; entrance a is a window a..a+m-1 inside one completed segment, its aligned
+  checkpoint is `archive[a+m-1]`;
+- `D^2(a) = (1/m) sum_r sum_j h_j (mu_{a+r}(g_j) - mu_{t-m+1+r}(g_j))^2`, `Q_t = {a : D^2 <= eps^2}`, `q_t` = softmax of
+  `-beta m D^2` over `Q_t` (the same eps, beta, pool size 32 and weight floor as the search phase);
+- a new match starts one more recalled expert: pooled from `Q_t` as in the search phase (`RecalledLearner.from_checkpoints`),
+  then stepped on B_t. Existing experts are only stepped, never re-initialised;
+- the forecast is the M1 mixture `sum_e pi_e p_e` over the local learner, the leader's recalled learner and the extra
+  experts; `pi_e <- pi_e p_e(Y_t | X_t)`, normalised, then `pi <- (1 - alpha) pi + alpha / E`;
+- a new expert enters with the fixed-share weight `alpha / E` (E counted with it), the others are scaled by `1 - alpha / E`;
+- at most `k_e = 3` recalled experts: when the cap is reached, the recalled expert with the lowest pi is dropped first and
+  the rest renormalised. The local learner is never dropped.
+
+The prompt says "new matches spawn a new recalled expert" without defining "new". Three rules are implemented (`spawn`):
+
+| `spawn` | A match at batch t is new when | Head |
+|---|---|---|
+| `each` | `Q_t` is nonempty (every batch) | `:R2each` |
+| `label` | the top estimated regime label of `Q_t` (by `q_t`) is carried by no live recalled expert | `:R2lab` |
+| `oracle` | the same test with the true regime labels of the source segments (diagnostic upper bound) | `:R2orc` |
+
+The retrieval file gets one row per continued search with `event = "r2"`: `Qsize`, `qmax`, `corr_label_w` (weight of `Q_t`
+on entrances of the current true regime), `top1_reg_ok`, `spawned`, `dropped`, `n_rec`, `rep_true` (a live recalled expert
+already came from the current true regime). Per-forecast rows of an R2 head carry `n_rec` and `pi_extra` (weight on the
+experts started after n = m) once such an expert exists.
+
+**Control heads, `ctrl="matched" | "always"`** (`driver.ControlLearner`, `driver.ctrl_forecast`). One more restart learner
+per pass: the repository's particle-specific restart learner (the `PS-Oracle-BRPC-F` construction) restarted from the prior
+at exactly the batches at which the local learner restarts, on its own torch RNG stream. It uses no history. The control
+head is the M1 mixture of the local learner and this second learner (same update and fixed share):
+
+- `matched` (`:ctrl`): the second learner is in the mixture exactly when the leader's recalled learner is, and starts with
+  the same weight (the distance-based start of the leader's match). The difference `:M1 - :ctrl` is then what the recalled
+  state adds over a fresh second learner mixed in the same way;
+- `always` (`:ctrlA`): it is in the mixture from every restart on, starting at (1/2, 1/2). This is the plain two-learner
+  ensemble, also on first visits.
+
+**Profiles.** `tune_eb`: retunes eps and beta only, on validation seeds 1000-1009, oracle and wCUSUM tau, at the m, the
+mixture flags and the `sigma_eps` of the `--tuned` file; every grid point is run as hard decision and as M1 mixture
+(eps in {0.3, 0.45, 0.6, 0.8, 1.0} x beta in {1, 3, 10, 30}). `tune_eb2`: the same with the grid extended outward, eps in
+{1.0, 1.5, 2.5} x beta in {0.1, 0.3, 1.0}; it was added because the best point of `tune_eb` was the corner (1.0, 1).
+`p2s1`: the P1 job list (30 test seeds, both phase modes, oracle / wCUSUM / BOCPD tau, PS and shared baselines) with the
+heads `:off`, default, `:M1`, `:R2lab`, `:R2each`, `:R2orc`, `:ctrl`, `:ctrlA`, `:W1`, `:W1:M1`, and for every side
+setting in `tuned["alt"]` the heads `:<name>`, `:<name>:M1`, `:<name>:R2lab`, `:<name>:R2each`, `:<name>:ctrl`. `sigma_eps` comes from the tuned file, and everything is recomputed from the raw data at that value: local
+learners, checkpoints, detected tau. The mean curves do not depend on `sigma_eps` (they have used the reference file's noise
+0.2 since P1), so the distances are the same as in P1.
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile tune_eb --workers 9 --tuned figs/recall/s02/tuned_in.json --out_dir figs/recall/s02/tune
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile tune_eb2 --workers 9 --tuned figs/recall/s02/tuned_in.json --out_dir figs/recall/s02/tune_ext
+    conda run -n BRPC python -m calib.recall.select --stage tune_eb --dir figs/recall/s02/tune --more figs/recall/s02/tune_ext --base figs/recall/s02/tuned_in.json --out figs/recall/s02/tuned.json
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2s1 --workers 9 --tuned figs/recall/s02/tuned.json --out_dir figs/recall/s02/step1
+    conda run -n BRPC python -m calib.recall.summarize --dir figs/recall/s02/step1
+
+`select --stage tune_eb` picks the (eps, beta) with the largest validation gain of the M1 mixture over recall off (mean over
+the tau sources of the run) among the grid points of `--dir` and of the `--more` folders, writes every grid point for M0 and
+M1 to `<dir>/selection_eb.csv`, and records eps = 0.45 at its best beta as the side setting `e0.45` when the selected eps is
+another value. Result at sigma_eps = 0.2: eps = 1.5, beta = 0.3 (`figs/recall/s02/tuned.json`). The validation gain is flat
+for eps >= 1.0 with beta <= 1 (all within 0.005 of each other), so with the M1 mixture the threshold does not bind: the 32
+nearest windows are pooled at every search step and the mixture weight decides. A consequence for `spawn="label"`: when
+every segment recalls something, every segment inherits the first label, so no match is ever new and `:R2lab` equals `:M1`
+at this setting; the rule is informative at the strict side setting only. `summarize` adds, when the heads exist:
+"W1 minus W0 by detection state" (also on the P1 folder), the step 1 tables (each head against the restart baseline, R2
+against M1, M1 against the control heads; all forecasts, by subset and by detection state) and the counts of continued
+searches, matches, new experts and drops. `build_report` markers accept `file=k` to quote the k-th `--tables` file.
+The job signature leaves the new head options out while they have their defaults, so the P1 folder still counts as finished.

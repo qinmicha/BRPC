@@ -821,6 +821,43 @@ undetected = the true regime has changed but the local learner has not restarted
 | bocpd | reset | W3est | -0.149 [-0.267, -0.031] | -0.083 [-0.158, -0.009] | -0.025 [-0.079, +0.028] | -0.064 [-0.125, -0.003] |
 | bocpd | reset | W3oracle | -0.092 [-0.156, -0.028] | -0.037 [-0.077, +0.002] | +0.036 [-0.020, +0.091] | -0.016 [-0.083, +0.052] |
 
+## W1 minus W0 by detection state of the forecast
+
+undetected = the true regime has changed but the local learner has not restarted yet; after_change = the current detected segment started within 2 batches of a true change; after_false_alarm = it started later inside a true segment. With oracle tau every restart is a true change.
+
+### W1 minus W0, ls_joint
+
+| tau_source | phase | cmp | all | undetected | after_change | after_false_alarm |
+|---|---|---|---|---|---|---|
+| oracle | random | W1 - W0 (hard decision) | -2.224 [-2.913, -1.534] | -2.871 [-6.305, +0.563] | -2.179 [-2.902, -1.456] |  |
+| oracle | reset | W1 - W0 (hard decision) | -1.502 [-2.061, -0.944] | -2.385 [-5.019, +0.248] | -1.433 [-1.951, -0.916] |  |
+| wcusum | random | W1 - W0 (hard decision) | -2.046 [-2.621, -1.471] | -4.129 [-5.456, -2.803] | -2.667 [-3.583, -1.750] | -0.448 [-0.852, -0.045] |
+| wcusum | reset | W1 - W0 (hard decision) | -2.209 [-2.611, -1.807] | -4.465 [-5.508, -3.421] | -2.841 [-3.341, -2.340] | -0.435 [-0.761, -0.109] |
+| bocpd | random | W1 - W0 (hard decision) | -0.513 [-0.681, -0.345] | -1.878 [-2.780, -0.976] | -0.463 [-0.651, -0.276] | -0.200 [-0.321, -0.079] |
+| bocpd | reset | W1 - W0 (hard decision) | -0.467 [-0.662, -0.272] | -2.001 [-3.084, -0.918] | -0.447 [-0.633, -0.262] | -0.104 [-0.253, +0.045] |
+
+### W1 minus W0, ls_joint_clip
+
+| tau_source | phase | cmp | all | undetected | after_change | after_false_alarm |
+|---|---|---|---|---|---|---|
+| oracle | random | W1 - W0 (hard decision) | -1.195 [-1.435, -0.954] | -0.655 [-0.969, -0.342] | -1.236 [-1.483, -0.989] |  |
+| oracle | reset | W1 - W0 (hard decision) | -1.037 [-1.201, -0.873] | -0.343 [-0.667, -0.018] | -1.090 [-1.261, -0.918] |  |
+| wcusum | random | W1 - W0 (hard decision) | -1.039 [-1.207, -0.872] | -1.426 [-1.721, -1.132] | -1.681 [-1.994, -1.369] | -0.441 [-0.616, -0.267] |
+| wcusum | reset | W1 - W0 (hard decision) | -1.120 [-1.247, -0.993] | -1.410 [-1.689, -1.130] | -1.870 [-2.102, -1.637] | -0.486 [-0.618, -0.354] |
+| bocpd | random | W1 - W0 (hard decision) | -0.276 [-0.335, -0.218] | -0.673 [-0.831, -0.515] | -0.369 [-0.463, -0.275] | -0.138 [-0.194, -0.082] |
+| bocpd | reset | W1 - W0 (hard decision) | -0.247 [-0.295, -0.199] | -0.598 [-0.741, -0.455] | -0.321 [-0.403, -0.238] | -0.126 [-0.171, -0.082] |
+
+### W1 minus W0, rmse_f
+
+| tau_source | phase | cmp | all | undetected | after_change | after_false_alarm |
+|---|---|---|---|---|---|---|
+| oracle | random | W1 - W0 (hard decision) | +0.0244 [+0.0182, +0.0307] | -0.0045 [-0.0114, +0.0025] | +0.0267 [+0.0201, +0.0332] |  |
+| oracle | reset | W1 - W0 (hard decision) | +0.0173 [+0.0121, +0.0224] | -0.0032 [-0.0117, +0.0053] | +0.0188 [+0.0133, +0.0243] |  |
+| wcusum | random | W1 - W0 (hard decision) | +0.0041 [-0.0008, +0.0089] | +0.0152 [+0.0065, +0.0239] | +0.0165 [+0.0093, +0.0238] | -0.0097 [-0.0154, -0.0040] |
+| wcusum | reset | W1 - W0 (hard decision) | +0.0083 [+0.0040, +0.0127] | +0.0174 [+0.0105, +0.0242] | +0.0255 [+0.0183, +0.0328] | -0.0076 [-0.0121, -0.0030] |
+| bocpd | random | W1 - W0 (hard decision) | -0.0043 [-0.0079, -0.0007] | +0.0134 [+0.0074, +0.0194] | +0.0019 [-0.0044, +0.0082] | -0.0116 [-0.0160, -0.0072] |
+| bocpd | reset | W1 - W0 (hard decision) | -0.0052 [-0.0085, -0.0018] | +0.0115 [+0.0060, +0.0171] | +0.0007 [-0.0055, +0.0070] | -0.0119 [-0.0162, -0.0076] |
+
 ## Retrieval at n = 1 (search phase), revisited segments
 
 | tau_source | phase | variant | n | corr_w | top1 | auc | Q_nonempty |

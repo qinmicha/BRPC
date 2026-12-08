@@ -6,6 +6,12 @@ Usage (see rolled_cusum_modeling_workdoc.md, section "Soft historical recall"):
     python -m calib.run_recall_multiregime --profile tune  --workers 10
     python -m calib.run_recall_multiregime --profile p1    --workers 10 --tuned figs/recall/tune/tuned.json
 
+P2 step 1 (the whole pipeline at sigma_eps = 0.2; the tuned file carries sigma_eps):
+
+    python -m calib.run_recall_multiregime --profile tune_eb --workers 9 --tuned figs/recall/s02/tuned_in.json --out_dir figs/recall/s02/tune
+    python -m calib.run_recall_multiregime --profile tune_eb2 --workers 9 --tuned figs/recall/s02/tuned_in.json --out_dir figs/recall/s02/tune_ext
+    python -m calib.run_recall_multiregime --profile p2s1    --workers 9 --tuned figs/recall/s02/tuned.json    --out_dir figs/recall/s02/step1
+
 Each job = one stream (seed, phase mode, design) x one local learner (repository method) x
 one tau source, with a list of SR heads sharing that local learner and its archive.
 Raw per-forecast rows go to figs/recall/<profile>/raw/<job>.csv.gz, retrieval diagnostics
@@ -67,6 +73,43 @@ def heads_for(profile: str, tau_src: str, tuned: Dict):
                 for eta in (0.1, 0.3):
                     H.append(HeadSpec(f"{base}:M1T:a{a}:{ps}:eta{eta}", mix="M1T", alpha=a, pi_start=ps, eta=eta, **k))
         return H
+    if profile in ("tune_eb", "tune_eb2"):
+        # retune eps and beta only (m and the mixture flags stay as in the tuned file); every grid point is
+        # run as the hard decision (leader) and as the M1 mixture (follower on the same recalled learner).
+        # tune_eb2 extends the grid outward (looser eps, flatter beta) and repeats the corner (1.0, 1.0).
+        mk = dict(alpha=tuned.get("alpha", 0.05), pi_start=tuned.get("pi_start", "half"))
+        m = int(tuned["m"])
+        H.append(HeadSpec(f"{base}:off", disabled=True))
+        grid_e, grid_b = ((0.3, 0.45, 0.6, 0.8, 1.0), (1.0, 3.0, 10.0, 30.0)) if profile == "tune_eb" else ((1.0, 1.5, 2.5), (0.1, 0.3, 1.0))
+        for eps in grid_e:
+            for beta in grid_b:
+                H.append(HeadSpec(f"{base}:W0:m{m}:e{eps}:b{beta}", eps=eps, beta=beta, m=m))
+                H.append(HeadSpec(f"{base}:M1:m{m}:e{eps}:b{beta}", eps=eps, beta=beta, m=m, mix="M1", **mk))
+        return H
+    if profile == "p2s1":
+        # P2 step 1: (1) restart baseline = :off, (2) recall for n <= m = R1 (hard decision and M1 mixture),
+        # (3) recall continued after n = m = R2 in the M1 mixture, plus two control heads without recall.
+        k = dict(eps=tuned["eps"], beta=tuned["beta"], m=tuned["m"])
+        mk = dict(mix="M1", alpha=tuned.get("alpha", 0.05), pi_start=tuned.get("pi_start", "half"))
+        H.append(HeadSpec(f"{base}:off", disabled=True))
+        H.append(HeadSpec(f"{base}", **k))                                    # R1, hard decision
+        H.append(HeadSpec(f"{base}:M1", **mk, **k))                           # R1, M1 mixture
+        H.append(HeadSpec(f"{base}:R2lab", cont="R2", spawn="label", **mk, **k))
+        H.append(HeadSpec(f"{base}:R2each", cont="R2", spawn="each", **mk, **k))
+        H.append(HeadSpec(f"{base}:R2orc", cont="R2", spawn="oracle", **mk, **k))
+        H.append(HeadSpec(f"{base}:ctrl", ctrl="matched", **mk, **k))
+        H.append(HeadSpec(f"{base}:ctrlA", ctrl="always", **dict(mk, pi_start="half"), **k))
+        H.append(HeadSpec(f"{base}:W1", window="W1", **k))                    # for W1 against W0 after false alarms
+        H.append(HeadSpec(f"{base}:W1:M1", window="W1", **mk, **k))
+        for alt in tuned.get("alt", []):
+            # the side setting fixed on validation seeds, with its own continued-recall and control heads
+            ka = dict(eps=alt["eps"], beta=alt["beta"], m=alt["m"])
+            H.append(HeadSpec(f"{base}:{alt['name']}", **ka))
+            H.append(HeadSpec(f"{base}:{alt['name']}:M1", **mk, **ka))
+            H.append(HeadSpec(f"{base}:{alt['name']}:R2lab", cont="R2", spawn="label", **mk, **ka))
+            H.append(HeadSpec(f"{base}:{alt['name']}:R2each", cont="R2", spawn="each", **mk, **ka))
+            H.append(HeadSpec(f"{base}:{alt['name']}:ctrl", ctrl="matched", **mk, **ka))
+        return H
     if profile in ("p1", "p2rho", "p2delay", "p2S", "p2sigma"):
         k = dict(eps=tuned["eps"], beta=tuned["beta"], m=tuned["m"])
         g = tuned.get("gamma", 0.5)
@@ -108,14 +151,14 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
                         add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True)
                         add(seed, phase, "H", sig, ts, SHARED_LOCAL[ts], False)
                     add(seed, phase, "H", sig, "none", "BRPC-F", False)
-    elif profile in ("tune", "tune2"):
+    elif profile in ("tune", "tune2", "tune_eb", "tune_eb2"):
         sig = tuned.get("sigma_eps", 0.05)
         for seed in (seeds_override or VAL_SEEDS):
             for phase in ("reset", "random"):
                 add(seed, phase, "H", sig, "oracle", PS_LOCAL["oracle"], True)
-                if profile == "tune2":
+                if profile in ("tune2", "tune_eb", "tune_eb2"):
                     add(seed, phase, "H", sig, "wcusum", PS_LOCAL["wcusum"], True)
-    elif profile == "p1":
+    elif profile in ("p1", "p2s1"):
         sig = tuned.get("sigma_eps", 0.05)
         for seed in (seeds_override or TEST_SEEDS):
             for phase in ("reset", "random"):
@@ -257,9 +300,22 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
         return f"ERROR {key}"
 
 
+_LATER_HEAD_FIELDS = dict(cont="R1", spawn="label", k_e=3, ctrl="none")     # options added after P1, with their defaults
+
+
+def _head_sig(h) -> Dict:
+    """A head's settings for the job signature.  Options added after P1 are left out while they have their
+    default value, so folders written before those options existed still count as finished."""
+    d = asdict(h)
+    if all(d.get(k) == v for k, v in _LATER_HEAD_FIELDS.items()):
+        for k in _LATER_HEAD_FIELDS:
+            d.pop(k, None)
+    return d
+
+
 def _job_signature(j: Dict, heads) -> Dict:
     """What determines a job's numbers: its factors, its heads and the code switches (JSON round-tripped)."""
-    return json.loads(json.dumps(dict(job=j, heads=[asdict(h) for h in heads]), default=str, sort_keys=True))
+    return json.loads(json.dumps(dict(job=j, heads=[_head_sig(h) for h in heads]), default=str, sort_keys=True))
 
 
 def _git_state() -> Dict:

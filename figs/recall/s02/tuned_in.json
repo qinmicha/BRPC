@@ -1,0 +1,11 @@
+{
+ "m": 6,
+ "alpha": 0.2,
+ "pi_start": "dist",
+ "gamma": 0.5,
+ "kappa": 1.0,
+ "sigma_eps": 0.2,
+ "eps": 0.6,
+ "beta": 3.0,
+ "note": "input to the eps/beta retune at sigma_eps 0.2: m and the M1 flags are the P1 values; eps and beta here are placeholders (the tune_eb grid does not use them)"
+}
