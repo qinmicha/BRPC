@@ -84,7 +84,7 @@ def main(argv=None):
     val = load(Path(a.val), m, a.workers)
     chosen, val_md = choose(val)
     agg = load(root, m, a.workers)
-    seeds = sorted(agg.seed.unique())
+    seeds = [int(s) for s in sorted(agg.seed.unique())]
     agg["src_rank"] = 0
     for i, r in enumerate(a.ref):
         x = load(Path(r), m, a.workers, set(seeds))
@@ -101,7 +101,7 @@ def main(argv=None):
     md = [f"# Pilot: widened baseline, vague mixture component, theta x delta borrowing ({len(seeds)} test seeds: {seeds})", ""]
     md += ["All cells: mean paired difference over seeds [95% t-interval].  Log score: higher is better; RMSE: lower is better.", ""]
     md += ["## 0. Choice of the factor c on validation seeds", "",
-           f"Validation seeds: {sorted(val.seed.unique())}.  Next-batch joint log score, mean over the six cells.", "", val_md, "",
+           f"Validation seeds: {[int(s) for s in sorted(val.seed.unique())]}.  Next-batch joint log score, mean over the six cells.", "", val_md, "",
            f"Chosen: widened baseline c = {chosen['wide']}; local + wide mixture c = {chosen['LW']}; "
            f"local + strict recall + wide mixture c = {chosen['M3w']}.", ""]
     if len(spread):

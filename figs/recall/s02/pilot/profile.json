@@ -1,0 +1,88 @@
+{
+ "profile": "p2w",
+ "tuned": {
+  "m": 6,
+  "alpha": 0.2,
+  "pi_start": "dist",
+  "gamma": 0.5,
+  "kappa": 1.0,
+  "sigma_eps": 0.2,
+  "eps": 1.5,
+  "beta": 0.3,
+  "val_gain": 0.5626896904236464,
+  "criterion": "M1 gain, mean over tau sources",
+  "best_M0": {
+   "eps": 1.0,
+   "beta": 0.1,
+   "val_gain": 0.33408372716449597
+  },
+  "alt": [
+   {
+    "name": "e0.45",
+    "m": 6,
+    "eps": 0.45,
+    "beta": 1.0,
+    "val_gain": 0.3989374426548667,
+    "within_1se_of_best": false
+   }
+  ]
+ },
+ "seeds": null,
+ "limit": null,
+ "fast_fit": true,
+ "share_learners": true,
+ "n_jobs": 30,
+ "job_keys": [
+  "s0_reset_H_sig0.2_K10_rho0.25_bocpd_d0_PS-B-BRPC-F",
+  "s0_random_H_sig0.2_K10_rho0.25_bocpd_d0_PS-B-BRPC-F",
+  "s1_reset_H_sig0.2_K10_rho0.25_bocpd_d0_PS-B-BRPC-F",
+  "s1_random_H_sig0.2_K10_rho0.25_bocpd_d0_PS-B-BRPC-F",
+  "s2_reset_H_sig0.2_K10_rho0.25_bocpd_d0_PS-B-BRPC-F",
+  "s2_random_H_sig0.2_K10_rho0.25_bocpd_d0_PS-B-BRPC-F",
+  "s3_reset_H_sig0.2_K10_rho0.25_bocpd_d0_PS-B-BRPC-F",
+  "s3_random_H_sig0.2_K10_rho0.25_bocpd_d0_PS-B-BRPC-F",
+  "s4_reset_H_sig0.2_K10_rho0.25_bocpd_d0_PS-B-BRPC-F",
+  "s4_random_H_sig0.2_K10_rho0.25_bocpd_d0_PS-B-BRPC-F",
+  "s0_reset_H_sig0.2_K10_rho0.25_oracle_d0_PS-Oracle-BRPC-F",
+  "s0_reset_H_sig0.2_K10_rho0.25_wcusum_d0_PS-C-BRPC-F",
+  "s0_random_H_sig0.2_K10_rho0.25_oracle_d0_PS-Oracle-BRPC-F",
+  "s0_random_H_sig0.2_K10_rho0.25_wcusum_d0_PS-C-BRPC-F",
+  "s1_reset_H_sig0.2_K10_rho0.25_oracle_d0_PS-Oracle-BRPC-F",
+  "s1_reset_H_sig0.2_K10_rho0.25_wcusum_d0_PS-C-BRPC-F",
+  "s1_random_H_sig0.2_K10_rho0.25_oracle_d0_PS-Oracle-BRPC-F",
+  "s1_random_H_sig0.2_K10_rho0.25_wcusum_d0_PS-C-BRPC-F",
+  "s2_reset_H_sig0.2_K10_rho0.25_oracle_d0_PS-Oracle-BRPC-F",
+  "s2_reset_H_sig0.2_K10_rho0.25_wcusum_d0_PS-C-BRPC-F",
+  "s2_random_H_sig0.2_K10_rho0.25_oracle_d0_PS-Oracle-BRPC-F",
+  "s2_random_H_sig0.2_K10_rho0.25_wcusum_d0_PS-C-BRPC-F",
+  "s3_reset_H_sig0.2_K10_rho0.25_oracle_d0_PS-Oracle-BRPC-F",
+  "s3_reset_H_sig0.2_K10_rho0.25_wcusum_d0_PS-C-BRPC-F",
+  "s3_random_H_sig0.2_K10_rho0.25_oracle_d0_PS-Oracle-BRPC-F",
+  "s3_random_H_sig0.2_K10_rho0.25_wcusum_d0_PS-C-BRPC-F",
+  "s4_reset_H_sig0.2_K10_rho0.25_oracle_d0_PS-Oracle-BRPC-F",
+  "s4_reset_H_sig0.2_K10_rho0.25_wcusum_d0_PS-C-BRPC-F",
+  "s4_random_H_sig0.2_K10_rho0.25_oracle_d0_PS-Oracle-BRPC-F",
+  "s4_random_H_sig0.2_K10_rho0.25_wcusum_d0_PS-C-BRPC-F"
+ ],
+ "launches": [
+  {
+   "time": "2026-12-08 10:08:38",
+   "argv": [
+    "C:\\Users\\qin79\\Desktop\\Online_Bayesian_Experiment\\BRPC\\calib\\run_recall_multiregime.py",
+    "--profile",
+    "p2w",
+    "--workers",
+    "8",
+    "--tuned",
+    "figs/recall/s02/tuned.json",
+    "--out_dir",
+    "figs/recall/s02/pilot"
+   ],
+   "workers": 8,
+   "git": {
+    "commit": "f287dcc058ad39b09a523837a45c57ddaa17110e",
+    "uncommitted_changes": false
+   }
+  }
+ ]
+}
