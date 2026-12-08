@@ -17,6 +17,9 @@ P2 step 2 (sigma_eps = 0.2, one factor at a time against step 1: reflected theta
 weighted by all batches of the current segment; both at the tuned and at the strict threshold):
 
     python -m calib.run_recall_multiregime --profile p2s2    --workers 9 --tuned figs/recall/s02/tuned.json    --out_dir figs/recall/s02/step2
+    python -m calib.run_recall_multiregime --profile p2s2b   --workers 8 --tuned figs/recall/s02/tuned.json    --out_dir figs/recall/s02/step2b
+
+(p2s2b: the main-table heads again in one pass, with the "random history" control heads and interval diagnostics.)
 
 Each job = one stream (seed, phase mode, design) x one local learner (repository method) x
 one tau source, with a list of SR heads sharing that local learner and its archive.
@@ -55,6 +58,30 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
     from calib.recall.driver import HeadSpec
     base = _sr_name(tau_src)
     H = []
+    if profile == "p2s2b":
+        # P2 step 2, main table and "random history" control.  One pass per stream with the plain local learner:
+        #   the step 1 heads of the main table (tuned and strict threshold, hard decision and M1 mixture, and the
+        #   history pool without matching), each on the random stream it had in step 1 (rng_index), so their
+        #   forecasts are those of the step 1 folders;
+        #   ":rand" heads: at every batch where the head of the same threshold pools k entrances with weights q, the
+        #   control pools k entrances with the same weights, drawn at random from all entrances available then.
+        # The pass runs with interval diagnostics (PassConfig.intervals).
+        mk = dict(mix="M1", alpha=tuned.get("alpha", 0.05), pi_start=tuned.get("pi_start", "half"))
+        kn = dict(eps=1e6, beta=0.0, m=tuned["m"], max_ent=10 ** 6)
+        sets = [("", dict(eps=tuned["eps"], beta=tuned["beta"], m=tuned["m"]), 1)]
+        # position of each side setting's hard-decision head in the p2s1 list (10, then 5 heads per setting)
+        sets += [(":" + alt["name"], dict(eps=alt["eps"], beta=alt["beta"], m=alt["m"]), 10 + 5 * a)
+                 for a, alt in enumerate(tuned.get("alt", []))]
+        H.append(HeadSpec(f"{base}:off", disabled=True))
+        for tag, k, pos in sets:
+            H.append(HeadSpec(f"{base}{tag}", rng_index=pos, **k))
+            H.append(HeadSpec(f"{base}{tag}:M1", rng_index=pos + 1, **mk, **k))
+        H.append(HeadSpec(f"{base}:nomatch", rng_index=1, **kn))                 # its position in the p2s1b list
+        H.append(HeadSpec(f"{base}:nomatch:M1", rng_index=2, **mk, **kn))
+        for tag, k, pos in sets:
+            H.append(HeadSpec(f"{base}{tag}:rand", pick="random", **k))
+            H.append(HeadSpec(f"{base}{tag}:rand:M1", pick="random", **mk, **k))
+        return H
     if profile == "p2s2":
         # P2 step 2.  Two kinds of pass per stream, told apart by the local method name:
         #   plain local learner      only the new heads with the pool weighted by all current-segment batches
@@ -189,9 +216,11 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
 
 def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
     jobs = []
-    def add(seed, phase, design, sig, tau_src, local, heads, delay=0, rho_s=0.25, K=10, nseg=80):
+    def add(seed, phase, design, sig, tau_src, local, heads, delay=0, rho_s=0.25, K=10, nseg=80, **extra):
+        # extra: job options added later (for example intervals=True); a key is stored only when it is given, so the
+        # job signatures of folders written before the option existed do not change
         jobs.append(dict(profile=profile, seed=seed, phase=phase, design=design, sigma_eps=sig, tau_source=tau_src,
-                         local=local, heads=heads, delay=delay, rho_s=rho_s, K=K, n_segments=nseg, fast_fit=True))
+                         local=local, heads=heads, delay=delay, rho_s=rho_s, K=K, n_segments=nseg, fast_fit=True, **extra))
     if profile == "pilot":
         for seed in (seeds_override or VAL_SEEDS[:2]):
             for phase in ("reset", "random"):
@@ -221,6 +250,12 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
             for phase in ("reset", "random"):
                 for ts in ("oracle", "wcusum", "bocpd"):
                     add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True)
+    elif profile == "p2s2b":
+        sig = tuned.get("sigma_eps", 0.05)
+        for seed in (seeds_override or TEST_SEEDS):
+            for phase in ("reset", "random"):
+                for ts in ("oracle", "wcusum", "bocpd"):
+                    add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True, intervals=True)
     elif profile == "p2s2":
         sig = tuned.get("sigma_eps", 0.05)
         for seed in (seeds_override or TEST_SEEDS):
@@ -330,7 +365,7 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
                                                  n_segments=j["n_segments"]))
             tau_src = j["tau_source"] if j["delay"] == 0 else f"delayed{j['delay']}"
             pc = PassConfig(local_method=j["local"], sigma_eps=j["sigma_eps"], tau_source=tau_src, delay=j["delay"],
-                            share_learners=bool(j.get("share_learners", True)))
+                            share_learners=bool(j.get("share_learners", True)), intervals=bool(j.get("intervals", False)))
             rows, retr, labs, meta = run_pass(st, pc, heads, seed=j["seed"])
         finally:
             sys.stdout = old
@@ -364,7 +399,8 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
 
 # options added after P1, with their defaults: one group per round of additions
 _LATER_HEAD_FIELDS = [dict(cont="R1", spawn="label", k_e=3, ctrl="none"),      # P2 step 1
-                      dict(pool_w="last")]                                      # P2 step 2
+                      dict(pool_w="last"),                                      # P2 step 2
+                      dict(pick="dist", rng_index=None)]                        # P2 step 2, random-history control
 
 
 def _head_sig(h) -> Dict:

@@ -3059,3 +3059,91 @@ methods with the same local learner. On this machine without conda: `.venv/Scrip
 
 The job signature treats the options added per round as a group (`_LATER_HEAD_FIELDS` in the runner): a group is left out
 while all its options have their defaults, so folders written before `pool_w` existed still count as finished.
+
+### P2 step 2b (2026-12-08): random-history control, retrieval accuracy, interval diagnostics
+
+Additions asked for before the step 2 report; all opt-in, no existing method or default changes. Reproduction check with
+the final code (both BOCPD jobs of seed 0, full length): `--profile p2s1` gives every numeric column of all 16 methods
+identical to `figs/recall/s02/step1` (largest absolute difference 0.0), and the six step 1 heads and the four `p2s1b` heads
+that `p2s2b` runs again are identical to `figs/recall/s02/step1` and `figs/recall/s02/step1b` (0.0).
+
+**Two metrics fixed in advance** (2026-12-08, before any `:rand` head was run on a test seed and before the subset `rev3`
+had been computed for any method):
+
+1. `ls_joint` over all forecasts: the next-batch joint log score per point, mean over the forecasts of a stream.
+2. `rmse_f` on `rev3`: RMSE of the forecast mean against the noiseless curve, mean over the forecasts for batches with
+   `n_true` in {2, 3, 4} of true segments whose regime was visited before. These are the first three forecasts made after
+   the first batch of a true revisit has been observed. Every such forecast counts, whether or not the change was
+   detected and whether or not recall was used.
+
+Both are paired within seed on the 30 test seeds (0 to 29), never used for tuning: per seed the mean over the forecasts
+of the subset per method, then the difference, then the mean over seeds with a 95% t-interval; tau sources and phase modes
+are not pooled. What had already been seen when these were fixed: the step 1 tables of `M1`, `e0.45:M1` and `nomatch:M1`
+on the same seeds (all forecasts and the subsets revisit, first, pos1, firstm, late). The tuned setting (eps = 1.5,
+beta = 0.3), the strict setting (eps = 0.45, beta = 1) and the history pool without matching stay in one table.
+
+**Random-history control (`HeadSpec.pick`, "dist" | "random", default "dist").** At search step n of a head (n <= m, no
+decision yet) let E be the entrances available at that batch, D_a the mean-curve distance of entrance a, Q = {a in E:
+D_a^2 <= eps^2} and q_a proportional to exp(-beta |R| D_a^2) on Q. The head pools the entrances a_1, ..., a_k of Q with the
+largest q (at most `max_ent`, each with q >= `q_floor`) with the renormalised weights q_1 >= ... >= q_k. With
+`pick="random"` the head computes the same Q, k and (q_1, ..., q_k), then replaces the entrances:
+
+    (b_1, ..., b_k) = the first k elements of a uniform random permutation of E,   pooled with weights (q_1, ..., q_k).
+
+The draw is from all available entrances, not from Q, and is repeated at every search step. Everything else is the head
+without `pick`: when Q is empty there is no recalled learner (so the control borrows exactly when the method does), the
+hard decision and the start weight of the M1 mixture use the same distances, the mixture rule is the same, and the pooled
+particles are weighted and drawn in the same way. The draw uses the head's private random stream, so no other head changes.
+`pick` is part of `retrieval_key`. The difference "method minus control" therefore measures what choosing the entrances by
+distance adds, with fixed: when history is borrowed, how many entrances, and how concentrated the weights are. Heads
+`:rand`, `:rand:M1`, `:e0.45:rand`, `:e0.45:rand:M1`. Code: `calib/recall/driver.py` (`head_step`).
+
+**`HeadSpec.rng_index` (default None).** The random stream of a head is seeded with `seed * 1000 + 17 + i`, i the position
+of the head in the list; `rng_index` sets i. `p2s2b` uses it to give each step 1 head the stream it had in `p2s1` / `p2s1b`,
+so that those heads reproduce the stored forecasts and only the interval columns are new.
+
+**Retrieval accuracy columns (`retr/`, true regime labels, evaluation only; never read by a method).** Per search step
+with at least one available entrance: `sel_corr_w` = sum of the weights q_j of the pooled entrances whose batch belongs to
+the current true regime (0 when nothing is pooled); `top1_reg_ok` = 1 if the best-scored available entrance belongs to
+the current true regime (the column existed on continued-recall rows only); `any_reg` = 1 if any available entrance does;
+`n_sel` = number of pooled entrances. With the columns already there (`Qsize`, `revisit`, `n`) this gives, for true
+revisits with correct history available, the share of steps that borrow and the weight on the correct regime, and for
+first visits the share of steps that borrow although no correct history exists.
+
+**Interval diagnostics (`PassConfig.intervals`, default False; job option `intervals=True`; switch
+`calib.recall.predictive.OPTS["pit"]`, set and restored by `run_pass`).** For a forecast that is a mixture over learners e
+(weights pi_e) and particles p (weights w_p) with Gaussian components N(mu_ip, Sigma_ii) at point i, the exact marginal CDF
+at the observation is
+
+    PIT_i = sum_e pi_e sum_p w_p Phi((Y_i - mu_ip) / sqrt(Sigma_ii)),
+
+and the mixture of two forecasts has the mixture of their PITs (`mix_stats`). New columns per forecast row:
+`cov90` / `cov50` = share of the batch's points with PIT_i in [0.05, 0.95] / [0.25, 0.75], that is, inside the exact central
+90% / 50% interval; `sd_pred` = mean over the points of the predictive standard deviation sd_i = sqrt(m2_i - m1_i^2);
+`cov90_g` / `cov50_g` = share of points with |Y_i - m1_i| <= 1.645 sd_i / 0.674 sd_i, the interval of the moment-matched
+Gaussian, whose 90% width is 3.29 sd_i. The width of the exact mixture interval is not computed (it needs a root search
+per point and forecast); width is reported through `sd_pred`, coverage through both versions. Unit check: PIT equal to a
+brute-force evaluation to 4e-16; PIT of a mixture from its parts equal to the direct one; with the switch on, every
+earlier column unchanged; observations drawn from the forecast give coverage 0.897 and 0.499.
+
+**Runner profile `p2s2b`.** 30 test seeds, both phase modes, tau source oracle / wCUSUM / BOCPD, one pass per stream with
+the local learner `PS-*-BRPC-F` (no reflection) and `intervals=True` (180 jobs). Heads: `:off`; default (hard decision),
+`:M1`, `:e0.45`, `:e0.45:M1` on their `p2s1` streams; `:nomatch`, `:nomatch:M1` on their `p2s1b` streams; `:rand`,
+`:rand:M1`, `:e0.45:rand`, `:e0.45:rand:M1`.
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2s2b --workers 8 --tuned figs/recall/s02/tuned.json --out_dir figs/recall/s02/step2b
+    conda run -n BRPC python -m calib.recall.summarize_s2 --dir figs/recall/s02/step2 --ref figs/recall/s02/step2b figs/recall/s02/step1 figs/recall/s02/step1b
+
+Cost measured on the two BOCPD jobs of seed 0: about 305 s per stream; 180 jobs take about two hours on 8 workers. A job
+option given to `build_jobs.add(..., **extra)` is stored in the job only when it is given, and `_LATER_HEAD_FIELDS` has a
+third group (`pick`, `rng_index`), so the signatures of all earlier folders are unchanged.
+
+**`summarize_s2` additions.** Sections 0 (main table: the two fixed metrics; each method minus the restart baseline,
+contrasts between methods, levels; M1 mixture and hard decision), 0b (method minus random-history control, all forecasts
+and by subset), 0c (interval width and coverage, levels and differences against the baseline, with the scores on the same
+subsets), 0d (retrieval accuracy from `retr/`, written to `summary/s2_retr.csv`). New subsets: `rev3`, `first3` (batches 2
+to 4 of a true revisit / first visit), `det3` (the first three forecasts after a restart of the local learner, `n_det` in
+{2, 3, 4}), `det3_change` (the restart is within 2 batches after a true change), `det3_false` (the restart is a false
+alarm), `det_late` (`n_det` >= 5). New metric `pi_rec`, the weight of the recalled learner in the M1 mixture. A method that
+occurs in several folders is compared across them (the largest difference is printed in the header) and merged, taking
+for each column the first folder that has it.

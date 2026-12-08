@@ -25,6 +25,12 @@ Opt-in options added for P2 step 2:
                 of all batches of the current segment so far (default "last": the newest batch only);
   a local method name ending in "-Refl" (see calib/recall/local.py) runs the whole pass with the theta
   random walk reflected into [0, 3]: the local learner, every recalled learner and the control learner.
+  pick="random" control head: the search runs as for the head with the same retrieval settings (same batches
+                with a match, same number of entrances, same weights q, same start weight in the mixture),
+                but the entrances are drawn at random from all entrances available at that batch;
+  rng_index     gives a head the random stream of a fixed position, so that a head keeps its numbers
+                when it is listed in another profile;
+  PassConfig.intervals=True adds interval diagnostics to every forecast row (see predictive.finish).
 """
 from __future__ import annotations
 
@@ -41,6 +47,7 @@ from .fingerprint import FPConfig, fingerprints
 from .learner import Checkpoint, DeltaKw, RecalledLearner, TorchRNG, snapshot
 from .local import REFL, anchor_index, build_calibrator, split_variant
 from .multiregime import GRID_H, Stream
+from . import predictive as _pred
 from .predictive import Frozen, VecSimulator, finish, freeze_calibrator, freeze_expert, mix, mix_stats, score, stats
 
 
@@ -77,6 +84,12 @@ class HeadSpec:
                                 #   seg   all batches B_tau..B_t: the pooled particles get the weight
                                 #         q_a w_i prod_{b<t} p(Y_b | X_b, theta_i) before the M particles are
                                 #         drawn, and the ordinary step then assimilates B_t
+    pick: str = "dist"          # dist | random: which entrances are pooled when the search finds a match
+                                #   dist    the entrances selected by the mean-curve distance (the method)
+                                #   random  control: as many entrances as the method selected at this batch, with the
+                                #           method's weights q, drawn without replacement from all entrances available
+                                #           at this batch; no match for the method means no recall for the control
+    rng_index: Optional[int] = None   # position whose random stream the head uses (default: its place in the list)
 
 
 def window_offsets(window: str, n: int, m: int) -> List[int]:
@@ -118,7 +131,7 @@ class Tracker:
 def retrieval_key(sp: HeadSpec) -> tuple:
     """Everything that determines the search and the recalled learner (not the mixing rule)."""
     return (sp.eps, sp.beta, sp.m, sp.window, sp.prior, sp.gamma, sp.kappa, sp.init, sp.max_ent, sp.q_floor, sp.disabled,
-            sp.pool_w)
+            sp.pool_w, sp.pick)
 
 
 class Head:
@@ -257,9 +270,19 @@ class PassConfig:
     match_tol: float = 0.05
     fp: FPConfig = field(default_factory=FPConfig)
     share_learners: bool = True    # heads with the same retrieval_key share one recalled learner
+    intervals: bool = False        # opt-in: interval diagnostics (sd_pred, cov90, cov50, cov90_g, cov50_g) in every row
 
 
 def run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: int, verbose: bool = False):
+    old_pit = _pred.OPTS["pit"]
+    _pred.OPTS["pit"] = bool(pc.intervals)
+    try:
+        return _run_pass(st, pc, heads_spec, seed, verbose)
+    finally:
+        _pred.OPTS["pit"] = old_pit
+
+
+def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: int, verbose: bool = False):
     torch.manual_seed(int(seed))
     np.random.seed(int(seed))
     emu = VecSimulator()
@@ -287,6 +310,10 @@ def run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: i
                               method="PS-Oracle-BRPC-F" + (REFL if split_variant(pc.local_method)[1] else ""))
     for i, hs in enumerate(heads_spec):
         k = retrieval_key(hs)
+        if hs.pick not in ("dist", "random"):
+            raise ValueError(f"head {hs.name!r}: pick={hs.pick!r}")
+        if hs.rng_index is not None:
+            i = int(hs.rng_index)        # the head's random stream; the list position by default
         if is_dependent(hs):
             # continued-recall and control heads always follow the latest R1 head with the same retrieval settings
             lead = leaders.get(k)
@@ -547,6 +574,12 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                 ents_sel = ents[inQ][keep]
                 qsel = q[keep] / q[keep].sum()
                 corr_w = float(q[ent_true_reg[inQ] == cur_reg].sum())
+                if sp.pick == "random":
+                    # control: the same number of entrances and the same weights, entrances drawn at random
+                    # from all entrances available at this batch (the head's private random stream)
+                    with h.rng:
+                        perm = torch.randperm(len(ents))[: len(ents_sel)].numpy()
+                    ents_sel = ents[perm]
             else:
                 ents_sel, qsel, corr_w = ents[:0], np.zeros(0), 0.0
             auc = float("nan")
@@ -557,6 +590,12 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                                          qmax=float(qsel.max()) if qsel.size else float("nan"),
                                          auc=auc, top1_match=int(match[np.argmax(s)]), any_match=int(match.any()),
                                          top1_Dtrue=float(Dtrue[np.argmax(s)]), corr_label_w=corr_w,
+                                         # evaluation only (true regime labels): weight of the pooled entrances that
+                                         # belong to the current true regime, whether the best-scored entrance does,
+                                         # whether any available entrance does, and how many entrances are pooled
+                                         sel_corr_w=float(qsel[tr.reg_of_batch[ents_sel] == cur_reg].sum()) if ents_sel.size else 0.0,
+                                         top1_reg_ok=int(ent_true_reg[np.argmax(s)] == cur_reg),
+                                         any_reg=int((ent_true_reg == cur_reg).any()), n_sel=int(ents_sel.size),
                                          reg=int(cur_reg), pred_type=seg["pred_type"],
                                          seg_true_start=int(seg["tau"]), revisit=int(seg["revisit"])))
             h.last_q = (ents_sel, qsel)

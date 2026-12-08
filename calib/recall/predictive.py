@@ -25,6 +25,11 @@ from ..delta_gp import SharedFixedSupportOnlineBPCDeltaState
 from ..particle_specific_discrepancy import ParticleSpecificFixedSupportOnlineBPCDeltaState
 
 LOG2PI = math.log(2.0 * math.pi)
+# Opt-in extras, switched on per pass by the driver (PassConfig.intervals).  "pit": also compute the exact
+# marginal CDF of the mixture at every observed point, from which interval coverage is read.  Off: nothing
+# below changes and no column is added.
+OPTS = {"pit": False}
+Z90, Z50 = 1.6448536269514722, 0.6744897501960817      # standard normal quantiles for central 90% / 50%
 
 
 class VecSimulator(Emulator):
@@ -183,9 +188,13 @@ def _norm_cdf(z):
 
 def stats(fr: Frozen, Y: torch.Tensor, joint_only: bool = False) -> dict:
     """Sufficient quantities of one frozen forecast on Y: total joint log density of the exact mixture
-    (lp), the mixture's first and second moments per point (m1, m2) and its mean theta."""
+    (lp), the mixture's first and second moments per point (m1, m2) and its mean theta.  With
+    OPTS["pit"] also pit[i] = P(Y_i' <= Y_i) under the exact per-point marginal of the mixture,
+    sum_e w_e sum_p w_p Phi((Y_i - mu_ip) / sqrt(Sigma_ii))."""
     Y = Y.to(torch.float64).reshape(-1)
     N = Y.shape[0]
+    want_pit = bool(OPTS["pit"]) and not joint_only
+    pit = torch.zeros(N, dtype=torch.float64) if want_pit else None
     lwe = torch.tensor([c.log_we for c in fr.comps], dtype=torch.float64)
     lwe = lwe - torch.logsumexp(lwe, 0)
     terms = []
@@ -202,10 +211,15 @@ def stats(fr: Frozen, Y: torch.Tensor, joint_only: bool = False) -> dict:
             w = torch.exp(lw_e + c.logw[idx])
             m1 += c.mu[:, idx] @ w
             m2 += (c.mu[:, idx] ** 2) @ w + dg * w.sum()
+            if want_pit:
+                pit += _norm_cdf(r / dg.clamp_min(1e-300).sqrt()[:, None]) @ w
     lp = float(torch.logsumexp(torch.cat(terms), 0))
     if joint_only:
         return dict(lp=lp)
-    return dict(lp=lp, m1=m1, m2=m2, theta=fr.theta_mean())
+    out = dict(lp=lp, m1=m1, m2=m2, theta=fr.theta_mean())
+    if want_pit:
+        out["pit"] = pit
+    return out
 
 
 def finish(st: dict, Y: torch.Tensor, f_true: Optional[torch.Tensor] = None) -> dict:
@@ -223,6 +237,17 @@ def finish(st: dict, Y: torch.Tensor, f_true: Optional[torch.Tensor] = None) -> 
     if f_true is not None:
         out["rmse_f"] = float(torch.sqrt(((m1 - f_true.to(torch.float64).reshape(-1)) ** 2).mean()))
     out["theta_hat"] = st["theta"]
+    if st.get("pit") is not None:
+        # interval diagnostics (opt-in).  sd_pred: mean predictive sd per point (the central 90% interval of the
+        # moment-matched Gaussian is m1 +- Z90 sd).  cov90, cov50: share of points inside the exact mixture's
+        # central 90% / 50% interval (pit in [0.05, 0.95] / [0.25, 0.75]).  cov90_g, cov50_g: the same for the
+        # moment-matched Gaussian interval.
+        pit = st["pit"]
+        out["sd_pred"] = float(sd.mean())
+        out["cov90"] = float(((pit >= 0.05) & (pit <= 0.95)).double().mean())
+        out["cov50"] = float(((pit >= 0.25) & (pit <= 0.75)).double().mean())
+        out["cov90_g"] = float((zz.abs() <= Z90).double().mean())
+        out["cov50_g"] = float((zz.abs() <= Z50).double().mean())
     return out
 
 
@@ -239,10 +264,13 @@ def mix_stats(parts: List[Tuple[float, dict]]) -> dict:
     Equal to ``stats(mix([...]))`` up to floating-point rounding, without touching the components again."""
     lps = torch.tensor([math.log(max(pi, 1e-300)) + st["lp"] for pi, st in parts], dtype=torch.float64)
     tot = sum(pi for pi, _ in parts)
-    return dict(lp=float(torch.logsumexp(lps, 0)) - math.log(tot),
-                m1=sum((pi / tot) * st["m1"] for pi, st in parts),
-                m2=sum((pi / tot) * st["m2"] for pi, st in parts),
-                theta=float(sum((pi / tot) * st["theta"] for pi, st in parts)))
+    out = dict(lp=float(torch.logsumexp(lps, 0)) - math.log(tot),
+               m1=sum((pi / tot) * st["m1"] for pi, st in parts),
+               m2=sum((pi / tot) * st["m2"] for pi, st in parts),
+               theta=float(sum((pi / tot) * st["theta"] for pi, st in parts)))
+    if all(st.get("pit") is not None for _, st in parts):       # the CDF of a mixture is the mixture of the CDFs
+        out["pit"] = sum((pi / tot) * st["pit"] for pi, st in parts)
+    return out
 
 
 def log_pred(fr: Frozen, Y: torch.Tensor) -> float:
