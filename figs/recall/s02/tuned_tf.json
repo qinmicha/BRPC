@@ -1,0 +1,67 @@
+{
+ "m": 6,
+ "alpha": 0.2,
+ "pi_start": "dist",
+ "gamma": 0.5,
+ "kappa": 1.0,
+ "sigma_eps": 0.2,
+ "eps": 1.5,
+ "beta": 0.3,
+ "val_gain": 0.5626896904236464,
+ "criterion": "M1 gain, mean over tau sources",
+ "best_M0": {
+  "eps": 1.0,
+  "beta": 0.1,
+  "val_gain": 0.33408372716449597
+ },
+ "alt": [
+  {
+   "name": "e0.45",
+   "m": 6,
+   "eps": 0.45,
+   "beta": 1.0,
+   "val_gain": 0.3989374426548667,
+   "within_1se_of_best": false
+  }
+ ],
+ "tf": {
+  "q": 0.05,
+  "h": 0.02,
+  "wflat": 0.02,
+  "val_err": 0.0530994720233776,
+  "val_se": 0.0035508417074506,
+  "val_err_local": 0.0853796039431423,
+  "criterion": "mean |theta_hat - theta*| of the hard-decision fused head, all forecasts, validation seeds, cells S (batch 20) and H+gate pooled",
+  "n_streams": 120,
+  "grid": {
+   "q": [
+    0.01,
+    0.02,
+    0.05,
+    0.1
+   ],
+   "h": [
+    0.002,
+    0.005,
+    0.02,
+    0.1,
+    0.3
+   ],
+   "wflat": [
+    0.002,
+    0.005,
+    0.02,
+    0.1,
+    0.3
+   ]
+  },
+  "best_on_grid": {
+   "q": 0.05,
+   "h": 0.002,
+   "wflat": 0.002,
+   "val_err": 0.05128963443437904,
+   "val_se": 0.003218133769612802
+  },
+  "rule": "largest reset hazard and flat weight whose validation error is within one standard error of the best on the grid (the criterion is flat below 0.02); q at the grid optimum"
+ }
+}

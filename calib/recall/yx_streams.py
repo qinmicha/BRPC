@@ -33,8 +33,18 @@ def _phi2_of_theta():
 
 
 def make_yx_stream(env: str, seed: int, bs: int = 20, L: int = 120, mag: float = 2.0,
-                   total_T: int = 600, drift: float = 0.009, jump: float = 0.28, theta_noise_sd: float = 0.015) -> Stream:
-    if env == "sudden":
+                   total_T: int = 600, drift: float = 0.009, jump: float = 0.28, theta_noise_sd: float = 0.015,
+                   cycles: int = 5) -> Stream:
+    if env == "sudden_cyc":
+        # the four regimes of the sudden grid, recurring in the order 1, 2, 3, 4, 1, ... (same generator class)
+        from calib.run_synthetic_suddenCmp import SuddenChangeDataStream, build_phi_segments_centered
+        if L % bs:
+            raise ValueError("L must be divisible by bs")
+        nseg = 4 * int(cycles)
+        base = build_phi_segments_centered(delta=mag, center=7.5)
+        src = SuddenChangeDataStream(total_T=nseg * L, batch_size=bs, noise_sd=NOISE_SD, cp_times=[k * L for k in range(1, nseg)],
+                                     phi_segments=[base[k % 4] for k in range(nseg)], seed=seed)
+    elif env == "sudden":
         from calib.run_synthetic_suddenCmp import SuddenChangeDataStream, build_phi_segments_centered
         if L % bs:
             raise ValueError("L must be divisible by bs")
@@ -58,15 +68,16 @@ def make_yx_stream(env: str, seed: int, bs: int = 20, L: int = 120, mag: float =
             th_cache[phi] = theta_star(phi)
         x = X.numpy().astype(np.float64).reshape(-1)
         batches.append(dict(x=x, y=Y.numpy().astype(np.float64).reshape(-1), f=eta(x, phi), seg=int(src.seg_history[-1]),
-                            reg=int(src.seg_history[-1]), phase=0, phi=phi, th=th_cache[phi], N=len(x), lo=0.0, hi=1.0))
+                            reg=int(src.seg_history[-1]) % (4 if env == "sudden_cyc" else 10 ** 9), phase=0, phi=phi, th=th_cache[phi], N=len(x), lo=0.0, hi=1.0))
     segments, regs = [], []
     n_seg = batches[-1]["seg"] + 1
     for k in range(n_seg):
         idx = [t for t, b in enumerate(batches) if b["seg"] == k]
         for j, t in enumerate(idx):
             batches[t]["n_in_seg"] = j + 1
-        segments.append(dict(reg=k, s0=0, len=len(idx), tau=idx[0], pred_type="none" if k == 0 else "uniform",
-                             prev_reg=k - 1, revisit=False, struct_hit=False))
+        rk = batches[idx[0]]["reg"]
+        segments.append(dict(reg=rk, s0=0, len=len(idx), tau=idx[0], pred_type="none" if k == 0 else "uniform",
+                             prev_reg=batches[idx[0] - 1]["reg"] if k else -1, revisit=bool(k > rk), struct_hit=False))
         a2 = float(np.mean([batches[t]["phi"][1] for t in idx]))
         regs.append(Regime(a1=batches[idx[0]]["phi"][0], b0=a2, b1=a2, a3=batches[idx[0]]["phi"][2]))
     mc = [np.mean([eta(GRID, b["phi"]) for b in batches if b["seg"] == k], axis=0) for k in range(n_seg)]

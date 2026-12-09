@@ -3524,9 +3524,10 @@ of theta (1201 points on [0, 3]) that uses the observed batches only:
 
 With a gated local method (`-Gate`) a batch that does not cover [0, 1] has l_t = 1. The recalled learner of a
 `th_fuse` head takes its theta particles as draws from p_t (`RecalledLearner.from_fused`) and borrows the discrepancy
-exactly as `borrow="delta"` does; its step only updates the discrepancy. After the search phase the particle weights
-move by log p_t - log p_{t-1}, with resampling and a 0.01 jitter when the effective sample size falls below half
-(`RecalledLearner.fuse_reweight`). `th_fuse="flat"` is the control: same estimator, same borrowed discrepancy, flat
+exactly as `borrow="delta"` does; its step only updates the discrepancy. After the search phase the theta particles are
+replaced at every batch by a sample of p_t, assigned by rank so that each particle keeps its discrepancy
+(`RecalledLearner.fuse_move`; the pilot `p2t` in `figs/recall/s02/theta` still used a reweighting of the particles by
+log p_t - log p_{t-1}, which loses the posterior when it leaves the particles' support). `th_fuse="flat"` is the control: same estimator, same borrowed discrepancy, flat
 prior (no theta from history). Retrieval column `tf_err` = |mean of p_t - theta*_t| (evaluation only).
 
 **Runner profile `p2t`** (5 test seeds x 4 settings x 2 phase modes x 3 tau sources = 120 jobs, about 35 min on 8
@@ -3541,3 +3542,32 @@ design H with the plain and the gated local learner. Heads at the strict thresho
 `summarize_theta` writes `summary/theta_tables.md`: theta error levels per setting, paired differences (tf - PS,
 tf - tfflat, tf - both, tfflat - PS, ...) for theta error, rmse_f and ls_joint on the subsets rev, rev3, revdet3
 (revisit and n_det 2-4) and all, and theta error by tau source.
+
+**Fused theta, official runs (2026-12-09).** `HeadSpec.tf_h` = reset hazard of the grid filter (default 0.1 as in
+the pilot). Settings tuned on the validation seeds 1000-1009 without re-running learners:
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2tv --workers 8 --tuned figs/recall/s02/tuned.json --out_dir figs/recall/s02/theta_val
+    conda run -n BRPC python -m calib.recall.tune_theta_fuse --dir figs/recall/s02/theta_val --tuned figs/recall/s02/tuned.json --out figs/recall/s02/tuned_tf.json [--q ... --h ... --w ...]
+
+`p2tv` runs the baseline only (design S with batch 20, design H with the gated learner; 120 jobs, 5 min).
+`tune_theta_fuse` regenerates each stream, repeats the strict head's search with the stored restart times and runs
+the grid filter for every (q, h, wflat); criterion = mean |theta_hat - theta*| of the hard-decision fused head over
+all forecasts (local estimate where the head holds no recalled learner), per seed, then over seeds. Checked against
+the real head on a pilot stream (mean difference 1e-4 under full coverage). Result in `figs/recall/s02/tuned_tf.json`
+(key `tf`) and `tuned_tf.grid.csv`: q = 0.05, h = 0.02, wflat = 0.02. The criterion is flat below 0.02 in h and
+wflat (grid optimum q 0.05, h 0.002, wflat 0.002, 0.0513 against 0.0531, one standard error 0.003); the largest
+values within one standard error were taken.
+
+Profiles (heads `:off`, `:e0.45[:M1]`, `:e0.45:tf[:M1]`, `:e0.45:tfflat[:M1]`, fused settings from `tuned["tf"]`):
+`p2tfS` = 30 test seeds, design S, batch 20 (180 jobs); `p2tfH` = 30 test seeds, design H, gated local learner (180
+jobs); `yxc` = cyclic version of the repository's sudden environment (`yx_streams`, env `sudden_cyc`: the four a2
+values recur in the order 1, 2, 3, 4 for 5 cycles; L in {120, 200}, a2 jump in {1, 2, 3}, batch 20, 5 seeds, 90 jobs).
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2tfS --workers 8 --tuned figs/recall/s02/tuned_tf.json --out_dir figs/recall/s02/tf_S
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2tfH --workers 8 --tuned figs/recall/s02/tuned_tf.json --out_dir figs/recall/s02/tf_H
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile yxc   --workers 8 --tuned figs/recall/s02/tuned_tf.json --out_dir figs/recall/s02/yxc
+    conda run -n BRPC python -m calib.recall.summarize_tf --S figs/recall/s02/tf_S --H figs/recall/s02/tf_H --Hplain figs/recall/s02/step2b --yxc figs/recall/s02/yxc --out figs/recall/s02/tf_summary
+
+`summarize_tf` writes `tf_tables.md`: per cell the levels and paired differences (tf - PS, tf - tfflat, tf - both,
+tfflat - PS, M1 versions; for the mixed cell also against the ungated baseline of the same streams from `step2b`)
+of theta error, rmse_f, ls_joint and cov90 on the subsets all, rev, rev3, revdet3, and theta error by tau source.

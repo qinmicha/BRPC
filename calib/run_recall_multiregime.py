@@ -105,6 +105,24 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
         H.append(HeadSpec(f"{base}:e0.45:thonly:M1", rng_index=P2W_THONLY_POS + 1, borrow="theta", **mk, **ks))
         H.append(HeadSpec(f"{base}:e0.45:donly:M1", rng_index=P2W_THONLY_POS + 3, borrow="delta", **mk, **ks))
         return H
+    if profile == "p2tv":
+        return [HeadSpec(f"{base}{GATE if local.endswith(GATE) else ''}:off", disabled=True)]
+    if profile in ("p2tfS", "p2tfH", "yxc"):
+        # official fused-theta runs: baseline, the method before (theta + delta pooled), fused theta with the settings
+        # tuned on validation seeds (tuned["tf"]: q, h, wflat) and its flat-prior control; hard decision and M1
+        if local.endswith(GATE):
+            base = base + GATE
+        mk = dict(mix="M1", alpha=tuned.get("alpha", 0.05), pi_start=tuned.get("pi_start", "half"))
+        alt = [a for a in tuned.get("alt", []) if a["name"] == "e0.45"][0]
+        pos = 10 + 5 * [a["name"] for a in tuned["alt"]].index("e0.45")
+        ks = dict(eps=alt["eps"], beta=alt["beta"], m=alt["m"])
+        tf = tuned["tf"]
+        tk = dict(tf_q=float(tf["q"]), tf_h=float(tf["h"]), tf_wflat=float(tf["wflat"]))
+        H.append(HeadSpec(f"{base}:off", disabled=True))
+        for tag, extra, ri in (("", {}, pos), (":tf", dict(th_fuse="hist", **tk), 40), (":tfflat", dict(th_fuse="flat", **tk), 42)):
+            H.append(HeadSpec(f"{base}:e0.45{tag}", rng_index=ri, **extra, **ks))
+            H.append(HeadSpec(f"{base}:e0.45{tag}:M1", rng_index=ri + 1, **extra, **mk, **ks))
+        return H
     if profile == "p2t":
         # theta pilot: strict threshold; borrow both (the method so far), delta only (theta = local particle filter),
         # fused theta with history (":tf") and its control with a flat prior (":tfflat"); hard decision and M1
@@ -368,6 +386,25 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
                 for jump in YX_JUMP:
                     add(seed, "na", "YX", 0.2, ts, PS_LOCAL[ts], True, K=3, nseg=3, intervals=True,
                         env="mixed", bs=20, total_T=600, drift=0.009, jump=jump)
+    elif profile in ("p2tv", "p2tfS", "p2tfH"):
+        # p2tv: baseline only on the validation seeds, full coverage (S, batch 20) and mixed coverage with the gate
+        #       (input of calib.recall.tune_theta_fuse);  p2tfS / p2tfH: the official runs on the 30 test seeds
+        sig = tuned.get("sigma_eps", 0.05)
+        cells = dict(p2tv=(("S", ""), ("H", GATE)), p2tfS=(("S", ""),), p2tfH=(("H", GATE),))[profile]
+        for seed in (seeds_override or (VAL_SEEDS if profile == "p2tv" else TEST_SEEDS)):
+            for design, g in cells:
+                for phase in ("reset", "random"):
+                    for ts in ("oracle", "wcusum", "bocpd"):
+                        add(seed, phase, design, sig, ts, PS_LOCAL[ts] + g, True, intervals=True)
+    elif profile == "yxc":
+        # cyclic version of the repository's sudden environment: the four a2 values of the sudden grid recur in the
+        # order 1, 2, 3, 4, 1, ... for YXC_CYCLES cycles; batches as in the original (size 20, whole of [0, 1])
+        for ts in ("oracle", "wcusum", "bocpd"):
+            for seed in (seeds_override or TEST_SEEDS[:5]):
+                for L in (120, 200):
+                    for mag in (1.0, 2.0, 3.0):
+                        add(seed, "na", "YX", 0.2, ts, PS_LOCAL[ts], True, K=4, nseg=4 * YXC_CYCLES, intervals=True,
+                            env="sudden_cyc", bs=20, L=L, mag=mag, cycles=YXC_CYCLES)
     elif profile == "p2t":
         # theta pilot: full coverage with batch size 20 and 6 (design S), mixed coverage (design H) without and
         # with the gate; 5 test seeds
@@ -459,6 +496,7 @@ YX_L = (80, 120, 200)                    # profile yx: segment lengths of the re
 YX_MAG = (0.5, 1.0, 2.0, 3.0, 5.0)       # profile yx: a2 jump sizes of the sudden grid
 YX_JUMP = (0.28, 0.38)                   # profile yx: jump scales of the mixed setting
 YX_MIXED_SEEDS = (101, 202, 303, 404, 505)   # the seeds of run_synthetic_mixed_thetaCmp
+YXC_CYCLES = 5                           # profile yxc: number of cycles through the four regimes
 DRIFT_RATE = 2.5      # profile p2s2d: a2 shift of every regime per 1000 batches of global time
 
 
@@ -468,6 +506,8 @@ def job_key(j: Dict) -> str:
         drift += f"_lam{j['lam']:g}"
     if j.get("sbs"):                                              # design S with another batch size
         drift += f"_bs{j['sbs']}"
+    if j.get("env") == "sudden_cyc":
+        drift += f"_suddencyc{j['cycles']}_bs{j['bs']}_L{j['L']}_mag{j['mag']:g}"
     if j.get("env") == "sudden":
         drift += f"_sudden_bs{j['bs']}_L{j['L']}_mag{j['mag']:g}"
     elif j.get("env") == "mixed":
@@ -541,7 +581,7 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
         try:
             if j.get("env"):
                 from calib.recall.yx_streams import make_yx_stream
-                st = make_yx_stream(j["env"], j["seed"], **{k: j[k] for k in ("bs", "L", "mag", "total_T", "drift", "jump") if k in j})
+                st = make_yx_stream(j["env"], j["seed"], **{k: j[k] for k in ("bs", "L", "mag", "total_T", "drift", "jump", "cycles") if k in j})
             else:
               st = make_stream(j["seed"], MRConfig(K=j["K"], rho_s=j["rho_s"], phase_mode=j["phase"], design=j["design"],
                                                    n_segments=j["n_segments"], drift=float(j.get("drift", 0.0)),
@@ -558,7 +598,7 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
         if j.get("sbs"):
             fac["sbs"] = j["sbs"]
         if j.get("env"):
-            fac.update({k: j[k] for k in ("env", "bs", "L", "mag", "total_T", "jump") if k in j})
+            fac.update({k: j[k] for k in ("env", "bs", "L", "mag", "total_T", "jump", "cycles") if k in j})
         if j.get("drift"):
             fac["drift"] = j["drift"]
         if j.get("lam") is not None:
@@ -596,7 +636,8 @@ _LATER_HEAD_FIELDS = [dict(cont="R1", spawn="label", k_e=3, ctrl="none"),      #
                       dict(widen=1.0, vague="none", vague_head="", pi_vague=0.5),   # pilot: widened / vague component
                       dict(borrow="both"),                                      # pilot: theta x delta ablation
                       dict(pf_gate="none"),                                     # follow-up: gated theta reweighting
-                      dict(th_fuse="none", tf_q=0.02, tf_wflat=0.1)]          # theta pilot: fused theta
+                      dict(th_fuse="none", tf_q=0.02, tf_wflat=0.1),
+                      dict(tf_h=0.1)]          # theta pilot: fused theta
 
 
 def _head_sig(h) -> Dict:

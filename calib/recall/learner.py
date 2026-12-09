@@ -299,20 +299,16 @@ class RecalledLearner:
         ck.logw = torch.full((P,), -math.log(P), dtype=F64)
         return cls._delta_only(cks, entrances, q, pf_cfg, emulator, kw, ck)
 
-    def fuse_reweight(self, dlogw: torch.Tensor, jitter: float = 0.01) -> None:
-        """Opt-in (HeadSpec.th_fuse): move the theta weights by the log ratio of the new to the old fused posterior;
-        when the effective sample size drops below half, resample (the discrepancy follows its particle) and jitter."""
+    def fuse_move(self, draws: torch.Tensor) -> None:
+        """Opt-in (HeadSpec.th_fuse), after the search phase: the theta particles become ``draws`` (a sample of the new
+        fused posterior), assigned by rank, so the particle with the k-th smallest theta gets the k-th smallest draw
+        and keeps its discrepancy (a deterministic move; weights stay equal).  The next step only updates the
+        discrepancy."""
         ps = self.pf.particles
-        lw = ps.logw.to(F64) + dlogw.to(F64)
-        lw = lw - torch.logsumexp(lw, 0)
-        ps.logw = lw
-        w = torch.exp(lw)
-        M = w.numel()
-        if float(1.0 / (w * w).sum()) < 0.5 * M:
-            anc = systematic(w, M)
-            ps.theta = ps.theta[anc] + jitter * torch.randn(M, 1, dtype=ps.theta.dtype)
-            ps.logw = torch.full((M,), -math.log(M), dtype=F64)
-            self.delta_state.resample(anc)
+        order = torch.argsort(ps.theta[:, 0])
+        th = ps.theta.clone()
+        th[order, 0] = torch.sort(draws.reshape(-1)).values.to(th.dtype)
+        ps.theta = th
         self.skip_pf_once = True
 
     def step(self, X, Y, emulator, rho: float, sigma_eps: float) -> dict:

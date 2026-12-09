@@ -123,6 +123,7 @@ class HeadSpec:
                                 #         (no theta from history)
     tf_q: float = 0.02          # th_fuse: random-walk sd per batch of the grid filter
     tf_wflat: float = 0.1       # th_fuse="hist": weight of the flat component in the prior
+    tf_h: float = 0.1           # th_fuse: reset hazard of the grid filter's transition
 
 
 def window_offsets(window: str, n: int, m: int) -> List[int]:
@@ -167,7 +168,7 @@ def retrieval_key(sp: HeadSpec) -> tuple:
     """Everything that determines the search and the recalled learner (not the mixing rule)."""
     return (sp.eps, sp.beta, sp.m, sp.window, sp.prior, sp.gamma, sp.kappa, sp.init, sp.max_ent, sp.q_floor, sp.disabled,
             sp.pool_w, sp.pick) + ((sp.borrow,) if sp.borrow != "both" else ()) + \
-        (("th_fuse", sp.th_fuse, sp.tf_q, sp.tf_wflat) if sp.th_fuse != "none" else ()) +         (("pf_gate", sp.pf_gate) if sp.pf_gate != "none" else ())
+        (("th_fuse", sp.th_fuse, sp.tf_q, sp.tf_wflat) + ((sp.tf_h,) if sp.tf_h != 0.1 else ()) if sp.th_fuse != "none" else ()) +         (("pf_gate", sp.pf_gate) if sp.pf_gate != "none" else ())
 
 
 def quarter_mask(x) -> int:
@@ -364,8 +365,9 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
     if tf_specs:
         from .theta_fuse import ThetaFuser
         for sp in tf_specs:
-            if sp.tf_q not in tr.fusers:
-                tr.fusers[sp.tf_q] = ThetaFuser(pc.sigma_eps, q=sp.tf_q, gate=getattr(cfg.pf, "theta_gate_x", None) is not None)
+            if (sp.tf_q, sp.tf_h) not in tr.fusers:
+                tr.fusers[(sp.tf_q, sp.tf_h)] = ThetaFuser(pc.sigma_eps, q=sp.tf_q, hazard=sp.tf_h,
+                                                           gate=getattr(cfg.pf, "theta_gate_x", None) is not None)
     archive: List[Checkpoint] = []
     heads: List[Head] = []
     leaders: Dict[tuple, Head] = {}
@@ -789,7 +791,7 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
             with h.rng:
                 first = h.learner is None
                 if sp.th_fuse != "none":
-                    fu = tr.fusers[sp.tf_q]
+                    fu = tr.fusers[(sp.tf_q, sp.tf_h)]
                     h.tf_p = fu.posterior(tr.tau, t, ents_sel, qsel, flat_only=(sp.th_fuse == "flat"), w_flat=sp.tf_wflat)
                     h.learner = RecalledLearner.from_fused(cks, [int(a) for a in ents_sel], qsel.tolist(),
                                                            fu.sample(h.tf_p, pc.num_particles), cal.cfg.pf, emu, kw)
@@ -822,10 +824,9 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
     if h.learner is not None:
         with h.rng:
             if sp.th_fuse != "none" and h.tf_p is not None:
-                fu = tr.fusers[sp.tf_q]
+                fu = tr.fusers[(sp.tf_q, sp.tf_h)]
                 p_new = fu.advance(h.tf_p, t)
-                th_now = h.learner.pf.particles.theta
-                h.learner.fuse_reweight(fu.log_density(p_new, th_now) - fu.log_density(h.tf_p, th_now))
+                h.learner.fuse_move(fu.sample(p_new, pc.num_particles))
                 h.tf_p = p_new
             if pf_gate_skip(sp, tr, t, X):
                 h.learner.skip_pf_once = True
