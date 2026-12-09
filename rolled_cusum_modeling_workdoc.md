@@ -3471,3 +3471,26 @@ detections.
 `summarize_followup --gateps <folder>` (needs `--gate`) adds Part E: methods of the gated pass get the prefix `G/`
 (`summarize_s2.parse_method` now knows the variant `gate`); levels, `G/PS - PS`, recall heads against `G/PS` (the 2 x 2
 on top of the gated baseline, M1 and hard decision), and the x coverage tables of the gated pass.
+
+**Recall heads on the repository's own environments: runner profile `yx` (2026-12-08)** (opt-in; no existing profile or
+method changes, checked: a `p2gb` job reproduces its stored result exactly). `calib/recall/yx_streams.py`
+(`make_yx_stream`) draws a stream with the repository's generator classes, unchanged, and wraps it for the recall
+driver: `sudden` = `SuddenChangeDataStream` with `build_phi_segments_centered(mag)` (4 segments of `L` observations,
+a1 = a3 = 5, a2 = 7.5 + (-1.5, -0.5, 0.5, 1.5) * mag, strictly increasing), `mixed` = `MixedThetaDataStream`
+(600 observations, 3 segments, drift 0.009, jump scale 0.28 / 0.38). In both every batch has a fixed size (20 here)
+and is stratified on the whole of [0, 1], noise sd 0.2; no regime recurs, so every segment gets its own label and the
+revisit subsets are empty. `theta_star` is the full-interval L2 projection.
+
+Profile `yx`: sudden grid L in {80, 120, 200} x mag in {0.5, 1, 2, 3, 5}, seeds 0-4; mixed with the two jump scales,
+seeds 101, 202, 303, 404, 505; three tau sources each (255 jobs, well under a minute on 8 workers); sigma_eps 0.2,
+plain `PS-*-BRPC-F` local learner (no gate), `intervals=True`. Heads: `:off`, tuned threshold (hard decision and
+`:M1`), `:e0.45[:M1]`, `:nomatch:M1`, `:e0.45:thonly:M1`, `:e0.45:donly:M1`. Job options `env`, `bs`, `L`, `mag`,
+`total_T`, `drift`, `jump` are stored only for these jobs and appear in the file names.
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile yx --workers 8 --tuned figs/recall/s02/tuned.json --out_dir figs/recall/s02/yx
+    conda run -n BRPC python -m calib.recall.summarize_yx --dir figs/recall/s02/yx
+
+`summarize_yx` writes `summary/yx_tables.md`: head minus PS (per seed the mean over the tau sources, 95% t interval
+over 5 seeds) on the subsets all, chg (n_true = 1), first3 (n_true 2-4), det3 (n_det 2-4), late (n_true >= 5), pooled
+and by jump size, segment length and tau source, plus the share of forecasts with recall on. With L = 80 a segment
+has 4 batches, fewer than m = 6, and no head ever borrows.

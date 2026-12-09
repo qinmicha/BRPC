@@ -86,6 +86,25 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
             H.append(HeadSpec(f"{base}{tag}:rand", pick="random", **k))
             H.append(HeadSpec(f"{base}{tag}:rand:M1", pick="random", **mk, **k))
         return H
+    if profile == "yx":
+        # The repository's own environments (calib/recall/yx_streams.py), no gate.  Tuned and strict threshold (hard
+        # decision and M1 mixture), the history pool without matching, and the theta x delta split at the strict
+        # threshold; random streams as in p2s2b / p2w.
+        mk = dict(mix="M1", alpha=tuned.get("alpha", 0.05), pi_start=tuned.get("pi_start", "half"))
+        kt = dict(eps=tuned["eps"], beta=tuned["beta"], m=tuned["m"])
+        kn = dict(eps=1e6, beta=0.0, m=tuned["m"], max_ent=10 ** 6)
+        alt = [a for a in tuned.get("alt", []) if a["name"] == "e0.45"][0]
+        pos = 10 + 5 * [a["name"] for a in tuned["alt"]].index("e0.45")
+        ks = dict(eps=alt["eps"], beta=alt["beta"], m=alt["m"])
+        H.append(HeadSpec(f"{base}:off", disabled=True))
+        H.append(HeadSpec(base, rng_index=1, **kt))
+        H.append(HeadSpec(f"{base}:M1", rng_index=2, **mk, **kt))
+        H.append(HeadSpec(f"{base}:e0.45", rng_index=pos, **ks))
+        H.append(HeadSpec(f"{base}:e0.45:M1", rng_index=pos + 1, **mk, **ks))
+        H.append(HeadSpec(f"{base}:nomatch:M1", rng_index=2, **mk, **kn))
+        H.append(HeadSpec(f"{base}:e0.45:thonly:M1", rng_index=P2W_THONLY_POS + 1, borrow="theta", **mk, **ks))
+        H.append(HeadSpec(f"{base}:e0.45:donly:M1", rng_index=P2W_THONLY_POS + 3, borrow="delta", **mk, **ks))
+        return H
     if profile == "p2gb":
         # Control for p2g: the gate is part of the particle filter of EVERY learner of the pass (local method name
         # with the suffix "-Gate", PFConfig.theta_gate_x), so the baseline of this pass is a gated restart learner.
@@ -320,6 +339,18 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
             for phase in ("reset", "random"):
                 for ts in ("oracle", "wcusum", "bocpd"):
                     add(seed, phase, "H", sig, ts, PS_LOCAL[ts], True, intervals=True)
+    elif profile == "yx":
+        # the repository's sudden grid (batch size 20) and mixed setting, 5 seeds each, sigma_eps 0.2, no gate
+        for ts in ("oracle", "wcusum", "bocpd"):
+            for seed in (seeds_override or TEST_SEEDS[:5]):
+                for L in YX_L:
+                    for mag in YX_MAG:
+                        add(seed, "na", "YX", 0.2, ts, PS_LOCAL[ts], True, K=4, nseg=4, intervals=True,
+                            env="sudden", bs=20, L=L, mag=mag)
+            for seed in (seeds_override or YX_MIXED_SEEDS):
+                for jump in YX_JUMP:
+                    add(seed, "na", "YX", 0.2, ts, PS_LOCAL[ts], True, K=3, nseg=3, intervals=True,
+                        env="mixed", bs=20, total_T=600, drift=0.009, jump=jump)
     elif profile == "p2gb":
         sig = tuned.get("sigma_eps", 0.05)
         for seed in (seeds_override or TEST_SEEDS[:5]):
@@ -387,6 +418,10 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
 WIDE_GRID = (1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2.0, 2.5)    # profile p2w: factors of the widened baseline
 VAGUE_GRID = (1.5, 2.0, 3.0)                            # profile p2w: factors of the wide mixture component
 P2W_THONLY_POS = 1 + len(WIDE_GRID) + len(VAGUE_GRID) + 4 + len(VAGUE_GRID) + 1   # list position of ":e0.45:thonly" in p2w (20)
+YX_L = (80, 120, 200)                    # profile yx: segment lengths of the repository's sudden grid (observations)
+YX_MAG = (0.5, 1.0, 2.0, 3.0, 5.0)       # profile yx: a2 jump sizes of the sudden grid
+YX_JUMP = (0.28, 0.38)                   # profile yx: jump scales of the mixed setting
+YX_MIXED_SEEDS = (101, 202, 303, 404, 505)   # the seeds of run_synthetic_mixed_thetaCmp
 DRIFT_RATE = 2.5      # profile p2s2d: a2 shift of every regime per 1000 batches of global time
 
 
@@ -394,6 +429,10 @@ def job_key(j: Dict) -> str:
     drift = f"_drift{j['drift']}" if j.get("drift") else ""      # only streams with drift carry it in the name
     if j.get("lam") is not None:                                  # only jobs run with --lam carry it in the name
         drift += f"_lam{j['lam']:g}"
+    if j.get("env") == "sudden":
+        drift += f"_sudden_bs{j['bs']}_L{j['L']}_mag{j['mag']:g}"
+    elif j.get("env") == "mixed":
+        drift += f"_mixed_bs{j['bs']}_T{j['total_T']}_dr{j['drift']:g}_jump{j['jump']:g}"
     return (f"s{j['seed']}_{j['phase']}_{j['design']}_sig{j['sigma_eps']}_K{j['K']}_rho{j['rho_s']}_"
             f"{j['tau_source']}_d{j['delay']}{drift}_{j['local']}")
 
@@ -461,9 +500,13 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
         old = sys.stdout
         sys.stdout = devnull      # repository code prints a lot
         try:
-            st = make_stream(j["seed"], MRConfig(K=j["K"], rho_s=j["rho_s"], phase_mode=j["phase"], design=j["design"],
-                                                 n_segments=j["n_segments"], drift=float(j.get("drift", 0.0)),
-                                                 lam=float(j["lam"]) if j.get("lam") is not None else 1.0))
+            if j.get("env"):
+                from calib.recall.yx_streams import make_yx_stream
+                st = make_yx_stream(j["env"], j["seed"], **{k: j[k] for k in ("bs", "L", "mag", "total_T", "drift", "jump") if k in j})
+            else:
+              st = make_stream(j["seed"], MRConfig(K=j["K"], rho_s=j["rho_s"], phase_mode=j["phase"], design=j["design"],
+                                                   n_segments=j["n_segments"], drift=float(j.get("drift", 0.0)),
+                                                   lam=float(j["lam"]) if j.get("lam") is not None else 1.0))
             tau_src = j["tau_source"] if j["delay"] == 0 else f"delayed{j['delay']}"
             pc = PassConfig(local_method=j["local"], sigma_eps=j["sigma_eps"], tau_source=tau_src, delay=j["delay"],
                             share_learners=bool(j.get("share_learners", True)), intervals=bool(j.get("intervals", False)))
@@ -472,6 +515,8 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
             sys.stdout = old
             devnull.close()
         fac = dict(phase=j["phase"], design=j["design"], rho_s=j["rho_s"], K=j["K"], delay=j["delay"])
+        if j.get("env"):
+            fac.update({k: j[k] for k in ("env", "bs", "L", "mag", "total_T", "jump") if k in j})
         if j.get("drift"):
             fac["drift"] = j["drift"]
         if j.get("lam") is not None:
