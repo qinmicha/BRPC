@@ -1,0 +1,131 @@
+# Fused θ recall 实验检查指南
+
+写给 Astra。目的是让你能独立检查 fused θ recall 的实验设计、代码和结果。所有内容在本地 branch `recall-experiments` 上，最新 commit 是 `402d832`（之后只加了这份文档）。论文的 Experiments section 在 `docs/paper/soft_recall_brpc.tex`，由另一条工作线在写。
+
+## 1. 一句话结论和它依赖什么
+
+在五个 cell 的 30 个 test seeds 上，fused θ recall（M1 版本）的 θ error 都显著低于 restart baseline，paired 95% t-CI 都不含 0。history 的 θ 的净贡献（fused − flat control）在 batch 小或者 mixed coverage 加 gate 时最大，在全区间 bs 20 和 mixed 不加 gate 时很小。
+
+| cell | baseline | fused θ (M1) | fused − baseline | fused − flat control |
+|---|---|---|---|---|
+| 全区间 bs 6 | 0.171 | 0.103 | −0.068 [−0.075, −0.060] | −0.025 [−0.028, −0.022] |
+| 全区间 bs 10 | 0.081 | 0.057 | −0.024 [−0.030, −0.018] | −0.011 [−0.014, −0.009] |
+| 全区间 bs 20 | 0.051 | 0.040 | −0.011 [−0.016, −0.006] | −0.004 [−0.005, −0.002] |
+| mixed 不加 gate | 0.209 | 0.167 | −0.042 [−0.047, −0.037] | −0.004 [−0.005, −0.003] |
+| mixed + gate | 0.114 | 0.074 | −0.040 [−0.046, −0.033] | −0.032 [−0.036, −0.028] |
+
+完整表格在 `figs/recall/s02/tf_summary/tf_cells.md`（五个 cell 并排）和 `tf_tables.md`（含 cyclic sudden）。
+
+## 2. Setup
+
+**环境（MultiRegime，`calib/recall/multiregime.py`）。** K = 10 个 regime，80 个 segment，每段 8 到 20 个 batch，ρ_s = 0.25。simulator 是 y_sim = sin(5θx) + 5x，真实系统 η = a1·x·cos(a2·x) + a3·x，noise sd 0.2。θ* 是 [0,1] 上的 L2 projection。regime 在 segment 内随 phase 漂移。每个 seed 有 6 条 stream：phase 模式（reset、random）× τ source（oracle、wCUSUM、BOCPD）。
+
+**五个 cell。**
+
+| cell | design | batch | local learner | 结果目录 | profile |
+|---|---|---|---|---|---|
+| 全区间 bs 6 | S：每个 batch 在 [0,1] 上 stratified | 6 | PS-BRPC-F | `tf_S6` | `p2tfS6` |
+| 全区间 bs 10 | S | 10 | PS-BRPC-F | `tf_S10` | `p2tfS10` |
+| 全区间 bs 20 | S | 20 | PS-BRPC-F | `tf_S` | `p2tfS` |
+| mixed 不加 gate | H：batch size 取自 {6,10,20,40}，一半 batch 只落在 [c, c+0.5] | 混合 | PS-BRPC-F | `tf_Hn` | `p2tfHn` |
+| mixed + gate | H | 混合 | PS-BRPC-F-Gate | `tf_H` | `p2tfH` |
+
+结果目录都在 `figs/recall/s02/` 下。
+
+**Cyclic sudden（`calib/recall/yx_streams.py`，env `sudden_cyc`，profile `yxc`，目录 `yxc`）。** 用 Yang Xu 原来的 `SuddenChangeDataStream`，只改一处：原版 4 个 a2 值单调递增不重复，这里让它们按 1、2、3、4 的顺序循环 5 轮，共 20 段。batch size 20，覆盖 [0,1]。段长 L ∈ {120, 200} 个观测，a2 jump ∈ {1, 2, 3}，5 个 seed，3 种 τ source，共 90 条 stream。
+
+**Gate（`PFConfig.theta_gate_x`，local 后缀 `-Gate`）。** 一个 batch 的 x 没有落到 [0,1] 的全部四个四分之一区间时，particle filter 跳过 θ 的更新，δ 照常更新。在 design H 里恰好是那一半半区间 batch；全区间下 gate 从不触发。
+
+## 3. 比较的方法（head 名字是代码和 raw 文件里用的）
+
+| 文档里的叫法 | head 后缀 | 含义 |
+|---|---|---|
+| baseline (PS) | 以 `PS-` 开头的 method | restart baseline，每个 detected change 之后从头学 |
+| 之前的方法 (both) | `:e0.45` | 历史 checkpoint 的 θ 和 δ 一起 pool，然后正常做 particle filter |
+| flat control (tfflat) | `:e0.45:tfflat` | 和 fused θ 完全相同，只是 θ 的 prior 换成 flat。δ 照常 recall |
+| fused θ (tf) | `:e0.45:tf` | 本方法：θ 的 prior 是历史 segment 的 hindsight posterior 的加权混合 |
+| M1 版本 | 再加 `:M1` | 上面任一 recall learner 和 local learner 的 mixture（α = 0.2） |
+
+不带 `:M1` 的是 hard decision：只要找到匹配就完全用 recalled learner。主表用 M1。
+
+retrieval 都用同一个 strict head：mean curve 距离 threshold ε = 0.45，β = 1，m = 6（一段开头 6 个 batch 内搜索），最多 32 个 entrance，权重下限 1e-4。m 和 β 没有调过。
+
+**Fused θ 的公式（`calib/recall/theta_fuse.py`，class `ThetaFuser`）。** θ 在 [0,3] 的 1201 点 grid 上。
+- batch likelihood：l_t(θ) = exp(−SSE_t(θ) / (2 s_t²))，SSE 是 y 和 simulator 的残差平方和，s_t² = max(σ_ε², min_θ SSE_t / N_t)。它不经过 δ。
+- transition：(1 − h)·N(θ, q²) + h·flat。
+- 每个 segment 结束时做 forward filter 加 backward pass，得到该段每个 batch 的 hindsight posterior s_b。
+- 搜索步的 prior：(1 − w_flat)·Σ_a q_a·s_a + w_flat·flat，其中 a 是匹配到的 entrance，q_a 是 retrieval 权重。然后在当前段的 batch τ..t 上 filter。
+- 搜索阶段结束后每个 batch 推进一步。
+- gate 打开时，半区间 batch 的 l_t = 1。
+- recalled learner 的 θ particles 从 p_t 抽样（`RecalledLearner.from_fused`），δ 从历史借。搜索结束后每个 batch 把 θ particles 按 rank 换成 p_t 的新样本（`RecalledLearner.fuse_move`），每个 particle 保留自己的 δ。
+
+## 4. Metrics 和统计
+
+- `theta_err` = |posterior mean θ − θ*|，主指标。`rmse_f`、`ls_joint`（joint log score）、`cov90`（90% interval 的 coverage）是次要指标。
+- 都是 forecast 指标：对 batch t 的预测用的是 t − 1 之后的状态。
+- 子集：`all` 全部 forecast；`rev` 真实 revisit 的 segment；`rev3` revisit 段里第 2 到 4 个 batch（n_true ∈ [2,4]）；`revdet3` 同样但按 detected restart 计数。
+- 统计：每个 seed 先对它的 6 条 stream 取平均，再对 seed 做 paired difference，95% t-CI（30 seeds 时自由度 29）。脚本是 `calib/recall/summarize_tf.py` 里的 `ci` 和 `ser`。
+
+## 5. Seeds 和调参
+
+- validation seeds 1000 到 1009，test seeds 0 到 29，定义在 `calib/run_recall_multiregime.py`（`VAL_SEEDS`、`TEST_SEEDS`）。
+- 调的三个超参：random walk sd q、reset hazard h、flat 权重 w_flat。只用 validation seeds，cell 是全区间 bs 20 和 mixed + gate 合并，criterion 是 hard decision fused head 在全部 forecast 上的平均 θ error。
+- 调参脚本 `calib/recall/tune_theta_fuse.py` 不重跑 learner：它重新生成 stream，用 baseline 存下的 restart 时间重复 strict head 的搜索，再对每组 (q, h, w_flat) 跑 grid filter。和真实 head 在一条 pilot stream 上对过，全区间下 θ 的平均差 1e-4。
+- 结果在 `figs/recall/s02/tuned_tf.json` 和 `tuned_tf.grid.csv`：q = 0.05，h = 0.02，w_flat = 0.02，validation θ error 0.0531（baseline 0.0854）。
+
+## 6. 我自己做的判断（请重点看）
+
+1. **h 和 w_flat 没取 grid 最优。** grid 最优在 h = 0.002、w_flat = 0.002（0.0513），和 0.02 的差别在一个 standard error（0.003）之内。我取了这个范围内最大的值，保留对错误 recall 的保护。q 取 grid 最优 0.05。
+2. **particle 按 rank 跟随。** 5 seed pilot 里搜索结束后是用 log p_t − log p_{t−1} 给 particles reweight，posterior 移出 particle 范围时会丢失。正式实验改成按 rank 替换。所以正式结果和 pilot 的实现不同。
+3. **Cyclic sudden 的设置**（5 轮、L、jump 的取值）是我定的，不是 Yang Xu 原文里的。
+4. **gate 的判据**（四个四分之一区间都要有点）是固定的，没有调。
+
+## 7. 怎么复现
+
+环境：repo 根目录，`conda run -n BRPC python ...`（或本机的 `.venv/Scripts/python`）。8 个 worker 时每个 30 seed 的 cell 大约 48 分钟。run 可以断点续跑，已完成的 job 会跳过。
+
+```
+# 调参（约 5 分钟加 20 分钟）
+python -m calib.run_recall_multiregime --profile p2tv --workers 8 --tuned figs/recall/s02/tuned.json --out_dir figs/recall/s02/theta_val
+python -m calib.recall.tune_theta_fuse --dir figs/recall/s02/theta_val --tuned figs/recall/s02/tuned.json --out figs/recall/s02/tuned_tf.json
+python -m calib.recall.tune_theta_fuse --dir figs/recall/s02/theta_val --tuned figs/recall/s02/tuned.json --out figs/recall/s02/tuned_tf.json --q 0.05 0.1 --h 0.002 0.005 0.02 --w 0.002 0.005 0.02
+
+# 五个 cell 和 cyclic sudden
+python -m calib.run_recall_multiregime --profile p2tfS   --workers 8 --tuned figs/recall/s02/tuned_tf.json --out_dir figs/recall/s02/tf_S
+python -m calib.run_recall_multiregime --profile p2tfH   --workers 8 --tuned figs/recall/s02/tuned_tf.json --out_dir figs/recall/s02/tf_H
+python -m calib.run_recall_multiregime --profile p2tfS6  --workers 8 --tuned figs/recall/s02/tuned_tf.json --out_dir figs/recall/s02/tf_S6
+python -m calib.run_recall_multiregime --profile p2tfS10 --workers 8 --tuned figs/recall/s02/tuned_tf.json --out_dir figs/recall/s02/tf_S10
+python -m calib.run_recall_multiregime --profile p2tfHn  --workers 8 --tuned figs/recall/s02/tuned_tf.json --out_dir figs/recall/s02/tf_Hn
+python -m calib.run_recall_multiregime --profile yxc     --workers 8 --tuned figs/recall/s02/tuned_tf.json --out_dir figs/recall/s02/yxc
+
+# 表格
+python -m calib.recall.summarize_tf --S figs/recall/s02/tf_S --H figs/recall/s02/tf_H --Hplain figs/recall/s02/step2b --yxc figs/recall/s02/yxc --out figs/recall/s02/tf_summary
+python -m calib.recall.summarize_tf_cells --root figs/recall/s02 --out figs/recall/s02/tf_summary
+```
+
+注意：第二条 tune 命令会用更细的 grid 覆盖 `tuned_tf.json`，最终文件里的取值是按第 6 节第 1 点手工定的，文件里的 `rule` 和 `best_on_grid` 字段记了这一点。`figs/` 在 `.gitignore` 里，repo 里只 force-add 了 summary 表格和 tuned json；每条 stream 的 raw 文件（`raw/*.csv.gz`、`meta/*.json`）只在 Michael 的机器上。
+
+快速检查单条 stream 可以加 `--seeds 0 --limit 1`，约 2 分钟。
+
+## 8. 建议的检查
+
+1. **没有用 test seeds 调参。** 看 `tune_theta_fuse.py`：输入只有 `theta_val`（profile `p2tv` 只跑 `VAL_SEEDS`），θ* 只进 criterion。
+2. **在线性。** `ThetaFuser.posterior` 在时间 t 只用到已完成 segment 的 smoothed posterior 和当前段 τ..t 的 batch；entrance 规则是 a ≤ min(e − m + 1, τ − max(m, n))，在 `calib/recall/driver.py` 的 `Tracker.entrances`。检查没有用到未来 batch 或真实的 regime label。wCUSUM 和 BOCPD 两种 τ source 完全不用 oracle 信息。
+3. **fused − flat control 隔离的是 history 的 θ。** 两个 head 的 `HeadSpec` 只差 `th_fuse`（"hist" 对 "flat"），q、h、δ 的 recall、retrieval 都相同。看 runner 里 `p2tfS` 的 head 定义。
+4. **gate 在全区间下是 no-op。** `figs/recall/s02/covgate/summary` 里全区间加 gate 和不加 gate 的数字完全相同（5 seeds）。
+5. **旧 profile 没被改动。** 新行为都是 opt-in（`HeadSpec.th_fuse` 默认 "none"，`tf_h` 默认 0.1 且不进旧的 retrieval key）。我在每次改代码后重跑 `--profile p2gb --limit 1`，和存下的 raw 文件最大差 0。
+6. **baseline 一致。** mixed 不加 gate 的 baseline 在 `tf_Hn` 和更早的 `step2b` 里是同样的 stream，θ error 都是 0.209。
+7. **重新生成表格。** 跑第 7 节最后两条命令，和 repo 里的 `tf_cells.md`、`tf_tables.md` 应该逐字相同。
+8. **随机抽一条 stream 重跑**，和 raw 文件比较（同一 seed 下结果是确定的）。
+
+## 9. 已知的 caveats
+
+1. **flat control 也借 δ。** 所以 flat control − baseline 在 rmse_f、ls_joint、cov90 上的改善主要是 δ recall，不是 estimator。estimator 本身（flat control 相对之前的方法）在 rmse_f 上只有 −0.002 到 −0.004，实质贡献只在 θ error。
+2. **M1 版本相对之前的方法**，在全区间下 ls_joint 略差（−0.009 到 −0.019），cov90 略差（−0.008 到 −0.018）；θ error 和 rmse_f 更好。
+3. **hard decision 版本**的 θ error 更低，但全区间 bs 20 下 ls_joint 和 baseline 持平，cov90 低 0.013。
+4. **mixed + gate 下 flat control 不如之前的方法**（θ error 高 0.020）。gate 丢掉一半 batch 的 θ 信息后，flat prior 不够用。
+5. **方法开发时看过 test seeds 0 到 4。** fused θ 的 5 seed pilot（`figs/recall/s02/theta`）用的是 test seeds 0 到 4，hazard 这一项就是看了 seed 0 之后加的。超参是之后在 validation seeds 上调的。只用没碰过的 seeds 5 到 29（25 个）时，M1 的 θ error 差异是：fused − baseline −0.067、−0.025、−0.012、−0.043、−0.039，fused − flat control −0.024、−0.011、−0.003、−0.004、−0.031（按第 1 节的 cell 顺序），CI 都不含 0，结论不变。
+6. **超参只调了一轮**，grid 是 4 × 5 × 5 的子集（见 `tuned_tf.grid.csv`），m、β、ε 沿用之前的值。
+7. **Cyclic sudden 只有 5 个 seed**，history 的净贡献只有 −0.002；改善集中在 wCUSUM，BOCPD 下约为 0。这个环境下 baseline 已经能很快学准 θ。
+8. **环境是我们自己设计的 MultiRegime**，recurring regime 是它的前提。Yang Xu 原来的 sudden 和 mixed 环境没有 recurring regime，recall 在那里基本等于 baseline（`figs/recall/s02/yx/summary`）。
+9. **这些 commit 只在本地**，没有 push。
