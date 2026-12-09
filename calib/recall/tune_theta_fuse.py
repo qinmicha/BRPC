@@ -26,7 +26,7 @@ H_GRID = (0.02, 0.1, 0.3)
 W_GRID = (0.02, 0.1, 0.3)
 
 
-def fused_path(st, taus, cfgs, sp, gate: bool, G: int = 401, flat_only: bool = False):
+def fused_path(st, taus, cfgs, sp, gate: bool, G: int = 401, flat_only: bool = False, fc: str = "post"):
     """theta of the fused head after every batch (nan where it holds no recalled learner), one row per setting."""
     from calib.recall.fingerprint import FPConfig, fingerprints
     from calib.recall.multiregime import GRID_H
@@ -82,12 +82,12 @@ def fused_path(st, taus, cfgs, sp, gate: bool, G: int = 401, flat_only: bool = F
                     post[c] = fus[(q, h)].advance(post[c], t)
         for c, (q, h, w) in enumerate(cfgs):
             if post[c] is not None:
-                out[c, t] = fus[(q, h)].mean(post[c])
+                out[c, t] = fus[(q, h)].mean(fus[(q, h)].predict(post[c]) if fc == "pred" else post[c])
     return out
 
 
 def one(arg):
-    meta_path, sp, cfgs, G = arg
+    meta_path, sp, cfgs, G, fc = arg
     from calib.recall.multiregime import MRConfig, make_stream
     meta = json.loads(Path(meta_path).read_text())
     j = meta["job"]
@@ -98,7 +98,7 @@ def one(arg):
     loc = np.full(len(st.batches), np.nan)
     loc[raw.t.to_numpy()] = raw.theta_hat.to_numpy()           # forecast for batch t (state after t - 1)
     th = np.array([b["th"] for b in st.batches])
-    fz = fused_path(st, meta["detected_taus"], cfgs, sp, gate=j["local"].endswith("-Gate"), G=G)
+    fz = fused_path(st, meta["detected_taus"], cfgs, sp, gate=j["local"].endswith("-Gate"), G=G, fc=fc)
     tt = np.arange(1, len(th))
     head = np.where(np.isnan(fz[:, tt - 1]), loc[tt][None, :], fz[:, tt - 1])
     err = np.abs(head - th[tt][None, :]).mean(1)
@@ -113,6 +113,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--grid", type=int, default=401)
+    ap.add_argument("--fc", default="post", choices=("post", "pred"), help="theta of the forecast (HeadSpec.tf_fc)")
     ap.add_argument("--q", type=float, nargs="*", default=list(Q_GRID))
     ap.add_argument("--h", type=float, nargs="*", default=list(H_GRID))
     ap.add_argument("--w", type=float, nargs="*", default=list(W_GRID))
@@ -123,7 +124,7 @@ def main(argv=None):
     cfgs = list(itertools.product(a.q, a.h, a.w))
     metas = sorted(str(p) for p in (Path(a.dir) / "meta").glob("*.json"))
     with ProcessPoolExecutor(a.workers) as ex:
-        R = list(ex.map(one, [(p, sp, cfgs, a.grid) for p in metas]))
+        R = list(ex.map(one, [(p, sp, cfgs, a.grid, a.fc) for p in metas]))
     rows = [dict(seed=r["seed"], cell=r["cell"], q=q, h=h, wflat=w, err=e, loc=r["loc"]) for r in R for (q, h, w), e in zip(cfgs, r["err"])]
     d = pd.DataFrame(rows)
     ps = d.groupby(["q", "h", "wflat", "seed"])[["err", "loc"]].mean().reset_index()       # per seed: all its streams, both cells
@@ -131,7 +132,7 @@ def main(argv=None):
     bycell = d.groupby(["q", "h", "wflat", "cell"]).err.mean().unstack().reset_index()
     g = g.merge(bycell, on=["q", "h", "wflat"]).sort_values("err").reset_index(drop=True)
     best = g.iloc[0]
-    res = dict(tuned, tf=dict(q=float(best.q), h=float(best.h), wflat=float(best.wflat), val_err=float(best.err), val_se=float(best.se),
+    res = dict(tuned, tf=dict(fc=a.fc, q=float(best.q), h=float(best.h), wflat=float(best.wflat), val_err=float(best.err), val_se=float(best.se),
                               val_err_local=float(best["loc"]), criterion="mean |theta_hat - theta*| of the hard-decision fused head, all forecasts, "
                               "validation seeds, cells S (batch 20) and H+gate pooled", n_streams=len(R), grid=dict(q=a.q, h=a.h, wflat=a.w)))
     Path(a.out).write_text(json.dumps(res, indent=1))

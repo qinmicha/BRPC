@@ -117,7 +117,7 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
         pos = 10 + 5 * [a["name"] for a in tuned["alt"]].index("e0.45")
         ks = dict(eps=alt["eps"], beta=alt["beta"], m=alt["m"])
         tf = tuned["tf"]
-        tk = dict(tf_q=float(tf["q"]), tf_h=float(tf["h"]), tf_wflat=float(tf["wflat"]))
+        tk = dict(tf_q=float(tf["q"]), tf_h=float(tf["h"]), tf_wflat=float(tf["wflat"]), tf_fc=str(tf.get("fc", "post")))
         H.append(HeadSpec(f"{base}:off", disabled=True))
         for tag, extra, ri in (("", {}, pos), (":tf", dict(th_fuse="hist", **tk), 40), (":tfflat", dict(th_fuse="flat", **tk), 42)):
             H.append(HeadSpec(f"{base}:e0.45{tag}", rng_index=ri, **extra, **ks))
@@ -645,7 +645,7 @@ _LATER_HEAD_FIELDS = [dict(cont="R1", spawn="label", k_e=3, ctrl="none"),      #
                       dict(borrow="both"),                                      # pilot: theta x delta ablation
                       dict(pf_gate="none"),                                     # follow-up: gated theta reweighting
                       dict(th_fuse="none", tf_q=0.02, tf_wflat=0.1),
-                      dict(tf_h=0.1)]          # theta pilot: fused theta
+                      dict(tf_h=0.1), dict(tf_fc="post")]          # theta pilot: fused theta
 
 
 def _head_sig(h) -> Dict:

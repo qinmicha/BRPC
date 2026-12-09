@@ -19,6 +19,13 @@ Everything lives on a grid of theta values (theta is one-dimensional here), next
       p_t(theta)   = filter of the batches tau..t started from that prior.
   ``flat_only`` (control): the same estimator with the flat prior alone, that is without any history.
 * after the search phase the posterior is advanced by one filter step per batch (``advance``).
+* ``predict`` is the transition applied to a posterior: the distribution of the next batch's theta, used for the
+  forecast with ``HeadSpec.tf_fc = "pred"``.
+
+The transition matrix K is row-stochastic, so a probability vector moves forward with K^T and the backward message
+with K.  (Until commit d26b39d the two were swapped, which lost mass at the ends of the grid before the
+normalisation; all results in figs/recall/s02/theta and tf_* were produced with that error, the folders *_v2 with
+the corrected filter.)
 
 The recalled learner's theta particles are drawn from p_t (``sample``); its discrepancy is borrowed from the pooled
 checkpoints as for ``borrow="delta"``.
@@ -46,7 +53,7 @@ class ThetaFuser:
         self.dth = float(self.grid[1] - self.grid[0])
         d = self.grid[:, None] - self.grid[None, :]
         K = np.exp(-0.5 * (d / float(q)) ** 2)
-        self.K = K / K.sum(1, keepdims=True)
+        self.K = K / K.sum(1, keepdims=True)        # K[i, j] = P(theta_{t+1} = grid[j] | theta_t = grid[i]), rows sum to 1
         self.flat = np.full(G, 1.0 / G)
         self.lik: list = []
         self.smo: Dict[int, np.ndarray] = {}
@@ -63,7 +70,12 @@ class ThetaFuser:
         self.lik.append(np.exp(ll - ll.max()))
 
     def _pred(self, p: np.ndarray) -> np.ndarray:
-        return (1.0 - self.h) * (self.K @ p) + self.h * self.flat
+        """One step of the transition: p_{t+1|t}(j) = (1 - h) sum_i p_t(i) K[i, j] + h flat(j)."""
+        return (1.0 - self.h) * (self.K.T @ p) + self.h * self.flat
+
+    def predict(self, p: np.ndarray) -> np.ndarray:
+        """The forecast distribution of the next batch's theta given the posterior p after the current batch."""
+        return self._pred(p)
 
     def _filter(self, prior: np.ndarray, s: int, e: int) -> list:
         out, p = [], prior
@@ -78,7 +90,7 @@ class ThetaFuser:
         for t in range(e, s - 1, -1):
             self.smo[t] = _norm(f[t - s] * b)
             lb = self.lik[t] * b
-            b = (1.0 - self.h) * (self.K.T @ lb) + self.h * float(self.flat @ lb)
+            b = (1.0 - self.h) * (self.K @ lb) + self.h * float(self.flat @ lb)     # b_{t-1}(i) = sum_j T[i, j] l_t(j) b_t(j)
             b = b / b.max()
 
     def posterior(self, tau: int, t: int, ents: Sequence[int], qs: Sequence[float], flat_only: bool = False,

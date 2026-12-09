@@ -124,6 +124,8 @@ class HeadSpec:
     tf_q: float = 0.02          # th_fuse: random-walk sd per batch of the grid filter
     tf_wflat: float = 0.1       # th_fuse="hist": weight of the flat component in the prior
     tf_h: float = 0.1           # th_fuse: reset hazard of the grid filter's transition
+    tf_fc: str = "post"         # th_fuse: theta used for the next forecast: post = posterior after the current batch |
+                                # pred = that posterior moved one step by the transition (the model's forecast)
 
 
 def window_offsets(window: str, n: int, m: int) -> List[int]:
@@ -168,7 +170,7 @@ def retrieval_key(sp: HeadSpec) -> tuple:
     """Everything that determines the search and the recalled learner (not the mixing rule)."""
     return (sp.eps, sp.beta, sp.m, sp.window, sp.prior, sp.gamma, sp.kappa, sp.init, sp.max_ent, sp.q_floor, sp.disabled,
             sp.pool_w, sp.pick) + ((sp.borrow,) if sp.borrow != "both" else ()) + \
-        (("th_fuse", sp.th_fuse, sp.tf_q, sp.tf_wflat) + ((sp.tf_h,) if sp.tf_h != 0.1 else ()) if sp.th_fuse != "none" else ()) +         (("pf_gate", sp.pf_gate) if sp.pf_gate != "none" else ())
+        (("th_fuse", sp.th_fuse, sp.tf_q, sp.tf_wflat) + ((sp.tf_h,) if sp.tf_h != 0.1 else ()) + ((sp.tf_fc,) if sp.tf_fc != "post" else ()) if sp.th_fuse != "none" else ()) +         (("pf_gate", sp.pf_gate) if sp.pf_gate != "none" else ())
 
 
 def quarter_mask(x) -> int:
@@ -805,6 +807,8 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                     h.learner.skip_pf_once = True          # theta stays as pooled; B_t only enters the discrepancy
                     h.retrieval_rows[-1]["pf_skipped"] = 1
                 h.learner.step(X, Y, emu, rho, pc.sigma_eps)
+                if sp.th_fuse != "none" and sp.tf_fc == "pred":
+                    h.learner.fuse_forecast(fu.sample(fu.predict(h.tf_p), pc.num_particles))
             h.search_hit_t = t
             h.last_dmin = float(np.sqrt(np.min(D2[inQ])))
             if h.pi is None:
@@ -831,6 +835,8 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
             if pf_gate_skip(sp, tr, t, X):
                 h.learner.skip_pf_once = True
             h.learner.step(X, Y, emu, rho, pc.sigma_eps)
+            if sp.th_fuse != "none" and h.tf_p is not None and sp.tf_fc == "pred":
+                h.learner.fuse_forecast(tr.fusers[(sp.tf_q, sp.tf_h)].sample(tr.fusers[(sp.tf_q, sp.tf_h)].predict(h.tf_p), pc.num_particles))
 
 
 def _top_label(labels: Sequence[int], q: np.ndarray) -> int:

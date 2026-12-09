@@ -311,6 +311,16 @@ class RecalledLearner:
         ps.theta = th
         self.skip_pf_once = True
 
+    def fuse_forecast(self, draws: torch.Tensor) -> None:
+        """Opt-in (HeadSpec.tf_fc = "pred"), after a step: the theta particles become a sample of the fused forecast
+        distribution of the next batch, by the same rank assignment as ``fuse_move`` (each particle keeps its
+        discrepancy, which was updated with its posterior theta).  Does not touch the skip flag."""
+        ps = self.pf.particles
+        order = torch.argsort(ps.theta[:, 0])
+        th = ps.theta.clone()
+        th[order, 0] = torch.sort(draws.reshape(-1)).values.to(th.dtype)
+        ps.theta = th
+
     def step(self, X, Y, emulator, rho: float, sigma_eps: float) -> dict:
         if getattr(self, "skip_pf_once", False):
             self.skip_pf_once = False

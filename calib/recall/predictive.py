@@ -117,9 +117,10 @@ def freeze_expert(theta: torch.Tensor, logw: torch.Tensor, delta_state, X: torch
         mu = mu.clone()
         for c, comp in enumerate(delta_state.components):
             sel = torch.nonzero(delta_state.labels == c).reshape(-1)
-            if sel.numel() == 0 or comp is None:
+            if sel.numel() == 0:
                 continue
-            if delta_ready(comp):
+            if comp is not None and delta_ready(comp):     # a source without a discrepancy keeps its particles:
+                                                           # simulator mean and observation noise
                 mud, Sig = _delta_group(comp, X, mu, delta_state.cols[sel], s2)
                 mu[:, sel] = mu[:, sel] + mud
             else:
