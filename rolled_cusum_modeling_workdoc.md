@@ -3577,3 +3577,33 @@ batch size 6 / 10, job option `sbs`) and `p2tfHn` (design H, no gate), output fo
 `tf_S10`, `tf_Hn`. `python -m calib.recall.summarize_tf_cells --root figs/recall/s02 --out figs/recall/s02/tf_summary`
 writes `tf_cells.md`: levels and paired differences of all five cells side by side (M1 as the main version, hard
 decision beside it), followed by the full block of each cell.
+
+**Fused theta, corrections after review (2026-12-09, commit 1587c54 and the following one).**
+- Transition direction. The kernel K of `ThetaFuser` is row-stochastic (K[i, j] = P(theta_{t+1} = grid j | theta_t =
+  grid i)). The forward step is now p_{t+1|t} = (1 - h) K^T p_t + h U and the backward message
+  b_{t-1} = (1 - h) K (l_t b_t) + h U^T (l_t b_t); before, K and K^T were swapped, which lost mass at the ends of the
+  grid before the normalisation. All fused-theta results in `figs/recall/s02/theta` and `figs/recall/s02/tf_*` were
+  produced with the swapped version; the corrected filter writes to `figs/recall/s02/v2/`. The runner's skip rule
+  does not see code changes, so corrected runs must go to new folders.
+- `HeadSpec.tf_fc` (default "post"): theta used for the forecast of the next batch. "post" = the particles drawn
+  from the posterior q_t after the current batch (behaviour so far). "pred" = after the discrepancy update with the
+  posterior theta, the particles are replaced by rank (`RecalledLearner.fuse_forecast`) with a sample of
+  q_{t+1|t} = (1 - h) K^T q_t + h U (`ThetaFuser.predict`); each particle keeps its discrepancy; the stored posterior
+  stays q_t and is advanced once when the next batch arrives. Tuned files: `tuned["tf"]["fc"]`; with
+  `tuned["tf"]["fc_both"]` the profiles p2tf* add the heads `:e0.45:tfp[:M1]` and `:e0.45:tfflatp[:M1]`
+  (tf_fc = "pred") next to the "post" heads. `tune_theta_fuse --fc pred` evaluates the mean of q_{t+1|t}.
+- `freeze_expert`: a pooled source whose discrepancy component is None keeps its particles (simulator mean,
+  observation noise) instead of being dropped from the predictive density.
+- Rank moves use a stable sort; a search miss clears the stored posterior; th_fuse / tf_fc values are validated.
+- Tests: `python -m calib.recall.test_theta_fuse` (mass at the grid ends, brute-force smoothing on 7 grid points and
+  3 batches, posterior / advance / predict / gate / history prior, tie order of the rank move, None source).
+- Check runs: `figs/recall/s02/v2/tuned_tf_post.json`, `tuned_tf_pred.json` (validation grids with the corrected
+  filter) and `v2/tuned_tf.json` (settings kept: q 0.05, h 0.02, wflat 0.02, fc_both); five cells on the test seeds
+  5-9 (not used in the pilot):
+
+      for p in S6 S10 S Hn H: python -m calib.run_recall_multiregime --profile p2tf$p --seeds 5 6 7 8 9 --workers 8 --tuned figs/recall/s02/v2/tuned_tf.json --out_dir figs/recall/s02/v2/tf_$p
+      python -m calib.recall.summarize_tf_v2 --old figs/recall/s02 --new figs/recall/s02/v2 --out figs/recall/s02/v2/summary
+
+  `summarize_tf_v2` writes `tf_old_new.md`: the same streams before and after the correction, and the "pred" heads.
+  Result: no change to three decimals in any cell or metric; "pred" against "post" (M1): theta error +0.000 to
+  +0.002 (-0.003 for mixed coverage without the gate), ls_joint +0.05 to +0.11, cov90 +0.006 to +0.012.

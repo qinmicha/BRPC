@@ -1,0 +1,55 @@
+{
+ "m": 6,
+ "alpha": 0.2,
+ "pi_start": "dist",
+ "gamma": 0.5,
+ "kappa": 1.0,
+ "sigma_eps": 0.2,
+ "eps": 1.5,
+ "beta": 0.3,
+ "val_gain": 0.5626896904236464,
+ "criterion": "M1 gain, mean over tau sources",
+ "best_M0": {
+  "eps": 1.0,
+  "beta": 0.1,
+  "val_gain": 0.33408372716449597
+ },
+ "alt": [
+  {
+   "name": "e0.45",
+   "m": 6,
+   "eps": 0.45,
+   "beta": 1.0,
+   "val_gain": 0.3989374426548667,
+   "within_1se_of_best": false
+  }
+ ],
+ "tf": {
+  "fc": "pred",
+  "q": 0.05,
+  "h": 0.002,
+  "wflat": 0.002,
+  "val_err": 0.05131327512141739,
+  "val_se": 0.003205016411855477,
+  "val_err_local": 0.08537960394314233,
+  "criterion": "mean |theta_hat - theta*| of the hard-decision fused head, all forecasts, validation seeds, cells S (batch 20) and H+gate pooled",
+  "n_streams": 120,
+  "grid": {
+   "q": [
+    0.02,
+    0.05,
+    0.1
+   ],
+   "h": [
+    0.002,
+    0.02,
+    0.1
+   ],
+   "wflat": [
+    0.002,
+    0.02,
+    0.1
+   ]
+  }
+ }
+}

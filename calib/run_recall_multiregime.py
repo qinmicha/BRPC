@@ -122,6 +122,14 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
         for tag, extra, ri in (("", {}, pos), (":tf", dict(th_fuse="hist", **tk), 40), (":tfflat", dict(th_fuse="flat", **tk), 42)):
             H.append(HeadSpec(f"{base}:e0.45{tag}", rng_index=ri, **extra, **ks))
             H.append(HeadSpec(f"{base}:e0.45{tag}:M1", rng_index=ri + 1, **extra, **mk, **ks))
+        if tf.get("fc_both"):
+            if tk["tf_fc"] != "post":
+                raise ValueError("fc_both adds the tf_fc='pred' heads next to the 'post' heads: tuned['tf']['fc'] must be 'post'")
+            # the same two fused heads with the forecast taken from the propagated posterior (tf_fc="pred")
+            tp = dict(tk, tf_fc="pred")
+            for tag, extra, ri in ((":tfp", dict(th_fuse="hist", **tp), 44), (":tfflatp", dict(th_fuse="flat", **tp), 46)):
+                H.append(HeadSpec(f"{base}:e0.45{tag}", rng_index=ri, **extra, **ks))
+                H.append(HeadSpec(f"{base}:e0.45{tag}:M1", rng_index=ri + 1, **extra, **mk, **ks))
         return H
     if profile == "p2t":
         # theta pilot: strict threshold; borrow both (the method so far), delta only (theta = local particle filter),

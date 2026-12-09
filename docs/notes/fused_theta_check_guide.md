@@ -129,3 +129,15 @@ python -m calib.recall.summarize_tf_cells --root figs/recall/s02 --out figs/reca
 7. **Cyclic sudden 只有 5 个 seed**，history 的净贡献只有 −0.002；改善集中在 wCUSUM，BOCPD 下约为 0。这个环境下 baseline 已经能很快学准 θ。
 8. **环境是我们自己设计的 MultiRegime**，recurring regime 是它的前提。Yang Xu 原来的 sudden 和 mixed 环境没有 recurring regime，recall 在那里基本等于 baseline（`figs/recall/s02/yx/summary`）。
 9. **这些 commit 只在本地**，没有 push。
+
+## 10. Review 之后的修正（2026-12-09）
+
+外部 review 在 commit `d26b39d` 上发现三点，已在 `1587c54` 和之后一个 commit 里处理：
+
+1. **转移矩阵方向写反。** K 是行归一化的，forward 应该用 Kᵀ p，backward 用 K(l·b)。已改正，并加了测试 `python -m calib.recall.test_theta_fuse`（grid 两端质量守恒；7 个格点、3 个 batch 穷举全部路径，误差 3e-16）。第 1 节的表和 `figs/recall/s02/tf_*` 都是修正前算的。
+2. **预测用的 θ。** 新增选项 `HeadSpec.tf_fc`："post"（默认，沿用更新后的 q_t）和 "pred"（用 q_{t+1|t} = (1−h)Kᵀq_t + hU 的样本，按 rank 替换，每个 particle 保留自己的 δ；posterior 只在下一批到来时推进一次）。
+3. **没有 discrepancy 的来源**在 predictive 里不再被丢掉。
+
+修正后的检查运行在 `figs/recall/s02/v2/`：validation 上 θ error 仍是 0.053；五个 cell 在 seeds 5 到 9 上重跑，修正前后所有指标在三位小数上相同（`v2/summary/tf_old_new.md`）。原因是 kernel 对称，K 和 Kᵀ 只在 grid 两端不同。"pred" 相对 "post"（M1）：θ error +0.000 到 +0.002，ls_joint +0.05 到 +0.11，cov90 +0.006 到 +0.012。正式方法用哪种预测由 Michael 决定。
+
+这些修改经过 Codex（只读）和两轮独立检查，没有发现正确性问题。注意：runner 的跳过规则不识别代码改动，修正后的运行必须写到新目录。

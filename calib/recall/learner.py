@@ -305,7 +305,7 @@ class RecalledLearner:
         and keeps its discrepancy (a deterministic move; weights stay equal).  The next step only updates the
         discrepancy."""
         ps = self.pf.particles
-        order = torch.argsort(ps.theta[:, 0])
+        order = torch.argsort(ps.theta[:, 0], stable=True)     # stable: tied particles keep their order
         th = ps.theta.clone()
         th[order, 0] = torch.sort(draws.reshape(-1)).values.to(th.dtype)
         ps.theta = th
@@ -316,7 +316,7 @@ class RecalledLearner:
         distribution of the next batch, by the same rank assignment as ``fuse_move`` (each particle keeps its
         discrepancy, which was updated with its posterior theta).  Does not touch the skip flag."""
         ps = self.pf.particles
-        order = torch.argsort(ps.theta[:, 0])
+        order = torch.argsort(ps.theta[:, 0], stable=True)     # stable: tied particles keep their order
         th = ps.theta.clone()
         th[order, 0] = torch.sort(draws.reshape(-1)).values.to(th.dtype)
         ps.theta = th

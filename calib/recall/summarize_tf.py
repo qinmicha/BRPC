@@ -21,7 +21,8 @@ import pandas as pd
 from scipy import stats
 
 HEADS = {"PS": "PS", ":e0.45": "both", ":e0.45:tf": "tf", ":e0.45:tfflat": "tfflat",
-         ":e0.45:M1": "both:M1", ":e0.45:tf:M1": "tf:M1", ":e0.45:tfflat:M1": "tfflat:M1"}
+         ":e0.45:M1": "both:M1", ":e0.45:tf:M1": "tf:M1", ":e0.45:tfflat:M1": "tfflat:M1",
+         ":e0.45:tfp": "tfp", ":e0.45:tfflatp": "tfflatp", ":e0.45:tfp:M1": "tfp:M1", ":e0.45:tfflatp:M1": "tfflatp:M1"}
 METR = ["theta_err", "rmse_f", "ls_joint", "cov90"]
 SUBS = ["all", "rev", "rev3", "revdet3"]
 PAIRS = [("tf - PS", "tf", "PS"), ("tf - tfflat (history, same estimator)", "tf", "tfflat"), ("tf - both (method before)", "tf", "both"),

@@ -24,8 +24,8 @@ Everything lives on a grid of theta values (theta is one-dimensional here), next
 
 The transition matrix K is row-stochastic, so a probability vector moves forward with K^T and the backward message
 with K.  (Until commit d26b39d the two were swapped, which lost mass at the ends of the grid before the
-normalisation; all results in figs/recall/s02/theta and tf_* were produced with that error, the folders *_v2 with
-the corrected filter.)
+normalisation; all results in figs/recall/s02/theta and figs/recall/s02/tf_* were produced with that error, the
+folders figs/recall/s02/v2/tf_* with the corrected filter.)
 
 The recalled learner's theta particles are drawn from p_t (``sample``); its discrepancy is borrowed from the pooled
 checkpoints as for ``borrow="delta"``.

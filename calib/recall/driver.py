@@ -793,6 +793,8 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
             with h.rng:
                 first = h.learner is None
                 if sp.th_fuse != "none":
+                    if sp.th_fuse not in ("hist", "flat") or sp.tf_fc not in ("post", "pred"):
+                        raise ValueError(f"head {sp.name!r}: th_fuse={sp.th_fuse!r}, tf_fc={sp.tf_fc!r}")
                     fu = tr.fusers[(sp.tf_q, sp.tf_h)]
                     h.tf_p = fu.posterior(tr.tau, t, ents_sel, qsel, flat_only=(sp.th_fuse == "flat"), w_flat=sp.tf_wflat)
                     h.learner = RecalledLearner.from_fused(cks, [int(a) for a in ents_sel], qsel.tolist(),
@@ -820,6 +822,7 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                     h.pi = np.array([0.5, 0.5])
         else:
             h.learner = None
+            h.tf_p = None
         if n == sp.m:
             h.decided = True
             h.use_recall = h.learner is not None
