@@ -107,7 +107,7 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
         return H
     if profile == "p2tv":
         return [HeadSpec(f"{base}{GATE if local.endswith(GATE) else ''}:off", disabled=True)]
-    if profile in ("p2tfS", "p2tfH", "yxc"):
+    if profile in ("p2tfS", "p2tfH", "p2tfS6", "p2tfS10", "p2tfHn", "yxc"):
         # official fused-theta runs: baseline, the method before (theta + delta pooled), fused theta with the settings
         # tuned on validation seeds (tuned["tf"]: q, h, wflat) and its flat-prior control; hard decision and M1
         if local.endswith(GATE):
@@ -386,6 +386,14 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
                 for jump in YX_JUMP:
                     add(seed, "na", "YX", 0.2, ts, PS_LOCAL[ts], True, K=3, nseg=3, intervals=True,
                         env="mixed", bs=20, total_T=600, drift=0.009, jump=jump)
+    elif profile in ("p2tfS6", "p2tfS10", "p2tfHn"):
+        # further official cells on the 30 test seeds: design S with batch size 6 / 10, design H without the gate
+        sig = tuned.get("sigma_eps", 0.05)
+        design, ex = dict(p2tfS6=("S", dict(sbs=6)), p2tfS10=("S", dict(sbs=10)), p2tfHn=("H", {}))[profile]
+        for seed in (seeds_override or TEST_SEEDS):
+            for phase in ("reset", "random"):
+                for ts in ("oracle", "wcusum", "bocpd"):
+                    add(seed, phase, design, sig, ts, PS_LOCAL[ts], True, intervals=True, **ex)
     elif profile in ("p2tv", "p2tfS", "p2tfH"):
         # p2tv: baseline only on the validation seeds, full coverage (S, batch 20) and mixed coverage with the gate
         #       (input of calib.recall.tune_theta_fuse);  p2tfS / p2tfH: the official runs on the 30 test seeds

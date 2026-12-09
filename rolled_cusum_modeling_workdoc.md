@@ -3571,3 +3571,9 @@ values recur in the order 1, 2, 3, 4 for 5 cycles; L in {120, 200}, a2 jump in {
 `summarize_tf` writes `tf_tables.md`: per cell the levels and paired differences (tf - PS, tf - tfflat, tf - both,
 tfflat - PS, M1 versions; for the mixed cell also against the ungated baseline of the same streams from `step2b`)
 of theta error, rmse_f, ls_joint and cov90 on the subsets all, rev, rev3, revdet3, and theta error by tau source.
+
+Further official cells (30 test seeds each, same heads and tuned settings): profiles `p2tfS6`, `p2tfS10` (design S,
+batch size 6 / 10, job option `sbs`) and `p2tfHn` (design H, no gate), output folders `figs/recall/s02/tf_S6`,
+`tf_S10`, `tf_Hn`. `python -m calib.recall.summarize_tf_cells --root figs/recall/s02 --out figs/recall/s02/tf_summary`
+writes `tf_cells.md`: levels and paired differences of all five cells side by side (M1 as the main version, hard
+decision beside it), followed by the full block of each cell.
