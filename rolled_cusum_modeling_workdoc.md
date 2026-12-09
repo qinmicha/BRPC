@@ -3507,3 +3507,37 @@ and the gated pass must equal the plain one (the summary reports the largest abs
 `summarize_covgate` writes `summary/covgate_tables.md`: levels of the baseline and of recall (theta + delta, M1) in
 the four cells, recall minus the baseline of the same cell, gated minus ungated, mixed minus full coverage, and the
 theta-only / delta-only heads; per seed the mean of the six streams, 95% t interval over the seeds.
+
+**Fused theta for the recalled learner: `HeadSpec.th_fuse` (2026-12-08)** (opt-in, default `"none"`: every existing head
+unchanged). Motivation: with the pooled-particles construction the recalled theta is overwritten by the particle-filter
+step on the newest batch (likelihood with sigma_eps only, move with `random_walk_scale = 0.1`), so borrowing theta
+never changed theta. `calib/recall/theta_fuse.py` (`ThetaFuser`) keeps, next to the particle filter, a grid posterior
+of theta (1201 points on [0, 3]) that uses the observed batches only:
+
+    l_t(theta) = exp(-SSE_t(theta) / (2 s_t^2)),   SSE_t(theta) = sum_i (y_i - y_sim(x_i, theta))^2,
+    s_t^2      = max(sigma_eps^2, min_theta SSE_t(theta) / N_t)            (misfit-aware scale)
+    transition: (1 - h) * N(theta, q^2) + h * flat,   q = HeadSpec.tf_q = 0.02,  h = 0.1
+    segment complete: forward filter from a flat prior + backward pass -> hindsight posterior s_b(theta) of each batch b
+    search step, entrances a with weights q_a, current segment tau..t:
+        prior = (1 - tf_wflat) * sum_a q_a s_a + tf_wflat * flat,   p_t = filter of batches tau..t from that prior
+    after the search phase: p_t = one filter step per batch from p_{t-1}
+
+With a gated local method (`-Gate`) a batch that does not cover [0, 1] has l_t = 1. The recalled learner of a
+`th_fuse` head takes its theta particles as draws from p_t (`RecalledLearner.from_fused`) and borrows the discrepancy
+exactly as `borrow="delta"` does; its step only updates the discrepancy. After the search phase the particle weights
+move by log p_t - log p_{t-1}, with resampling and a 0.01 jitter when the effective sample size falls below half
+(`RecalledLearner.fuse_reweight`). `th_fuse="flat"` is the control: same estimator, same borrowed discrepancy, flat
+prior (no theta from history). Retrieval column `tf_err` = |mean of p_t - theta*_t| (evaluation only).
+
+**Runner profile `p2t`** (5 test seeds x 4 settings x 2 phase modes x 3 tau sources = 120 jobs, about 35 min on 8
+workers): design S with batch size 20 and 6 (job option `sbs`, stored and shown in the file name only when not 20),
+design H with the plain and the gated local learner. Heads at the strict threshold, hard decision and `:M1`:
+`:e0.45` (theta + delta, method so far), `:e0.45:donly`, `:e0.45:tf` (`th_fuse="hist"`), `:e0.45:tfflat`
+(`th_fuse="flat"`).
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2t --workers 8 --tuned figs/recall/s02/tuned.json --out_dir figs/recall/s02/theta
+    conda run -n BRPC python -m calib.recall.summarize_theta --dir figs/recall/s02/theta
+
+`summarize_theta` writes `summary/theta_tables.md`: theta error levels per setting, paired differences (tf - PS,
+tf - tfflat, tf - both, tfflat - PS, ...) for theta error, rmse_f and ls_joint on the subsets rev, rev3, revdet3
+(revisit and n_det 2-4) and all, and theta error by tau source.

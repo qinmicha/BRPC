@@ -285,6 +285,36 @@ class RecalledLearner:
         obj.skip_pf_once = True      # its particles already hold the newest batch: the next step only updates delta
         return obj
 
+    @classmethod
+    def from_fused(cls, cks, entrances, q, theta: torch.Tensor, pf_cfg: PFConfig, emulator, kw: DeltaKw) -> "RecalledLearner":
+        """Opt-in (HeadSpec.th_fuse): theta particles given (draws from the fused grid posterior, equal weights);
+        the discrepancy is borrowed from the pooled checkpoints exactly as for borrow="delta".  The next step only
+        updates the discrepancy."""
+        P = theta.numel()
+
+        class _Ck:                       # the two fields _delta_only reads from the "local" checkpoint
+            pass
+        ck = _Ck()
+        ck.theta = theta.to(F64)
+        ck.logw = torch.full((P,), -math.log(P), dtype=F64)
+        return cls._delta_only(cks, entrances, q, pf_cfg, emulator, kw, ck)
+
+    def fuse_reweight(self, dlogw: torch.Tensor, jitter: float = 0.01) -> None:
+        """Opt-in (HeadSpec.th_fuse): move the theta weights by the log ratio of the new to the old fused posterior;
+        when the effective sample size drops below half, resample (the discrepancy follows its particle) and jitter."""
+        ps = self.pf.particles
+        lw = ps.logw.to(F64) + dlogw.to(F64)
+        lw = lw - torch.logsumexp(lw, 0)
+        ps.logw = lw
+        w = torch.exp(lw)
+        M = w.numel()
+        if float(1.0 / (w * w).sum()) < 0.5 * M:
+            anc = systematic(w, M)
+            ps.theta = ps.theta[anc] + jitter * torch.randn(M, 1, dtype=ps.theta.dtype)
+            ps.logw = torch.full((M,), -math.log(M), dtype=F64)
+            self.delta_state.resample(anc)
+        self.skip_pf_once = True
+
     def step(self, X, Y, emulator, rho: float, sigma_eps: float) -> dict:
         if getattr(self, "skip_pf_once", False):
             self.skip_pf_once = False

@@ -114,6 +114,15 @@ class HeadSpec:
                                 #   batch  only when the inputs of B_t itself reach all four quarters of [0, 1]
                                 # otherwise the step only adds B_t to the discrepancy of every particle (theta
                                 # particles and weights stay as pooled).  Uses the observed inputs only.
+    th_fuse: str = "none"       # none | hist | flat: theta of the recalled learner from the fused grid posterior
+                                # (calib/recall/theta_fuse.py) instead of pooled particles + particle-filter step
+                                #   hist  prior = hindsight-smoothed theta posterior of the pooled entrances, combined
+                                #         with the batches of the current segment (misfit-aware likelihood scale,
+                                #         random walk tf_q); discrepancy borrowed as for borrow="delta"
+                                #   flat  control: the same estimator and the same borrowed discrepancy, flat prior
+                                #         (no theta from history)
+    tf_q: float = 0.02          # th_fuse: random-walk sd per batch of the grid filter
+    tf_wflat: float = 0.1       # th_fuse="hist": weight of the flat component in the prior
 
 
 def window_offsets(window: str, n: int, m: int) -> List[int]:
@@ -157,7 +166,8 @@ class Tracker:
 def retrieval_key(sp: HeadSpec) -> tuple:
     """Everything that determines the search and the recalled learner (not the mixing rule)."""
     return (sp.eps, sp.beta, sp.m, sp.window, sp.prior, sp.gamma, sp.kappa, sp.init, sp.max_ent, sp.q_floor, sp.disabled,
-            sp.pool_w, sp.pick) + ((sp.borrow,) if sp.borrow != "both" else ()) +         (("pf_gate", sp.pf_gate) if sp.pf_gate != "none" else ())
+            sp.pool_w, sp.pick) + ((sp.borrow,) if sp.borrow != "both" else ()) + \
+        (("th_fuse", sp.th_fuse, sp.tf_q, sp.tf_wflat) if sp.th_fuse != "none" else ()) +         (("pf_gate", sp.pf_gate) if sp.pf_gate != "none" else ())
 
 
 def quarter_mask(x) -> int:
@@ -207,6 +217,7 @@ class Head:
         self.pi = None
         self.hist_scores = {"local": [], "rec": []}
         self.fr_rec = None
+        self.tf_p = None            # th_fuse: the fused grid posterior of the recalled learner
         self._fc = None             # per-batch forecast cache of the recalled learner (leaders only)
         self.search_hit_t = -1      # last batch at which the search phase produced a recalled learner
         self.last_dmin = float("nan")
@@ -348,6 +359,13 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
     t_fp = time.time() - t0
     fgrid = st.f_grid[:T]
     tr = Tracker(st)
+    tf_specs = [sp for sp in heads_spec if sp.th_fuse != "none"]
+    tr.fusers = {}                  # th_fuse heads: one grid filter per random-walk sd (reads the observed batches only)
+    if tf_specs:
+        from .theta_fuse import ThetaFuser
+        for sp in tf_specs:
+            if sp.tf_q not in tr.fusers:
+                tr.fusers[sp.tf_q] = ThetaFuser(pc.sigma_eps, q=sp.tf_q, gate=getattr(cfg.pf, "theta_gate_x", None) is not None)
     archive: List[Checkpoint] = []
     heads: List[Head] = []
     leaders: Dict[tuple, Head] = {}
@@ -440,9 +458,13 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
         archive.append(snapshot(cal.bocpd.experts[anchor_index(cal)]))
         tr.thbar.append(float((torch.exp(archive[-1].logw.double()) * archive[-1].theta.double()).sum()))
         timing["local"] += time.time() - s0
+        for fu in tr.fusers.values():
+            fu.add_batch(b["x"], b["y"])
         if restart:
             s, e = tr.tau, t - 1
             tr.completed.append((s, e))
+            for fu in tr.fusers.values():
+                fu.close_segment(s, e)
             for h in heads:
                 h.close_segment(tr, s, e)
             tr.tau = t
@@ -766,7 +788,14 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                                    torch.tensor(tr.st.batches[r]["y"], dtype=torch.float64)) for r in range(tr.tau, t)]
             with h.rng:
                 first = h.learner is None
-                h.learner = RecalledLearner.from_checkpoints(cks, [int(a) for a in ents_sel], qsel.tolist(),
+                if sp.th_fuse != "none":
+                    fu = tr.fusers[sp.tf_q]
+                    h.tf_p = fu.posterior(tr.tau, t, ents_sel, qsel, flat_only=(sp.th_fuse == "flat"), w_flat=sp.tf_wflat)
+                    h.learner = RecalledLearner.from_fused(cks, [int(a) for a in ents_sel], qsel.tolist(),
+                                                           fu.sample(h.tf_p, pc.num_particles), cal.cfg.pf, emu, kw)
+                    h.retrieval_rows[-1]["tf_err"] = float(abs(fu.mean(h.tf_p) - tr.th_star[t]))
+                else:
+                  h.learner = RecalledLearner.from_checkpoints(cks, [int(a) for a in ents_sel], qsel.tolist(),
                                                              pc.num_particles, cal.cfg.pf, emu, kw,
                                                              pre=pre, sigma_eps=pc.sigma_eps, **bkw)
                 h.retrieval_rows[-1].update(getattr(h.learner, "build_diag", {}))   # this batch's retrieval row
@@ -792,6 +821,12 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
         return
     if h.learner is not None:
         with h.rng:
+            if sp.th_fuse != "none" and h.tf_p is not None:
+                fu = tr.fusers[sp.tf_q]
+                p_new = fu.advance(h.tf_p, t)
+                th_now = h.learner.pf.particles.theta
+                h.learner.fuse_reweight(fu.log_density(p_new, th_now) - fu.log_density(h.tf_p, th_now))
+                h.tf_p = p_new
             if pf_gate_skip(sp, tr, t, X):
                 h.learner.skip_pf_once = True
             h.learner.step(X, Y, emu, rho, pc.sigma_eps)
