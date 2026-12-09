@@ -3494,3 +3494,16 @@ plain `PS-*-BRPC-F` local learner (no gate), `intervals=True`. Heads: `:off`, tu
 over 5 seeds) on the subsets all, chg (n_true = 1), first3 (n_true 2-4), det3 (n_det 2-4), late (n_true >= 5), pooled
 and by jump size, segment length and tau source, plus the share of forecasts with recall on. With L = 80 a segment
 has 4 batches, fewer than m = 6, and no head ever borrows.
+
+**Coverage x gate comparison: runner profile `p2x` (2026-12-08)** (opt-in). 5 test seeds x design {H, S} x local
+learner {`PS-*-BRPC-F`, `PS-*-BRPC-F-Gate`} x 2 phase modes x 3 tau sources = 120 jobs (about 20 min on 8 workers),
+`intervals=True`, heads of `p2gb` (`:off`, `:e0.45[:M1]`, `:e0.45:thonly[:M1]`, `:e0.45:donly[:M1]`; names carry
+`-Gate` in the gated passes). Design S: every batch of size 20 on the whole of [0, 1], so the gate never fires there
+and the gated pass must equal the plain one (the summary reports the largest absolute difference; it is 0).
+
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p2x --workers 8 --tuned figs/recall/s02/tuned.json --out_dir figs/recall/s02/covgate
+    conda run -n BRPC python -m calib.recall.summarize_covgate --dir figs/recall/s02/covgate
+
+`summarize_covgate` writes `summary/covgate_tables.md`: levels of the baseline and of recall (theta + delta, M1) in
+the four cells, recall minus the baseline of the same cell, gated minus ungated, mixed minus full coverage, and the
+theta-only / delta-only heads; per seed the mean of the six streams, 95% t interval over the seeds.

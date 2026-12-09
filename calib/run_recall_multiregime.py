@@ -105,11 +105,13 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
         H.append(HeadSpec(f"{base}:e0.45:thonly:M1", rng_index=P2W_THONLY_POS + 1, borrow="theta", **mk, **ks))
         H.append(HeadSpec(f"{base}:e0.45:donly:M1", rng_index=P2W_THONLY_POS + 3, borrow="delta", **mk, **ks))
         return H
-    if profile == "p2gb":
+    if profile in ("p2gb", "p2x"):
+        # p2x: the same heads for the coverage x gate comparison (design H / S, local method with or without "-Gate").
         # Control for p2g: the gate is part of the particle filter of EVERY learner of the pass (local method name
         # with the suffix "-Gate", PFConfig.theta_gate_x), so the baseline of this pass is a gated restart learner.
         # Heads: the 2 x 2 of p2w at the strict threshold, with the random streams of p2w.
-        base = base + GATE
+        if profile == "p2gb" or local.endswith(GATE):
+            base = base + GATE
         mk = dict(mix="M1", alpha=tuned.get("alpha", 0.05), pi_start=tuned.get("pi_start", "half"))
         alt = [a for a in tuned.get("alt", []) if a["name"] == "e0.45"][0]
         pos = 10 + 5 * [a["name"] for a in tuned["alt"]].index("e0.45")
@@ -351,6 +353,16 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
                 for jump in YX_JUMP:
                     add(seed, "na", "YX", 0.2, ts, PS_LOCAL[ts], True, K=3, nseg=3, intervals=True,
                         env="mixed", bs=20, total_T=600, drift=0.009, jump=jump)
+    elif profile == "p2x":
+        # coverage x gate: design H (full / half-interval batches) and S (every batch on [0, 1], size 20), each with
+        # the plain and the gated local learner; 5 test seeds
+        sig = tuned.get("sigma_eps", 0.05)
+        for seed in (seeds_override or TEST_SEEDS[:5]):
+            for design in ("H", "S"):
+                for g in ("", GATE):
+                    for phase in ("reset", "random"):
+                        for ts in ("oracle", "wcusum", "bocpd"):
+                            add(seed, phase, design, sig, ts, PS_LOCAL[ts] + g, True, intervals=True)
     elif profile == "p2gb":
         sig = tuned.get("sigma_eps", 0.05)
         for seed in (seeds_override or TEST_SEEDS[:5]):
