@@ -49,7 +49,7 @@ def main(argv=None):
                 raise SystemExit(f"{d}: the old folder has streams of these seeds that the new one lacks, e.g. {extra[0]}")
             O[n] = pd.concat([load(str(Path(a.old) / d), n, a.workers, f"{sd}_*.csv.gz") for sd in seeds], ignore_index=True)   # same streams
     out = [__doc__.strip().split("\n")[0], "", "Seeds: " + ", ".join(f"{n}: {sorted(int(v) for v in x.seed.unique())}" for n, x in N.items()), ""]
-    for met in ("theta_err", "rmse_f", "ls_joint", "cov90"):
+    for met in ("theta_err", "theta_err_fc", "rmse_f", "ls_joint", "cov90"):
         for sub in ("all", "rev3"):
             out.extend([f"## {met}, subset {sub}", "", "| | filter | " + " | ".join(N) + " |", "|---|---|" + "---|" * len(N)])
             for label, p, q in ROWS:

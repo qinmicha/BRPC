@@ -11,12 +11,12 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from calib.recall.summarize_tf import block, ci, load, ser
+from calib.recall.summarize_tf import block, ci, code_version, load, ser
 
 CELLS = [("tf_S6", "full, batch 6"), ("tf_S10", "full, batch 10"), ("tf_S", "full, batch 20"),
          ("tf_Hn", "mixed, no gate"), ("tf_H", "mixed, gate")]
 ROWS = [("PS (level)", "PS", None), ("both:M1 (level)", "both:M1", None), ("tfflat:M1 (level)", "tfflat:M1", None), ("tf:M1 (level)", "tf:M1", None),
-        ("tf (level)", "tf", None),
+        ("tf (level)", "tf", None), ("tfflat (level)", "tfflat", None),
         ("tf:M1 - PS", "tf:M1", "PS"), ("tf:M1 - tfflat:M1 (history)", "tf:M1", "tfflat:M1"), ("tf:M1 - both:M1 (method before)", "tf:M1", "both:M1"),
         ("tf - PS", "tf", "PS"), ("tf - tfflat (history)", "tf", "tfflat"), ("tf - both (method before)", "tf", "both")]
 
@@ -24,13 +24,22 @@ ROWS = [("PS (level)", "PS", None), ("both:M1 (level)", "both:M1", None), ("tffl
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True)
+    ap.add_argument("--seeds", type=int, nargs="*", default=None, help="keep these seeds only")
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--allow_incomplete", action="store_true", help="make the tables although raw files are missing (see summarize_tf.load)")
     a = ap.parse_args(argv)
-    X = {n: load(str(Path(a.root) / d), n, a.workers) for d, n in CELLS if (Path(a.root) / d / "raw").exists()}
+    D = {n: str(Path(a.root) / d) for d, n in CELLS if (Path(a.root) / d / "raw").exists()}
+    X = {n: load(p, n, a.workers, allow_incomplete=a.allow_incomplete) for n, p in D.items()}
+    if a.seeds:
+        X = {n: x[x.seed.isin(a.seeds)] for n, x in X.items()}
     out = ["Fused theta, all official cells.  Mean [95% t interval] over seeds; levels unsigned, differences signed.",
-           "Seeds per cell: " + ", ".join(f"{n}: {x.seed.nunique()}" for n, x in X.items()), ""]
-    for met in ("theta_err", "rmse_f", "ls_joint", "cov90"):
+           "theta_err = |E[theta | batches up to s] - theta*_s|, the filtered estimate of the state after batch s against the truth of the same batch, "
+           "theta_err_fc = |theta of that state's forecast of batch s + 1 - theta*_{s+1}|, and subset rev3 = the states after 1 to 3 batches of a true "
+           "revisit segment (their filtered estimate and their forecast of the next batch).",
+           "Seeds per cell: " + ", ".join(f"{n}: {x.seed.nunique()}" for n, x in X.items()),
+           "Code version per cell (profile.json): " + ", ".join(f"{n}: {code_version(p)}" for n, p in D.items()), ""]
+    for met in ("theta_err", "theta_err_fc", "rmse_f", "ls_joint", "cov90"):
         for sub in ("all", "rev3"):
             out.extend([f"## {met}, subset {sub}", "", "| | " + " | ".join(X) + " |", "|---|" + "---|" * len(X)])
             for label, p, q in ROWS:
@@ -40,7 +49,7 @@ def main(argv=None):
         block(out, n, x)
     od = Path(a.out); od.mkdir(parents=True, exist_ok=True)
     (od / "tf_cells.md").write_text("\n".join(out), encoding="utf-8")
-    print("\n".join(out[:3 + 8 * 16]))
+    print("\n".join(out[:5 + 8 * (len(ROWS) + 5)]))       # the header and the first eight tables
 
 
 if __name__ == "__main__":

@@ -685,6 +685,12 @@ def _git_state() -> Dict:
         return dict(commit=None, uncommitted_changes=None)
 
 
+def _git_label(g) -> str:
+    """A recorded git state in words: the short commit, "+ uncommitted changes" when the tree was not clean."""
+    g = g or {}
+    return str(g["commit"])[:7] + (" + uncommitted changes" if g.get("uncommitted_changes") else "") if g.get("commit") else "unknown"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--profile", required=True)
@@ -743,6 +749,14 @@ def main(argv=None):
     os.replace(tmp, man_path)
     n_done = sum((Path(out_dir) / "meta" / f"{job_key(j)}.json").exists() for j in jobs)
     print(f"{len(jobs)} jobs -> {out_dir} ({n_done} already have results; finished jobs are skipped)", flush=True)
+    # a finished job is skipped by its configuration alone, never rerun for a change of the code: say so when an earlier
+    # launch recorded another git state than this one (another commit, or uncommitted changes then or now)
+    cur = launch["git"]
+    odd = [g for g in (la.get("git") or {} for la in manifest["launches"][:-1])
+           if g.get("commit") != cur.get("commit") or g.get("uncommitted_changes") or cur.get("uncommitted_changes")]
+    if n_done and odd:
+        print(f"WARNING: finished jobs are skipped ({n_done}); they were written by code version {', '.join(dict.fromkeys(_git_label(g) for g in odd))} "
+              f"(earlier launches), the current one is {_git_label(cur)}.  If run-time code changed in between, use a new --out_dir.", flush=True)
     t0 = time.time()
     if a.workers <= 1:
         for i, j in enumerate(jobs):

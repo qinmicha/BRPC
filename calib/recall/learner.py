@@ -206,6 +206,8 @@ class RecalledLearner:
     def __init__(self, pf: ParticleFilter, delta: PooledDelta):
         self.pf = pf
         self.delta_state = delta
+        self.theta_post_mean = None     # posterior mean of theta kept by fuse_forecast (tf_fc = "pred"), valid until the
+                                        # next step; None = the particles are the posterior (their mean is the estimate)
 
     @classmethod
     def from_checkpoints(cls, cks: Sequence[Checkpoint], entrances: Sequence[int], q: Sequence[float],
@@ -314,14 +316,17 @@ class RecalledLearner:
     def fuse_forecast(self, draws: torch.Tensor) -> None:
         """Opt-in (HeadSpec.tf_fc = "pred"), after a step: the theta particles become a sample of the fused forecast
         distribution of the next batch, by the same rank assignment as ``fuse_move`` (each particle keeps its
-        discrepancy, which was updated with its posterior theta).  Does not touch the skip flag."""
+        discrepancy, which was updated with its posterior theta).  Does not touch the skip flag.  The posterior
+        mean is kept in ``theta_post_mean`` (reported as theta_filt) until the next step."""
         ps = self.pf.particles
+        self.theta_post_mean = float((ps.weights() * ps.theta[:, 0]).sum())
         order = torch.argsort(ps.theta[:, 0], stable=True)     # stable: tied particles keep their order
         th = ps.theta.clone()
         th[order, 0] = torch.sort(draws.reshape(-1)).values.to(th.dtype)
         ps.theta = th
 
     def step(self, X, Y, emulator, rho: float, sigma_eps: float) -> dict:
+        self.theta_post_mean = None     # the step makes a new posterior: only a fuse_forecast after it may set the mean
         if getattr(self, "skip_pf_once", False):
             self.skip_pf_once = False
             self.delta_state.append(X, Y, self.pf.particles.theta, emulator)

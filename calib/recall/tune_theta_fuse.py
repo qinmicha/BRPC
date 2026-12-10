@@ -9,6 +9,8 @@ filter of calib/recall/theta_fuse.py for every setting.  theta of the hard-decis
 of the grid posterior while the head holds a recalled learner, else the local estimate.  Criterion: mean absolute
 theta error over all forecasts; per seed the mean over its streams, then the mean over seeds (both cells pooled).
 Only observed batches and the restart times enter the estimate; theta* is used for the criterion alone.
+``--crit filt``: the criterion is the filtered estimate against the same batch, |E[theta | batches up to t] - theta*_t|
+(the definition of theta_err in calib.recall.summarize_tf); it does not depend on ``--fc``.
 """
 from __future__ import annotations
 
@@ -87,7 +89,7 @@ def fused_path(st, taus, cfgs, sp, gate: bool, G: int = 401, flat_only: bool = F
 
 
 def one(arg):
-    meta_path, sp, cfgs, G, fc = arg
+    meta_path, sp, cfgs, G, fc, crit = arg
     from calib.recall.multiregime import MRConfig, make_stream
     meta = json.loads(Path(meta_path).read_text())
     j = meta["job"]
@@ -98,12 +100,18 @@ def one(arg):
     loc = np.full(len(st.batches), np.nan)
     loc[raw.t.to_numpy()] = raw.theta_hat.to_numpy()           # forecast for batch t (state after t - 1)
     th = np.array([b["th"] for b in st.batches])
-    fz = fused_path(st, meta["detected_taus"], cfgs, sp, gate=j["local"].endswith("-Gate"), G=G, fc=fc)
+    fz = fused_path(st, meta["detected_taus"], cfgs, sp, gate=j["local"].endswith("-Gate"), G=G, fc="post" if crit == "filt" else fc)
     tt = np.arange(1, len(th))
-    head = np.where(np.isnan(fz[:, tt - 1]), loc[tt][None, :], fz[:, tt - 1])
-    err = np.abs(head - th[tt][None, :]).mean(1)
+    head = np.where(np.isnan(fz[:, tt - 1]), loc[tt][None, :], fz[:, tt - 1])      # the head after batch t - 1, t = 1..T-1
+    # crit "fc": that state's theta for the forecast of batch t against theta*_t.
+    # crit "filt": its filtered estimate against the same batch, |E[theta | batches up to t - 1] - theta*_{t-1}| (the
+    # local estimate in the row of batch t is the local state after batch t - 1).  This covers the estimates after
+    # batches 0..T-2; calib.recall.summarize_tf scores 1..T-2 (theta*_0 is not in a raw file).  After batch 0 the
+    # head is the local learner, the same for every setting, so the order of the settings is not affected.
+    ref = th[tt - 1] if crit == "filt" else th[tt]
+    err = np.abs(head - ref[None, :]).mean(1)
     cell = j["design"] + ("+gate" if j["local"].endswith("-Gate") else "")
-    return dict(seed=j["seed"], cell=cell, ts=j["tau_source"], loc=float(np.abs(loc[tt] - th[tt]).mean()), err=err.tolist())
+    return dict(seed=j["seed"], cell=cell, ts=j["tau_source"], loc=float(np.abs(loc[tt] - ref).mean()), err=err.tolist())
 
 
 def main(argv=None):
@@ -112,8 +120,10 @@ def main(argv=None):
     ap.add_argument("--tuned", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=8)
-    ap.add_argument("--grid", type=int, default=401)
+    ap.add_argument("--grid", type=int, default=401)      # theta grid points of the filter here; the driver's ThetaFuser has 1201
     ap.add_argument("--fc", default="post", choices=("post", "pred"), help="theta of the forecast (HeadSpec.tf_fc)")
+    ap.add_argument("--crit", default="fc", choices=("fc", "filt"),
+                    help="fc: theta of the forecast against theta* of the forecast batch; filt: filtered estimate against the same batch")
     ap.add_argument("--q", type=float, nargs="*", default=list(Q_GRID))
     ap.add_argument("--h", type=float, nargs="*", default=list(H_GRID))
     ap.add_argument("--w", type=float, nargs="*", default=list(W_GRID))
@@ -124,7 +134,7 @@ def main(argv=None):
     cfgs = list(itertools.product(a.q, a.h, a.w))
     metas = sorted(str(p) for p in (Path(a.dir) / "meta").glob("*.json"))
     with ProcessPoolExecutor(a.workers) as ex:
-        R = list(ex.map(one, [(p, sp, cfgs, a.grid, a.fc) for p in metas]))
+        R = list(ex.map(one, [(p, sp, cfgs, a.grid, a.fc, a.crit) for p in metas]))
     rows = [dict(seed=r["seed"], cell=r["cell"], q=q, h=h, wflat=w, err=e, loc=r["loc"]) for r in R for (q, h, w), e in zip(cfgs, r["err"])]
     d = pd.DataFrame(rows)
     ps = d.groupby(["q", "h", "wflat", "seed"])[["err", "loc"]].mean().reset_index()       # per seed: all its streams, both cells
@@ -132,9 +142,9 @@ def main(argv=None):
     bycell = d.groupby(["q", "h", "wflat", "cell"]).err.mean().unstack().reset_index()
     g = g.merge(bycell, on=["q", "h", "wflat"]).sort_values("err").reset_index(drop=True)
     best = g.iloc[0]
-    res = dict(tuned, tf=dict(fc=a.fc, q=float(best.q), h=float(best.h), wflat=float(best.wflat), val_err=float(best.err), val_se=float(best.se),
-                              val_err_local=float(best["loc"]), criterion="mean |theta_hat - theta*| of the hard-decision fused head, all forecasts, "
-                              "validation seeds, cells S (batch 20) and H+gate pooled", n_streams=len(R), grid=dict(q=a.q, h=a.h, wflat=a.w)))
+    res = dict(tuned, tf=dict(fc=a.fc, crit=a.crit, q=float(best.q), h=float(best.h), wflat=float(best.wflat), val_err=float(best.err), val_se=float(best.se),
+                              val_err_local=float(best["loc"]), criterion=("mean |E[theta | batches up to t] - theta*_t|" if a.crit == "filt" else "mean |theta of the forecast - theta*| over all forecasts")
+                              + " of the hard-decision fused head (local estimate where it holds no recalled learner), validation seeds, cells S (batch 20) and H+gate pooled", n_streams=len(R), grid=dict(q=a.q, h=a.h, wflat=a.w)))
     Path(a.out).write_text(json.dumps(res, indent=1))
     g.to_csv(Path(a.out).with_suffix(".grid.csv"), index=False)
     print(g.round(4).to_string())

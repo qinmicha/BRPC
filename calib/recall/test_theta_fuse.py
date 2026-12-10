@@ -103,6 +103,9 @@ def test_posterior_advance():
 def test_rank_move():
     """fuse_move / fuse_forecast: sorted draws go to the particles in rank order; tied particles (64 at 0, 64 at 3,
     as produced by the clip in ThetaFuser.sample) receive increasing draws in index order."""
+    import math
+
+    from calib.particles import ParticleSet
     from calib.recall.learner import RecalledLearner
 
     for name in ("fuse_forecast", "fuse_move"):
@@ -110,13 +113,11 @@ def test_rank_move():
         th = torch.cat([torch.zeros(64), torch.full((64,), 3.0), torch.rand(72, generator=g) * 2.9 + 0.05]).double()
         th = th[torch.randperm(200, generator=g)]
 
-        class PS:
-            theta = th[:, None].clone()
-
         class PF:
-            particles = PS()
+            particles = ParticleSet(theta=th[:, None].clone(), logw=torch.full((200,), -math.log(200.0), dtype=torch.float64))
         obj = RecalledLearner.__new__(RecalledLearner)
         obj.pf = PF()
+        post_mean = float(th.mean())
         draws = torch.rand(200, generator=g, dtype=torch.float64)
         getattr(obj, name)(draws)
         new = obj.pf.particles.theta[:, 0]
@@ -126,6 +127,8 @@ def test_rank_move():
         mid = torch.nonzero((th > 0) & (th < 3)).reshape(-1)
         assert torch.equal(new[mid][torch.argsort(th[mid])], srt[64:136]), name
         assert bool(getattr(obj, "skip_pf_once", False)) == (name == "fuse_move")
+        if name == "fuse_forecast":                    # the posterior mean is kept for the report (theta_filt)
+            assert abs(obj.theta_post_mean - post_mean) < 1e-12 and abs(float(new.mean()) - post_mean) > 1e-3
 
 
 if __name__ == "__main__":

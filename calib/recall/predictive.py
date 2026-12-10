@@ -58,6 +58,8 @@ class Component:
     groups: List[Tuple[torch.Tensor, torch.Tensor, float]]   # (particle idx, chol L [N,N], logdet)
     diag: List[torch.Tensor]         # per group diag of Sigma [N]
     theta_mean: float
+    theta_filt: Optional[float] = None   # mean of theta under the filtered posterior, when the forecast particles
+                                         # are not that posterior (HeadSpec.tf_fc = "pred"); None = theta_mean
 
 
 @dataclass
@@ -69,6 +71,12 @@ class Frozen:
         lw = torch.tensor([c.log_we for c in self.comps], dtype=torch.float64)
         w = torch.softmax(lw, 0)
         return float(sum(float(wi) * c.theta_mean for wi, c in zip(w, self.comps)))
+
+    def theta_filt(self) -> float:
+        """The same average with every component's filtered estimate (its theta_mean unless it carries another)."""
+        lw = torch.tensor([c.log_we for c in self.comps], dtype=torch.float64)
+        w = torch.softmax(lw, 0)
+        return float(sum(float(wi) * (c.theta_mean if c.theta_filt is None else c.theta_filt) for wi, c in zip(w, self.comps)))
 
 
 def _chol(S: torch.Tensor) -> Tuple[torch.Tensor, float]:
@@ -105,7 +113,8 @@ def delta_ready(ds) -> bool:
 
 
 def freeze_expert(theta: torch.Tensor, logw: torch.Tensor, delta_state, X: torch.Tensor,
-                  emulator: Emulator, rho: float, sigma_eps: float, log_we: float = 0.0) -> Component:
+                  emulator: Emulator, rho: float, sigma_eps: float, log_we: float = 0.0,
+                  theta_filt: Optional[float] = None) -> Component:
     X = X.to(torch.float64)
     mu_sim, _ = emulator.predict(X, theta)
     mu = rho * mu_sim
@@ -137,7 +146,8 @@ def freeze_expert(theta: torch.Tensor, logw: torch.Tensor, delta_state, X: torch
         L, ld = _chol(Sig)
         groups.append((torch.arange(P), L, ld)); diags.append(torch.diagonal(Sig).clone())
     th_mean = float((torch.exp(lw) * theta[:, 0]).sum())
-    return Component(log_we=float(log_we), logw=lw, mu=mu, groups=groups, diag=diags, theta_mean=th_mean)
+    return Component(log_we=float(log_we), logw=lw, mu=mu, groups=groups, diag=diags, theta_mean=th_mean,
+                     theta_filt=None if theta_filt is None else float(theta_filt))
 
 
 def state_tag(cal_or_list) -> float:
@@ -164,7 +174,8 @@ def freeze_calibrator(cal, X: torch.Tensor, emulator: Emulator, rho: float, sigm
     for k, e in enumerate(experts):
         if substitute is not None and substitute[0] == k:
             c = substitute[1]
-            c = Component(log_we=float(lm[k]), logw=c.logw, mu=c.mu, groups=c.groups, diag=c.diag, theta_mean=c.theta_mean)
+            c = Component(log_we=float(lm[k]), logw=c.logw, mu=c.mu, groups=c.groups, diag=c.diag, theta_mean=c.theta_mean,
+                          theta_filt=c.theta_filt)
         elif reuse:
             c = base.comps[k]
         else:
@@ -179,7 +190,8 @@ def mix(frozens: List[Frozen], log_pis: List[float]) -> Frozen:
     out = Frozen()
     for fr, lp in zip(frozens, log_pis):
         for c in fr.comps:
-            out.comps.append(Component(log_we=c.log_we + lp, logw=c.logw, mu=c.mu, groups=c.groups, diag=c.diag, theta_mean=c.theta_mean))
+            out.comps.append(Component(log_we=c.log_we + lp, logw=c.logw, mu=c.mu, groups=c.groups, diag=c.diag, theta_mean=c.theta_mean,
+                                       theta_filt=c.theta_filt))
     return out
 
 
@@ -194,7 +206,7 @@ def widen(fr: Frozen, c: float) -> Frozen:
         N = comp.mu.shape[0]
         out.comps.append(Component(log_we=comp.log_we, logw=comp.logw, mu=comp.mu,
                                    groups=[(idx, L * c, ld + 2.0 * N * math.log(c)) for idx, L, ld in comp.groups],
-                                   diag=[d * (c * c) for d in comp.diag], theta_mean=comp.theta_mean))
+                                   diag=[d * (c * c) for d in comp.diag], theta_mean=comp.theta_mean, theta_filt=comp.theta_filt))
     return out
 
 
@@ -232,7 +244,7 @@ def stats(fr: Frozen, Y: torch.Tensor, joint_only: bool = False) -> dict:
     lp = float(torch.logsumexp(torch.cat(terms), 0))
     if joint_only:
         return dict(lp=lp)
-    out = dict(lp=lp, m1=m1, m2=m2, theta=fr.theta_mean())
+    out = dict(lp=lp, m1=m1, m2=m2, theta=fr.theta_mean(), theta_filt=fr.theta_filt())
     if want_pit:
         out["pit"] = pit
     return out
@@ -253,6 +265,9 @@ def finish(st: dict, Y: torch.Tensor, f_true: Optional[torch.Tensor] = None) -> 
     if f_true is not None:
         out["rmse_f"] = float(torch.sqrt(((m1 - f_true.to(torch.float64).reshape(-1)) ** 2).mean()))
     out["theta_hat"] = st["theta"]
+    # theta_filt: posterior mean of theta in the state that makes this forecast, before any transition of theta
+    # (= theta_hat for every learner whose forecast particles are its posterior particles)
+    out["theta_filt"] = st.get("theta_filt", st["theta"])
     if st.get("pit") is not None:
         # interval diagnostics (opt-in).  sd_pred: mean predictive sd per point (the central 90% interval of the
         # moment-matched Gaussian is m1 +- Z90 sd).  cov90, cov50: share of points inside the exact mixture's
@@ -283,7 +298,8 @@ def mix_stats(parts: List[Tuple[float, dict]]) -> dict:
     out = dict(lp=float(torch.logsumexp(lps, 0)) - math.log(tot),
                m1=sum((pi / tot) * st["m1"] for pi, st in parts),
                m2=sum((pi / tot) * st["m2"] for pi, st in parts),
-               theta=float(sum((pi / tot) * st["theta"] for pi, st in parts)))
+               theta=float(sum((pi / tot) * st["theta"] for pi, st in parts)),
+               theta_filt=float(sum((pi / tot) * st.get("theta_filt", st["theta"]) for pi, st in parts)))
     if all(st.get("pit") is not None for _, st in parts):       # the CDF of a mixture is the mixture of the CDFs
         out["pit"] = sum((pi / tot) * st["pit"] for pi, st in parts)
     return out

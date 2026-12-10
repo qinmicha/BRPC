@@ -218,6 +218,9 @@ class Head:
         self.cur_label = None
         self.last_q = None          # (entrances, q) at the last retrieval
         self.pi = None
+        self.pi_filt = None         # M1: weights after the last update and before the fixed share (filtered weights of the
+                                    # mixture indicator); None until the first update of the segment, when the start
+                                    # weights are both the filtered and the forecast weights
         self.hist_scores = {"local": [], "rec": []}
         self.fr_rec = None
         self.tf_p = None            # th_fuse: the fused grid posterior of the recalled learner
@@ -504,7 +507,7 @@ def head_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sigm
     src = h.leader if h.leader is not None else h
     out = dict(recall_on=0, Qsize=len(src.last_q[0]) if src.last_q is not None else 0,
                qmax=float(max(src.last_q[1])) if src.last_q is not None and len(src.last_q[1]) else float("nan"),
-               pi_rec=float("nan"))
+               pi_rec=float("nan"), pi_rec_filt=float("nan"))
     st_l = getattr(fr_loc, "_stats", None)
     if st_l is None:
         st_l = stats(fr_loc, Y)
@@ -531,12 +534,20 @@ def head_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sigm
     lp_r = (st_r["lp"] / N) * N
     if sp.mix in ("M1", "M1T"):
         pi = h.pi
-        out.update(finish(mix_stats([(float(pi[0]), st_l), (float(pi[1]), st_r)]), Y, F))
+        pf = h.pi_filt if h.pi_filt is not None else pi     # filtered weights of the state that makes this forecast
+        ms = mix_stats([(float(pi[0]), st_l), (float(pi[1]), st_r)])
+        # theta_filt = E[theta | batches before this one]: the parts' filtered means under the filtered weights of the
+        # mixture indicator.  pi already holds the fixed share, which is the indicator's transition to this batch, so it
+        # weights the forecast and theta_hat (as before) but not the filtered estimate
+        ms["theta_filt"] = float(pf[0] * st_l["theta_filt"] + pf[1] * st_r["theta_filt"])
+        out.update(finish(ms, Y, F))
         out["pi_rec"] = float(pi[1])
+        out["pi_rec_filt"] = float(pf[1])
         eta = sp.eta if sp.mix == "M1T" else 1.0
         lw = np.log(np.maximum(pi, 1e-300)) + eta * np.array([lp_l, lp_r])
         lw -= lw.max()
         p = np.exp(lw); p /= p.sum()
+        h.pi_filt = p.copy()        # the normalised update, before the fixed share
         h.pi = (1 - sp.alpha) * p + sp.alpha / 2.0
     elif sp.mix == "M2":
         hl, hr = h.hist_scores["local"][-3:], h.hist_scores["rec"][-3:]
@@ -553,7 +564,8 @@ def leader_fc(src: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sigma_
     fc = src._fc
     if fc is None or fc["key"] is not fr_loc:
         with src.rng:
-            comp = freeze_expert(src.learner.pf.particles.theta, src.learner.pf.particles.logw, src.learner.delta_state, X, emu, rho, sigma_eps)
+            comp = freeze_expert(src.learner.pf.particles.theta, src.learner.pf.particles.logw, src.learner.delta_state, X, emu, rho, sigma_eps,
+                                 theta_filt=getattr(src.learner, "theta_post_mean", None))
         fr_rec = freeze_calibrator(cal, X, emu, rho, sigma_eps, substitute=(ai, comp), base=fr_loc)
         st_r = stats(fr_rec, Y)
         fc = dict(key=fr_loc, stats=st_r, full=finish(st_r, Y, F))
@@ -609,6 +621,7 @@ def vague_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sig
             w[k] = p
     keys = [k for k in ("loc", "rec", "vague") if k in parts]
     pi = np.array([w[k] for k in keys])
+    # theta_filt of this row is still mixed with the forecast weights (head not used with the fused-theta profiles)
     out.update(finish(mix_stats([(float(p), parts[k]) for p, k in zip(pi, keys)]), Y, F))
     out.update(recall_on=int("rec" in parts), pi_rec=float(w["rec"]) if "rec" in w else float("nan"),
                vague_on=int("vague" in parts), pi_vague=float(w["vague"]) if "vague" in w else float("nan"))
@@ -628,6 +641,7 @@ def ctrl_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, rho, sc_loc: d
         return out
     st_c = C.forecast(cal, fr_loc, ai, X, Y, F, rho)["stats"]
     pi = h.pi
+    # theta_filt of this row is still mixed with the forecast weights (head not used with the fused-theta profiles)
     out.update(finish(mix_stats([(float(pi[0]), st_l), (float(pi[1]), st_c)]), Y, F))
     out.update(pi_rec=float(pi[1]), ctrl_on=1)
     h.pi = _share_update(pi, [st_l["lp"], st_c["lp"]], sp.alpha)
@@ -643,10 +657,12 @@ def r2_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sigma_
         parts.append(leader_fc(L, cal, fr_loc, ai, X, Y, F, emu, rho, sigma_eps)["stats"])
     for ex in h.extra:
         with h.rng:
-            comp = freeze_expert(ex["learner"].pf.particles.theta, ex["learner"].pf.particles.logw, ex["learner"].delta_state, X, emu, rho, sigma_eps)
+            comp = freeze_expert(ex["learner"].pf.particles.theta, ex["learner"].pf.particles.logw, ex["learner"].delta_state, X, emu, rho, sigma_eps,
+                                 theta_filt=getattr(ex["learner"], "theta_post_mean", None))
         parts.append(stats(freeze_calibrator(cal, X, emu, rho, sigma_eps, substitute=(ai, comp), base=fr_loc), Y))
     pi = h.pi_all
     assert len(pi) == len(parts), (len(pi), len(parts))
+    # theta_filt of this row is still mixed with the forecast weights (head not used with the fused-theta profiles)
     out.update(finish(mix_stats([(float(w), st) for w, st in zip(pi, parts)]), Y, F))
     out.update(recall_on=1, pi_rec=float(pi[1:].sum()), n_rec=len(parts) - 1, pi_extra=float(pi[len(pi) - len(h.extra):].sum()))
     h.pi_all = _share_update(pi, [st["lp"] for st in parts], sp.alpha)
