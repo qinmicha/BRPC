@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from calib.recall.summarize_tf import block, ci, code_version, load, ser
+from calib.recall.summarize_tf import block, ci, code_version, incomplete_line, load, ser
 
 CELLS = [("tf_S6", "full, batch 6"), ("tf_S10", "full, batch 10"), ("tf_S", "full, batch 20"),
          ("tf_Hn", "mixed, no gate"), ("tf_H", "mixed, gate")]
@@ -30,7 +30,9 @@ def main(argv=None):
     ap.add_argument("--allow_incomplete", action="store_true", help="make the tables although raw files are missing (see summarize_tf.load)")
     a = ap.parse_args(argv)
     D = {n: str(Path(a.root) / d) for d, n in CELLS if (Path(a.root) / d / "raw").exists()}
-    X = {n: load(p, n, a.workers, allow_incomplete=a.allow_incomplete) for n, p in D.items()}
+    notes = []                          # incomplete folders (summarize_tf.load), named in a line of the header
+    X = {n: load(p, n, a.workers, allow_incomplete=a.allow_incomplete, notes=notes) for n, p in D.items()}
+    inc = incomplete_line(notes)
     if a.seeds:
         X = {n: x[x.seed.isin(a.seeds)] for n, x in X.items()}
     out = ["Fused theta, all official cells.  Mean [95% t interval] over seeds; levels unsigned, differences signed.",
@@ -38,7 +40,7 @@ def main(argv=None):
            "theta_err_fc = |theta of that state's forecast of batch s + 1 - theta*_{s+1}|, and subset rev3 = the states after 1 to 3 batches of a true "
            "revisit segment (their filtered estimate and their forecast of the next batch).",
            "Seeds per cell: " + ", ".join(f"{n}: {x.seed.nunique()}" for n, x in X.items()),
-           "Code version per cell (profile.json): " + ", ".join(f"{n}: {code_version(p)}" for n, p in D.items()), ""]
+           "Code version per cell (profile.json): " + ", ".join(f"{n}: {code_version(p)}" for n, p in D.items()), *inc, ""]
     for met in ("theta_err", "theta_err_fc", "rmse_f", "ls_joint", "cov90"):
         for sub in ("all", "rev3"):
             out.extend([f"## {met}, subset {sub}", "", "| | " + " | ".join(X) + " |", "|---|" + "---|" * len(X)])
@@ -49,7 +51,7 @@ def main(argv=None):
         block(out, n, x)
     od = Path(a.out); od.mkdir(parents=True, exist_ok=True)
     (od / "tf_cells.md").write_text("\n".join(out), encoding="utf-8")
-    print("\n".join(out[:5 + 8 * (len(ROWS) + 5)]))       # the header and the first eight tables
+    print("\n".join(out[:5 + len(inc) + 8 * (len(ROWS) + 5)]))       # the header and the first eight tables
 
 
 if __name__ == "__main__":

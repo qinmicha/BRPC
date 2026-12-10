@@ -22,8 +22,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -39,16 +41,72 @@ PAIRS = [("tf - PS", "tf", "PS"), ("tf - tfflat (history, same estimator)", "tf"
          ("tf:M1 - PS", "tf:M1", "PS"), ("tf:M1 - tfflat:M1", "tf:M1", "tfflat:M1"), ("tf:M1 - both:M1", "tf:M1", "both:M1"), ("both:M1 - PS", "both:M1", "PS")]
 
 
-def one(arg) -> pd.DataFrame:
-    f, tag = arg
+ALPHA_M1 = 0.2          # fixed share of the M1 mixture in the fused-theta profiles; used when a raw file has no meta file
+
+
+def m1_filt_weight(g: pd.DataFrame, alpha: float) -> np.ndarray:
+    """Filtered weight of the recalled learner in the rows (sorted by t) of one ":M1" head, from the forecast weight
+    pi_rec; nan where recall is off.  The M1 mixture of the driver starts between two restarts of the local learner
+    (rows with the same t - n_det + 1) with one pair of weights, both filtered and forecast: pi_rec of the first row
+    with recall on.  Every later forecast has pi_rec = (1 - alpha) filtered + alpha / 2 (fixed share)."""
+    on = (g.recall_on == 1).to_numpy()
+    pr = g.pi_rec.to_numpy(float)
+    pf = np.where(on, (pr - alpha / 2.0) / (1.0 - alpha), np.nan)
+    first = on & ~pd.Series(np.where(on, (g.t - g.n_det).to_numpy(float), np.nan)).duplicated().to_numpy()
+    pf[first] = pr[first]
+    return pf
+
+
+def m1_rebuild(df: pd.DataFrame, filt: pd.Series, alphas: dict) -> pd.Series:
+    """``filt`` (the filtered estimate of every row of ``df``, sorted by method and t) with the rows of the ":M1" heads
+    rebuilt, for a file without the column pi_rec_filt (written before commit d3d7253).  Such a file holds, in an M1
+    row with recall on, the mixture of the two parts under the forecast weights.  Rebuilt value: pf f(hard head) +
+    (1 - pf) f(local) with pf = m1_filt_weight (alpha of the head from ``alphas``, else ALPHA_M1) and f = ``filt`` in
+    the row of the same batch; hard head = the method without ":M1" (it owns the recalled learner), local = the
+    baseline.  A row with recall off holds the local value and is kept.  A head for which the file lacks a part of
+    this (the columns pi_rec, recall_on, n_det, local; a row of the hard head or of the baseline) gets no value."""
+    filt = filt.astype(float).copy()
+    G = dict(tuple(df.groupby("method", sort=False)))
+    by = {m: pd.Series(filt[g.index].to_numpy(), index=g.t.to_numpy()) for m, g in G.items()}
+    for m, g in G.items():
+        if not m.endswith(":M1"):
+            continue
+        v = np.full(len(g), np.nan)
+        hard, loc = by.get(m[:-len(":M1")]), by.get(str(g.local.iloc[0])) if "local" in g.columns else None
+        if hard is not None and loc is not None and {"pi_rec", "recall_on", "n_det"} <= set(g.columns) and hard.index.is_unique and loc.index.is_unique:
+            pf = m1_filt_weight(g, float(alphas.get(m, ALPHA_M1)))
+            v = np.where(np.isnan(pf), filt[g.index].to_numpy(), pf * hard.reindex(g.t).to_numpy() + (1.0 - pf) * loc.reindex(g.t).to_numpy())
+            if np.isnan(v).any():
+                v[:] = np.nan
+        filt[g.index] = v
+    return filt
+
+
+def _alphas(f) -> dict:
+    """Head name -> alpha, from the meta file of the job that wrote raw file ``f`` (meta/<job key>.json next to raw/);
+    empty when it cannot be read."""
+    try:
+        p = Path(f)
+        return {h["name"]: h["alpha"] for h in json.loads((p.parent.parent / "meta" / (p.name[:-len(".csv.gz")] + ".json")).read_text())["heads"]}
+    except Exception:
+        return {}
+
+
+def rows(f) -> pd.DataFrame:
+    """The rows of raw file ``f``, sorted by method and t, with theta_err, theta_err_fc and ``head`` (the method name
+    without the local learner: a key of HEADS for the heads of the tables)."""
     df = pd.read_csv(f, usecols=lambda c: c in {"method", "local", "seed", "tau_source", "revisit", "n_true", "n_det", "theta_hat", "theta_star",
-                                                 "rmse_f", "ls_joint", "cov90", "recall_on", "L", "mag", "phase", "t", "theta_filt"})
+                                                 "rmse_f", "ls_joint", "cov90", "recall_on", "L", "mag", "phase", "t", "theta_filt",
+                                                 "pi_rec", "pi_rec_filt"})
     # theta_err: filtered estimate against the same batch, |E[theta | batches up to s] - theta*_s|, stored with the
     # state that holds it.  The row of batch t is written by the state after batch t - 1 (it makes the forecast of
-    # batch t), so theta_err of the row = |theta_filt of the row - theta_star of the previous row| (s = t - 1);
-    # theta_filt is theta_hat unless the forecast uses the propagated posterior (HeadSpec.tf_fc = "pred").  Every
-    # metric of a row then refers to the same state, and a subset of rows is a set of states: rev3 = the states after
-    # 1 to 3 batches of a revisit segment (their filtered estimate and their forecast of the next batch).
+    # batch t), so theta_err of the row = |theta_filt of the row - theta_star of the previous row| (s = t - 1).
+    # theta_filt differs from theta_hat in two kinds of rows with recall on: a head that forecasts with the
+    # propagated posterior (HeadSpec.tf_fc = "pred"), and an M1 head, whose theta_hat mixes the two parts with the
+    # forecast weights (after the fixed share) and whose theta_filt mixes their filtered estimates with the filtered
+    # weights (before it).  Every metric of a row then refers to the same state, and a subset of rows is a set of
+    # states: rev3 = the states after 1 to 3 batches of a revisit segment (their filtered estimate and their forecast
+    # of the next batch).
     # No value: the first row of a stream (the estimate after batch 0: batch 0 has no row, so theta*_0 is not in the
     # file) and a row whose previous row is not batch t - 1; the estimate after the last batch has no row.  On
     # subset "all" these are the same (estimate, truth) pairs as with the value kept in the row of batch s.
@@ -56,16 +114,27 @@ def one(arg) -> pd.DataFrame:
     # tables before 2026-12-09).
     df = df.sort_values(["method", "t"], kind="stable").reset_index(drop=True)
     filt = df["theta_filt"] if "theta_filt" in df.columns else df["theta_hat"]
+    if "pi_rec_filt" not in df.columns:
+        # files written before the M1 rows held the mixture under the filtered weights (with or without the column
+        # theta_filt): rebuilt from the forecast weights and the rows of the two parts
+        filt = m1_rebuild(df, filt, _alphas(f))
     prev = df["theta_star"].groupby(df["method"]).shift(1)
     ok = df["t"].groupby(df["method"]).shift(1) == df["t"] - 1
     df["theta_err"] = (filt - prev.where(ok)).abs()
     if "theta_filt" not in df.columns:
-        # files written before the column existed: theta_hat is the filtered estimate except for the heads that
-        # forecast with the propagated posterior (the ":tfp" / ":tfflatp" heads of figs/recall/s02/v2; every later
-        # run with tf_fc = "pred" writes theta_filt).  Their filtered estimate is not in the file: no value.
+        # files written before the column existed: theta_hat is the filtered estimate of the baseline and of a
+        # hard-decision head that forecasts with its posterior; the M1 heads are rebuilt above.  The heads that
+        # forecast with the propagated posterior (the ":tfp" / ":tfflatp" heads of figs/recall/s02/v2 and their M1
+        # heads; every later run with tf_fc = "pred" writes theta_filt) have no filtered estimate in the file: no value.
         df.loc[df.method.str.contains(":tfp|:tfflatp", regex=True), "theta_err"] = np.nan
     df["theta_err_fc"] = (df.theta_hat - df.theta_star).abs()
     df["head"] = [("PS" if m.startswith("PS-") else m.split("BRPC-F", 1)[1]).replace("-Gate", "") for m in df.method]
+    return df
+
+
+def one(arg) -> pd.DataFrame:
+    f, tag = arg
+    df = rows(f)
     df = df[df["head"].isin(HEADS)]
     nt, nd, rev = df.n_true, df.n_det, df.revisit == 1
     out = []
@@ -81,12 +150,14 @@ def one(arg) -> pd.DataFrame:
     return a
 
 
-def load(d: str, tag: str, workers: int, pattern: str = "*.csv.gz", allow_incomplete: bool = False) -> pd.DataFrame:
+def load(d: str, tag: str, workers: int, pattern: str = "*.csv.gz", allow_incomplete: bool = False, notes: Optional[list] = None) -> pd.DataFrame:
     """Per-stream aggregates of the raw files of folder ``d`` that match ``pattern``.  A table must not be made from a
     part of a run unnoticed: no raw file -> exit; default pattern and a manifest with its job list (profile.json,
     ``job_keys``) -> every job must have its raw file; otherwise (a pattern, or no job list) every seed must have the
     same number of streams.  ``allow_incomplete``: the last two print a line starting with WARNING instead of
-    exiting."""
+    exiting.  Nothing is dropped then: every file that is there is used, the seeds with fewer streams than the others
+    are named, and the text is appended to the list ``notes``, which the caller writes at the top of its tables
+    (incomplete_line)."""
     raw = Path(d) / "raw"
     fs = [(str(f), tag) for f in sorted(raw.glob(pattern)) if ".tmp." not in f.name]
     if not fs:
@@ -96,25 +167,36 @@ def load(d: str, tag: str, workers: int, pattern: str = "*.csv.gz", allow_incomp
         if not allow_incomplete:
             raise SystemExit(f"{d}: {msg}.  Stopped; --allow_incomplete makes the tables from the files that are there.")
         print(f"WARNING {d}: {msg}", flush=True)
+        if notes is not None:
+            notes.append(f"{tag} ({d}): {msg}")
     keys = None
     if pattern == "*.csv.gz" and (Path(d) / "profile.json").exists():
         try:
             keys = json.loads((Path(d) / "profile.json").read_text()).get("job_keys")
         except Exception:
             keys = None
-    if keys:
-        miss = [k for k in keys if not (raw / f"{k}.csv.gz").exists()]       # the runner writes raw/<job key>.csv.gz
-        if miss:
-            incomplete(f"{len(miss)} of the {len(keys)} jobs of profile.json have no raw file, e.g. {', '.join(miss[:3])}")
+    miss = [k for k in keys if not (raw / f"{k}.csv.gz").exists()] if keys else []       # the runner writes raw/<job key>.csv.gz
+    msg = f"{len(miss)} of the {len(keys)} jobs of profile.json have no raw file, e.g. {', '.join(miss[:3])}" if miss else ""
+    if miss and not allow_incomplete:
+        incomplete(msg)                                  # stops before the files are read
     with ProcessPoolExecutor(workers) as ex:
         parts = list(ex.map(one, fs))
-    if not keys:
-        n = pd.Series([int(p.seed.iloc[0]) for p in parts]).value_counts().sort_index()      # streams per seed
-        if n.nunique() > 1:
-            few = n[n < n.max()]
-            incomplete(f"the seeds have different numbers of streams in raw/{pattern} (most: {int(n.max())}; fewer: "
-                       + ", ".join(f"seed {s}: {c}" for s, c in list(few.items())[:5]) + (", ..." if len(few) > 5 else "") + ")")
+    n = pd.Series([int(p.seed.iloc[0]) for p in parts]).value_counts().sort_index()      # streams per seed
+    few = {int(s): int(c) for s, c in n[n < n.max()].items()}
+    # the seeds of the missing jobs, also those without any file (the runner's job keys start with s<seed>_)
+    few.update({int(x.group(1)): int(n.get(int(x.group(1)), 0)) for x in (re.match(r"s(\d+)_", k) for k in miss) if x})
+    fewer = ", ".join(f"seed {s}: {c}" for s, c in sorted(few.items())[:5]) + (", ..." if len(few) > 5 else "")
+    if miss:
+        incomplete(msg + (f"; seeds with fewer streams than the others (most: {int(n.max())}): {fewer}" if few else ""))
+    elif not keys and few:
+        incomplete(f"the seeds have different numbers of streams in raw/{pattern} (most: {int(n.max())}; fewer: {fewer})")
     return pd.concat(parts, ignore_index=True)
+
+
+def incomplete_line(notes: list) -> list:
+    """The line (or nothing) that a table made with allow_incomplete carries below its header: the folders that are
+    incomplete with their counts, as load recorded them in ``notes``."""
+    return ["INCOMPLETE, made with --allow_incomplete from the files that are there (nothing dropped): " + "; ".join(notes)] if notes else []
 
 
 def _bound(x: float, signed: bool) -> str:
@@ -198,23 +280,24 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--allow_incomplete", action="store_true", help="make the tables although raw files are missing (see load)")
     a = ap.parse_args(argv)
-    kw = dict(allow_incomplete=a.allow_incomplete)
+    notes, dirs = [], {}                # incomplete folders (load); folder of every cell that is read
+    kw = dict(allow_incomplete=a.allow_incomplete, notes=notes)
     od = Path(a.out)
     od.mkdir(parents=True, exist_ok=True)
     out = ["Fused theta, official runs.  " + __doc__.split("Cells:", 1)[1].strip().replace("\n", " "), ""]
     frames = []
     if a.S:
-        S = load(a.S, "S", a.workers, **kw); frames.append(S)
+        S = load(a.S, "S", a.workers, **kw); frames.append(S); dirs["S"] = a.S
         block(out, "Full coverage, batch size 20 (design S)", S)
     if a.H:
-        H = load(a.H, "H+gate", a.workers, **kw); frames.append(H)
+        H = load(a.H, "H+gate", a.workers, **kw); frames.append(H); dirs["H+gate"] = a.H
         P = None
         if a.Hplain:
             P = load(a.Hplain, "H", a.workers, "*_H_sig0.2_*BRPC-F.csv.gz", **kw)
-            P = P[P.seed.isin(H.seed.unique())]; frames.append(P)
+            P = P[P.seed.isin(H.seed.unique())]; frames.append(P); dirs["H"] = a.Hplain
         block(out, "Mixed coverage with the gate (design H, gated learners)", H, Xplain=P)
     if a.yxc:
-        Y = load(a.yxc, "yxc", a.workers, **kw); frames.append(Y)
+        Y = load(a.yxc, "yxc", a.workers, **kw); frames.append(Y); dirs["yxc"] = a.yxc
         block(out, "Cyclic sudden environment, all settings pooled", Y)
         for mag in sorted(Y.mag.dropna().unique()):
             X = Y[Y.mag == mag]
@@ -223,6 +306,7 @@ def main(argv=None):
             for label, p, q in PAIRS[:5]:
                 out.append(f"| {label} | " + " | ".join(ci(ser(X, p, "theta_err", s) - ser(X, q, "theta_err", s)) for s in SUBS) + " |")
             out.append("")
+    out[1:1] = ["Code version per cell (profile.json): " + ", ".join(f"{t}: {code_version(p)}" for t, p in dirs.items()), *incomplete_line(notes)]
     pd.concat(frames, ignore_index=True).to_csv(od / "agg_tf.csv", index=False)
     (od / "tf_tables.md").write_text("\n".join(out), encoding="utf-8")
     print("->", od / "tf_tables.md")

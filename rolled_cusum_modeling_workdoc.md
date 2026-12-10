@@ -3555,8 +3555,9 @@ the grid filter for every (q, h, wflat); criterion = mean |theta_hat - theta*| o
 all forecasts (local estimate where the head holds no recalled learner), per seed, then over seeds. Checked against
 the real head on a pilot stream (mean difference 1e-4 under full coverage). Result in `figs/recall/s02/tuned_tf.json`
 (key `tf`) and `tuned_tf.grid.csv`: q = 0.05, h = 0.02, wflat = 0.02. The criterion is flat below 0.02 in h and
-wflat (grid optimum q 0.05, h 0.002, wflat 0.002, 0.0513 against 0.0531, one standard error 0.003); the largest
-values within one standard error were taken.
+wflat (grid optimum q 0.05, h 0.002, wflat 0.002, 0.0513 against 0.0531, one standard error 0.003); h = 0.02 is the
+largest hazard on the grid within one standard error and wflat was set to the same value (wflat 0.1 at h 0.02 was
+also within one standard error, 0.0541 against 0.0545; corrected statement, 2026-12-10).
 
 Profiles (heads `:off`, `:e0.45[:M1]`, `:e0.45:tf[:M1]`, `:e0.45:tfflat[:M1]`, fused settings from `tuned["tf"]`):
 `p2tfS` = 30 test seeds, design S, batch 20 (180 jobs); `p2tfH` = 30 test seeds, design H, gated local learner (180
@@ -3607,3 +3608,115 @@ decision beside it), followed by the full block of each cell.
   `summarize_tf_v2` writes `tf_old_new.md`: the same streams before and after the correction, and the "pred" heads.
   Result: no change to three decimals in any cell or metric; "pred" against "post" (M1): theta error +0.000 to
   +0.002 (-0.003 for mixed coverage without the gate), ls_joint +0.05 to +0.11, cov90 +0.006 to +0.012.
+
+**Fused theta, official forecast rule and theta error definition (2026-12-09/10, decided by Michael; commit d3d7253 and the following one).**
+The official fused heads forecast batch t + 1 with theta drawn from the one-step predictive
+q_{t+1|t} = (1 - h) K^T q_t + h U (`HeadSpec.tf_fc = "pred"`, set through `tuned["tf"]["fc"] = "pred"`), and the
+theta error reported for every method is the filtered estimate against the truth of the same batch:
+
+    theta_err    = |E[theta | batches up to s] - theta*_s|                 (state after batch s)
+    theta_err_fc = |theta of that state's forecast of batch s + 1 - theta*_{s+1}|      (the definition of all tables before this entry)
+
+- Raw column `theta_filt` (every method and row; `calib/recall/predictive.py`: `Component.theta_filt`,
+  `Frozen.theta_filt()`, `freeze_expert(..., theta_filt=)`, `stats`, `mix_stats`, `finish`): posterior mean of theta
+  of the state that makes the row's forecast, before any theta transition; the row of batch t + 1 holds
+  E[theta | batches up to t]. It equals `theta_hat` except (1) heads with `tf_fc = "pred"`: `theta_hat` is the mean
+  of the particles drawn from q_{t+1|t}, `theta_filt` the mean of the particles drawn from q_t
+  (`RecalledLearner.fuse_forecast` stores it as `theta_post_mean`; a learner step clears it); (2) `:M1` / `:M1T`
+  heads: `theta_hat` is mixed with the forecast weights pi_{t+1|t} = (1 - alpha) p_t + alpha / 2, `theta_filt` with
+  the filtered weights p_t (normalised Bayes update before the fixed share; the start weights until the first
+  update of the segment), `Head.pi_filt`, raw column `pi_rec_filt`. The vague / control / R2 mixture heads still mix
+  `theta_filt` with their forecast weights (not used in the fused-theta profiles).
+- What the rule means per learner (read in the code and replayed from raw files by an independent review):
+  particle-filter learners (baseline with oracle / wCUSUM restarts, `:off`, `:e0.45`): the update of batch t
+  reweights and, when the effective sample size is below N/2, resamples and adds N(0, 0.1^2) noise
+  (`calib/pf.py` `step_batch`); nothing happens between the update and the next forecast, so one particle set gives
+  both the estimate and the forecast and the rule changes nothing (the move shifts the particle mean by 1e-4 on
+  average; resample-and-move fired in 97-100% of the updates checked, so the baseline forecasts with a spread of at
+  least about 0.1 in theta). BOCPD baseline: the forecast of batch t + 1 is the mixture of at most five experts
+  weighted by the run-length posterior after batch t; the hazard enters once inside the update and every expert
+  has assimilated batch t, so theta_hat is a filtered mean. A recall head on a BOCPD stream replaces only the anchor
+  expert's component (mass 0.94 on average), so its estimate includes the other experts' means. Gated learners: a
+  batch that fails the gate leaves the particle filter unchanged; the fused filter treats it as a missing
+  observation and applies the transition only. Fused heads: theta_filt is the mean of 1024 systematic draws from
+  q_t (sampling error about 3e-4); the forecast kernel is a Gaussian renormalised on [0, 3], not mean-preserving
+  near the ends.
+- `summarize_tf` (and `summarize_tf_cells`, `summarize_tf_v2`, which use its loader): theta_err of a row =
+  |theta_filt of the row - theta_star of the previous row of the same method| (no value in the first row of a
+  stream or after a gap in t: batch 0 has no row, so the estimates after batch 0 and after the last batch are not
+  scored). Subset flags are those of the row, so every metric of a subset refers to the same learner states:
+  rev3 = the states after 1 to 3 batches of a true revisit segment (their filtered estimate and their forecast of
+  the next batch). Files without `theta_filt`: theta_hat is used (`:tfp` / `:tfflatp` heads of
+  `figs/recall/s02/v2` get no value); files without `pi_rec_filt`: the filtered M1 value is rebuilt from `pi_rec`,
+  alpha and the component rows. The older summarizers (`summarize_theta`, `summarize_s2`, ...) keep the
+  forecast-time definition under the name theta_err.
+- `load()` stops on an incomplete folder (a job of `profile.json` without raw file, unequal streams per seed, no
+  file); `--allow_incomplete` (both scripts) turns that into a warning that is also written into the tables.
+  `ci` marks dropped seeds with `(n=K)` and prints a bound that would round to zero with more decimals. The header
+  of `tf_cells.md` gives the code version of every cell from the launches recorded in `profile.json`; the runner
+  prints a WARNING when a folder is resumed with another code version (finished jobs are skipped, so run-time code
+  changes need a new `--out_dir`). `summarize_tf_cells --seeds 5 6 ...` keeps the given seeds; the main table has a
+  `tfflat (level)` row.
+- `python -m calib.recall.check_tf_raw --dir <cell folder> [--workers 8]`: integrity checks of the raw files of a
+  fused-theta cell (theta_filt = theta_hat for baseline and non-fused heads; pred heads differ only with recall on;
+  M1 identities for theta_hat and theta_filt; the weight chain start / Bayes update / fixed share; tf settings of
+  the metas). Exit 0 = all pass, 1 = a check fails, 2 = M1 filtered checks skipped (file without `pi_rec_filt`).
+  `python -m calib.recall.test_tf_report`: tests of the reporting path. `python -m calib.recall.diag_tf_gate --dir
+  figs/recall/s02/v3/tf_H --out figs/recall/s02/v3/summary`: theta error of the gated cell split by "prior-only"
+  states (the local learner has restarted and no batch has passed the gate since), `tf_gate_prior.md`.
+- `tune_theta_fuse --crit filt` (default `fc`): criterion = mean |E[theta | batches up to t] - theta*_t| of the
+  hard-decision fused head (local estimate where it holds no recalled learner), estimates after batches 0..T-2,
+  independent of `--fc`; default grid 401 points (driver 1201).
+
+      python -m calib.recall.tune_theta_fuse --dir figs/recall/s02/theta_val --tuned figs/recall/s02/tuned.json --out figs/recall/s02/v3/tuned_tf_grid.json --fc pred --crit filt --q 0.02 0.05 0.1 --h 0.002 0.02 0.1 --w 0.002 0.02 0.1
+
+  Grid optimum q 0.05, h 0.002, wflat 0.002: 0.0280 (one standard error 0.0023). The settings in use (q 0.05, h 0.02,
+  wflat 0.02, fixed earlier under the forecast criterion) give 0.0301, within one standard error, and were kept;
+  baseline 0.0636. `figs/recall/s02/v3/tuned_tf.json` holds them with `fc = "pred"`.
+- Official runs, 30 test seeds, all from commit d3d7253 (first seeds 5-9, then the rest with `--allow_config_change`,
+  which only accepts the changed seed list; finished jobs are kept):
+
+      for p in S6 S10 S Hn H: python -m calib.run_recall_multiregime --profile p2tf$p --workers 8 --tuned figs/recall/s02/v3/tuned_tf.json --out_dir figs/recall/s02/v3/tf_$p
+      python -m calib.recall.summarize_tf_cells --root figs/recall/s02/v3 --out figs/recall/s02/v3/summary
+      python -m calib.recall.summarize_tf_cells --root figs/recall/s02/v3 --seeds 5 6 ... 29 --out figs/recall/s02/v3/summary_seeds5-29
+
+  theta_err over all batches, M1 version (mean [95% t interval], 30 seeds; `figs/recall/s02/v3/summary/tf_cells.md`):
+
+  | | full, batch 6 | full, batch 10 | full, batch 20 | mixed, no gate | mixed, gate |
+  |---|---|---|---|---|---|
+  | baseline | 0.154 | 0.062 | 0.031 | 0.193 | 0.095 |
+  | method before (`:e0.45:M1`) | 0.124 | 0.053 | 0.027 | 0.195 | 0.066 |
+  | flat control | 0.109 | 0.048 | 0.023 | 0.155 | 0.087 |
+  | fused theta | 0.082 | 0.036 | 0.019 | 0.151 | 0.053 |
+  | fused - baseline | -0.072 [-0.079, -0.064] | -0.026 [-0.032, -0.019] | -0.012 [-0.017, -0.007] | -0.042 [-0.047, -0.037] | -0.042 [-0.049, -0.035] |
+  | fused - flat control | -0.027 [-0.030, -0.024] | -0.012 [-0.014, -0.009] | -0.004 [-0.006, -0.002] | -0.004 [-0.005, -0.003] | -0.034 [-0.038, -0.029] |
+  | same on rev3 | -0.058 [-0.064, -0.052] | -0.028 [-0.033, -0.023] | -0.010 [-0.015, -0.006] | -0.011 [-0.014, -0.009] | -0.081 [-0.090, -0.073] |
+
+  fused M1 - baseline: rmse_f -0.052, -0.031, -0.016, -0.051, -0.040; ls_joint +0.69, +0.34, +0.26, +0.43, +0.30;
+  cov90 +0.086, +0.042, +0.020, +0.071, +0.042 (all intervals exclude zero). fused M1 - method before: ls_joint
+  +0.103, +0.101, +0.110, +0.099, +0.070; cov90 +0.003, -0.004, -0.006, +0.012, +0.002. Seeds 5-29 only (not seen
+  in the pilot): fused - baseline -0.071, -0.026, -0.013, -0.043, -0.042, same conclusions.
+- Effect of the forecast rule alone (seeds 5-9, same streams, posterior against propagated forecast, M1): theta_err
+  unchanged within 0.001; ls_joint +0.04 to +0.11; cov90 +0.006 to +0.012; rmse_f +0.000 to +0.003.
+- Caveat for the mixed + gate cell: a restart placed on a batch that fails the gate leaves the gated baseline at
+  its prior sample (mean 1.5) until the next batch that passes; these prior-only states carry a large part of the
+  baseline's theta error there (see `tf_gate_prior.md`), and the fused head holds its history prior in them.
+- Mixed + gate cell split by prior-only states (`figs/recall/s02/v3/summary/tf_gate_prior.md`, oracle and wCUSUM
+  streams, 30 seeds): prior-only states are 0.093 of all states and 0.244 of the rev3 states. Baseline theta_err
+  0.388 on them and 0.068 elsewhere; fused M1 0.167 and 0.041; fused M1 - baseline -0.221 [-0.247, -0.195] on
+  prior-only and -0.027 [-0.034, -0.019] on the other states; fused M1 - flat control M1 -0.221 and
+  -0.014 [-0.017, -0.011]. The row "part of the baseline's summed theta_err that comes from them" (0.395 all,
+  0.582 rev3) is the mean over seeds of the mean over streams of per-stream ratios; pooled over all states the
+  ratio is 0.370 and 0.571 (rev3 by restart source: 0.698 oracle, 0.467 wCUSUM).
+- Cyclic sudden environment under the official rule (5 seeds, no tuning on it):
+
+      python -m calib.run_recall_multiregime --profile yxc --workers 8 --tuned figs/recall/s02/v3/tuned_tf.json --out_dir figs/recall/s02/v3/yxc
+      python -m calib.recall.summarize_tf --yxc figs/recall/s02/v3/yxc --out figs/recall/s02/v3/summary_yxc
+
+  theta_err, all batches: baseline 0.038, method before 0.038, flat control 0.029, fused M1 0.027;
+  fused M1 - baseline -0.011 [-0.016, -0.006]; fused M1 - flat control M1 -0.002 [-0.002, -0.002]; most of the gain
+  there comes from the fused estimator itself (flat control - baseline -0.009 [-0.013, -0.005]).
+- Known limits of the reporting scripts (independent review, none occurs in the official folders): the M1 rebuild
+  for files without `pi_rec_filt` assumes shared learners (not valid for `--no_share_learners` folders) and
+  falls back to alpha 0.2 without notice when the meta file is missing; `diag_tf_gate` reads only the jobs listed
+  in `profile.json`.

@@ -3,16 +3,22 @@
 1. summarize_tf.one: theta_err of a row = |theta_filt of the row - theta_star of the previous row| (the filtered
    estimate of the state that writes the row against the truth of its last batch); no value in the first row and after
    a gap in t; theta_err_fc = |theta_hat - theta_star| of the row; subsets are sets of rows (rev3: revisit and n_true
-   2-4); a file without theta_filt uses theta_hat and gives the ":tfp" heads no value;
+   2-4); a file without theta_filt uses theta_hat and gives the ":tfp" heads no value; a file without pi_rec_filt
+   gets the ":M1" rows rebuilt with the filtered weights (first row with recall on between two restarts, later
+   rows, rows with recall off; alpha from the meta file), and no value when a part is not in the file;
 2. summarize_tf.load: a job of the manifest without raw file, unequal numbers of streams per seed and an empty folder
-   stop the summary; allow_incomplete turns the first two into a WARNING line;
+   stop the summary; allow_incomplete turns the first two into a WARNING line, drops nothing and names the folder,
+   the counts and the seeds with fewer streams in a line below the header of the tables of both main programs;
+   summarize_tf.main writes the code version;
 3. summarize_tf.ci: an interval bound that rounds to zero keeps its sign, a dropped seed is marked, fewer than two
    values give "n/a"; summarize_tf.code_version reads the launches of a manifest;
 4. predictive: theta_filt of a component travels through Frozen, stats, finish, mix_stats, mix, widen and
    freeze_calibrator(substitute=...);
 5. driver.head_forecast, M1 mixture: theta_hat is mixed with the forecast weights (after the fixed share), theta_filt
    with the filtered weights (before it); pi_rec_filt; every other value of the row is that of the forecast mixture;
-6. RecalledLearner.fuse_forecast keeps the weighted posterior mean, and a step clears it.
+6. RecalledLearner.fuse_forecast keeps the weighted posterior mean, and a step clears it;
+7. diag_tf_gate: gate_skip is the rule of ParticleFilter._x_gate_skip; prior_only marks the states from a restart to
+   the first batch that passes the gate.
 """
 from __future__ import annotations
 
@@ -38,20 +44,39 @@ HAT = [0.9, 1.0, 1.25, 1.35, 1.45, 1.75, 1.9]           # fused head: theta of t
 FILT = [0.95, 1.05, 1.15, 1.5, 1.55, 1.65, 1.85]        # fused head: filtered estimate of the state that writes the row
 BASE = [1.0, 1.15, 1.2, 1.2, 1.5, 1.9, 1.6]             # baseline: forecast theta = filtered estimate
 REV3 = [3, 4]                                           # rows with revisit == 1 and n_true in 2..4
+# an M1 head on these rows.  t - n_det + 1 = 0 in rows 0-3 and 5 in rows 4-6: two stretches between restarts of the
+# local learner.  Row 0: no recalled learner; rows 1 and 4: first forecast of the mixture in its stretch (start
+# weights); rows 2, 3, 6: later ones; row 5: the recalled learner is gone for one batch (the weights are not touched)
+M1, HARD, LOC = "SR-B-BRPC-F:e0.45:tf:M1", "SR-B-BRPC-F:e0.45:tf", "PS-B-BRPC-F"
+NAN = float("nan")
+M1_ON = [0, 1, 1, 1, 1, 0, 1]
+M1_PF = [NAN, 0.6, 0.1, 0.9, 0.3, NAN, 0.75]            # filtered weight of the recalled learner
+
+
+def _m1(alpha: float, parts, with_pf: bool = False):
+    """(theta_hat, theta_filt, columns) of the M1 head as a file before commit d3d7253 holds them: both mixed with the
+    forecast weights pi_rec = (1 - alpha) filtered + alpha / 2 (start weights in rows 1 and 4); parts = the hard
+    head's (theta_hat, theta_filt).  with_pf: as written now, theta_filt under the filtered weights and pi_rec_filt."""
+    pr = [pf if k in (1, 4) else (1.0 - alpha) * pf + alpha / 2.0 for k, pf in enumerate(M1_PF)]
+    hat, filt = ([b if not on else w * x + (1.0 - w) * b for on, w, x, b in zip(M1_ON, wts, part, BASE)]
+                 for wts, part in ((pr, parts[0]), (M1_PF if with_pf else pr, parts[1])))
+    return hat, filt, dict(recall_on=M1_ON, pi_rec=pr, **(dict(pi_rec_filt=M1_PF) if with_pf else {}))
 
 
 def _raw(path: Path, seed: int = 0, methods=None, with_filt: bool = True, rows=range(7)) -> None:
-    """A raw file with the columns summarize_tf.one reads; methods: name -> (theta_hat, theta_filt).  rmse_f = 2^k and
-    cov90 = 1 on the rev3 rows identify the rows of a subset from its means."""
+    """A raw file with the columns summarize_tf.one reads; methods: name -> (theta_hat, theta_filt) or (theta_hat,
+    theta_filt, {column: values of the method's rows}).  rmse_f = 2^k and cov90 = 1 on the rev3 rows identify the rows
+    of a subset from its means."""
     methods = methods or {"PS-B-BRPC-F": (BASE, BASE), "SR-B-BRPC-F:e0.45:tf": (HAT, FILT)}
     out = []
     for k in rows:                                      # as the runner writes: batch by batch, all methods of a batch
-        for m, (hat, filt) in methods.items():
+        for m, (hat, filt, *more) in methods.items():
             r = dict(seed=seed, t=T_ROW[k], n_true=N_TRUE[k], n_det=N_DET[k], revisit=REVISIT[k], theta_star=STAR[k], tau_source="bocpd",
                      local="PS-B-BRPC-F", method=m, recall_on=int(not m.startswith("PS-")), ls_joint=-0.5, rmse_f=2.0 ** k,
                      theta_hat=hat[k], cov90=float(k in REV3), phase="reset")
             if with_filt:
                 r["theta_filt"] = filt[k]
+            r.update({c: v[k] for c, v in (more[0] if more else {}).items()})
             out.append(r)
     path.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(out).to_csv(path, index=False)
@@ -119,8 +144,85 @@ def test_one_alignment():
         assert abs(_val(c, "tfp", "all", "theta_err_fc") - 0.8 / 7) < 1e-12
 
 
+def test_m1_rebuild():
+    from calib.recall.summarize_tf import ALPHA_M1, m1_filt_weight, one, rows
+
+    def want(part, alpha_used, alpha_file):
+        """theta_err of the M1 rows by the rule, when the file was written with alpha_file and is read with alpha_used"""
+        pr = _m1(alpha_file, (part, part))[2]["pi_rec"]
+        pf = [w if k in (1, 4) else (w - alpha_used / 2.0) / (1.0 - alpha_used) for k, w in enumerate(pr)]
+        v = [BASE[k] if not M1_ON[k] else pf[k] * part[k] + (1.0 - pf[k]) * BASE[k] for k in range(7)]
+        return [NAN if k in (0, 4) else abs(v[k] - STAR[k - 1]) for k in range(7)]          # first row, row after the gap
+
+    def got(f):
+        r = rows(str(f))
+        return r[r.method == M1].theta_err.to_numpy()
+
+    def same(a, b):
+        return all((math.isnan(x) and math.isnan(y)) or abs(x - y) < 1e-12 for x, y in zip(a, b)) and len(a) == len(b)
+
+    assert ALPHA_M1 == 0.2
+    with tempfile.TemporaryDirectory() as tmp:
+        raw = Path(tmp) / "raw"
+        # (A) neither theta_filt nor pi_rec_filt (the runs before the forecast option): theta_hat of the parts is
+        # their filtered estimate; no meta file, so alpha = ALPHA_M1
+        hat, filt, cols = _m1(0.2, (HAT, HAT))
+        heads = {LOC: (BASE, BASE), HARD: (HAT, HAT), M1: (hat, filt, cols)}
+        _raw(raw / "s0_a.csv.gz", methods=heads, with_filt=False)
+        g = pd.read_csv(raw / "s0_a.csv.gz")
+        g = g[g.method == M1].sort_values("t")
+        assert same(m1_filt_weight(g, 0.2), M1_PF)
+        e = want(HAT, 0.2, 0.2)
+        assert same(got(raw / "s0_a.csv.gz"), e)
+        # row 1 = start weights (0.6, not (0.6 - 0.1) / 0.8), row 5 = the local value, and the stored theta_hat (mixed
+        # with the forecast weights) is another value in the later rows 2, 3, 6
+        assert abs(e[1] - abs(0.6 * HAT[1] + 0.4 * BASE[1] - STAR[0])) < 1e-12 and abs(e[5] - abs(BASE[5] - STAR[4])) < 1e-12
+        assert all(abs(abs(hat[k] - STAR[k - 1]) - e[k]) > 1e-3 for k in (2, 3, 6)) and abs(abs(hat[1] - STAR[0]) - e[1]) < 1e-12
+        a = one((str(raw / "s0_a.csv.gz"), "cell"))
+        assert abs(_val(a, "tf:M1", "all", "theta_err") - sum(e[k] for k in (1, 2, 3, 5, 6)) / 5) < 1e-12
+        assert abs(_val(a, "tf:M1", "rev3", "theta_err") - e[3]) < 1e-12 and abs(_val(a, "tf:M1", "rev", "theta_err") - (e[2] + e[3] + e[5]) / 3) < 1e-12
+        assert abs(_val(a, "tf:M1", "all", "theta_err_fc") - sum(abs(hat[k] - STAR[k]) for k in range(7)) / 7) < 1e-12       # theta_hat as stored
+        assert abs(_val(a, "tf", "all", "theta_err") - 0.55 / 5) < 1e-12 and abs(_val(a, "PS", "all", "theta_err") - 0.55 / 5) < 1e-12   # the parts: as before
+        # (B) theta_filt without pi_rec_filt (written between the two changes): the parts' theta_filt is mixed
+        hat, filt, cols = _m1(0.2, (HAT, FILT))
+        heads = {LOC: (BASE, BASE), HARD: (HAT, FILT), M1: (hat, filt, cols)}
+        _raw(raw / "s0_b.csv.gz", methods=heads)
+        assert same(got(raw / "s0_b.csv.gz"), want(FILT, 0.2, 0.2)) and not same(want(FILT, 0.2, 0.2), e)
+        # alpha comes from the meta file of the job when there is one: a file written with alpha = 0.5
+        hat5, filt5, cols5 = _m1(0.5, (HAT, FILT))
+        _raw(raw / "s0_c.csv.gz", methods={LOC: (BASE, BASE), HARD: (HAT, FILT), M1: (hat5, filt5, cols5)})
+        assert same(got(raw / "s0_c.csv.gz"), want(FILT, 0.2, 0.5)) and not same(want(FILT, 0.2, 0.5), want(FILT, 0.5, 0.5))
+        (Path(tmp) / "meta").mkdir()
+        (Path(tmp) / "meta" / "s0_c.json").write_text(json.dumps(dict(heads=[dict(name=HARD, alpha=0.05), dict(name=M1, alpha=0.5)])))
+        assert same(got(raw / "s0_c.csv.gz"), want(FILT, 0.5, 0.5)) and same(want(FILT, 0.5, 0.5), want(FILT, 0.2, 0.2))
+        # (C) a file with pi_rec_filt is not touched: theta_filt as stored (here a value that no rebuild gives)
+        hat, filt, cols = _m1(0.2, (HAT, FILT), with_pf=True)
+        odd = [x + 0.25 for x in filt]
+        _raw(raw / "s0_d.csv.gz", methods={LOC: (BASE, BASE), HARD: (HAT, FILT), M1: (hat, odd, cols)})
+        assert same(got(raw / "s0_d.csv.gz"), [NAN if k in (0, 4) else abs(odd[k] - STAR[k - 1]) for k in range(7)])
+        _raw(raw / "s0_e.csv.gz", methods={LOC: (BASE, BASE), HARD: (HAT, FILT), M1: (hat, filt, cols)})
+        assert same(got(raw / "s0_e.csv.gz"), want(FILT, 0.2, 0.2))          # and the value written now is the rebuilt one
+        # no value where the file lacks a part: no hard head; a row of the hard head missing; no column pi_rec
+        hat, filt, cols = _m1(0.2, (HAT, HAT))
+        _raw(raw / "s0_f.csv.gz", methods={LOC: (BASE, BASE), M1: (hat, filt, cols)}, with_filt=False)
+        b = one((str(raw / "s0_f.csv.gz"), "cell"))
+        assert all(math.isnan(_val(b, "tf:M1", s, "theta_err")) for s in ("all", "rev", "rev3", "revdet3"))
+        assert abs(_val(b, "tf:M1", "all", "theta_err_fc") - sum(abs(hat[k] - STAR[k]) for k in range(7)) / 7) < 1e-12
+        assert abs(_val(b, "PS", "all", "theta_err") - 0.55 / 5) < 1e-12
+        _raw(raw / "s0_g.csv.gz", methods={LOC: (BASE, BASE), HARD: (HAT, HAT), M1: (hat, filt, cols)}, with_filt=False)
+        d = pd.read_csv(raw / "s0_g.csv.gz")
+        d[~((d.method == HARD) & (d.t == 3))].to_csv(raw / "s0_g.csv.gz", index=False)
+        assert all(math.isnan(x) for x in got(raw / "s0_g.csv.gz"))
+        d.drop(columns="pi_rec").to_csv(raw / "s0_h.csv.gz", index=False)
+        assert all(math.isnan(x) for x in got(raw / "s0_h.csv.gz"))
+        # the M1 head of a ":tfp" head in a file without theta_filt: the hard head's filtered estimate is not there
+        _raw(raw / "s0_i.csv.gz", methods={LOC: (BASE, BASE), HARD + "p": (HAT, HAT), HARD + "p:M1": (hat, filt, cols)}, with_filt=False)
+        c = one((str(raw / "s0_i.csv.gz"), "cell"))
+        assert all(math.isnan(_val(c, h, "all", "theta_err")) for h in ("tfp", "tfp:M1")) and abs(_val(c, "PS", "all", "theta_err") - 0.55 / 5) < 1e-12
+
+
 def test_load_guard():
-    from calib.recall.summarize_tf import load
+    from calib.recall.summarize_tf import incomplete_line, load
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp) / "cell"
@@ -135,14 +237,75 @@ def test_load_guard():
             X = load(str(d), "c", 1, allow_incomplete=True)
         assert buf.getvalue().startswith("WARNING") and "s1_random_x" in buf.getvalue(), buf.getvalue()
         assert len(X[(X["head"] == "tf") & (X.subset == "all")]) == 3 and sorted(int(s) for s in X.seed.unique()) == [0, 1]
+        # the same text for the caller's header: folder, counts, and the seed with fewer streams (nothing is dropped)
+        notes = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            X2 = load(str(d), "c", 1, allow_incomplete=True, notes=notes)
+        assert len(notes) == 1 and notes[0].startswith(f"c ({d}): 1 of the 4 jobs") and "s1_random_x" in notes[0], notes
+        assert notes[0].endswith("seeds with fewer streams than the others (most: 2): seed 1: 1"), notes
+        assert X2.equals(X) and incomplete_line([]) == []
+        line = incomplete_line(notes + ["x"])
+        assert len(line) == 1 and line[0].startswith("INCOMPLETE") and notes[0] in line[0] and line[0].endswith("; x")
+        # a seed of the manifest without any file is named as well
+        (d / "profile.json").write_text(json.dumps(dict(job_keys=keys + ["s2_reset_x", "s2_random_x"], launches=[])))
+        notes = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            load(str(d), "c", 1, allow_incomplete=True, notes=notes)
+        assert "3 of the 6 jobs" in notes[0] and notes[0].endswith("(most: 2): seed 1: 1, seed 2: 0"), notes
+        (d / "profile.json").write_text(json.dumps(dict(job_keys=keys, launches=[])))
         # with a pattern the manifest is not used: every seed must have the same number of streams (seed 0: 2, seed 1: 1)
         msg = _exits(lambda: load(str(d), "c", 1, "s*_x.csv.gz"))
         assert str(d) in msg and "different numbers of streams" in msg and "seed 1: 1" in msg, msg
+        notes = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            load(str(d), "c", 1, "s*_x.csv.gz", allow_incomplete=True, notes=notes)
+        assert len(notes) == 1 and "different numbers of streams" in notes[0] and "seed 1: 1" in notes[0], notes
+        # a complete folder leaves no note
+        notes = []
+        (d / "profile.json").write_text(json.dumps(dict(job_keys=keys[:3], launches=[])))
+        assert len(load(str(d), "c", 1, allow_incomplete=True, notes=notes)) == len(X) and notes == []
+        (d / "profile.json").write_text(json.dumps(dict(job_keys=keys, launches=[])))
         # no raw file at all
         (Path(tmp) / "empty" / "raw").mkdir(parents=True)
         assert "no raw file" in _exits(lambda: load(str(Path(tmp) / "empty"), "c", 1))
         assert "no raw file" in _exits(lambda: load(str(Path(tmp) / "nowhere"), "c", 1))
         assert "no raw file" in _exits(lambda: load(str(d), "c", 1, "s7_*.csv.gz", allow_incomplete=True))
+
+
+def test_incomplete_header():
+    """The tables of both main programs: the line INCOMPLETE below the header exactly when a folder is incomplete and
+    allow_incomplete is given; the code version in the header of summarize_tf.main."""
+    from calib.recall import summarize_tf, summarize_tf_cells
+
+    def run(main, argv):
+        with contextlib.redirect_stdout(io.StringIO()):
+            main(argv)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "tf_S6"                           # the cell "full, batch 6" of summarize_tf_cells
+        keys = ["s0_reset_x", "s0_random_x", "s1_reset_x", "s1_random_x"]
+        for k in keys[:3]:
+            _raw(d / "raw" / f"{k}.csv.gz", seed=int(k[1]))
+        launches = [dict(time="x", git=dict(commit="687f763f6e6cf730172320ae3688d1222a3090fb", uncommitted_changes=False))]
+        (d / "profile.json").write_text(json.dumps(dict(job_keys=keys, launches=launches)))
+        o = Path(tmp) / "out"
+        for main, argv, name in ((summarize_tf_cells.main, ["--root", tmp], "tf_cells.md"), (summarize_tf.main, ["--S", str(d)], "tf_tables.md")):
+            argv = argv + ["--out", str(o), "--workers", "1"]
+            assert "1 of the 4 jobs" in _exits(lambda: run(main, argv)) and not (o / name).exists()
+            run(main, argv + ["--allow_incomplete"])
+            top = (o / name).read_text(encoding="utf-8").split("\n")[:8]
+            inc = [x for x in top if x.startswith("INCOMPLETE")]
+            assert len(inc) == 1 and "1 of the 4 jobs" in inc[0] and "seed 1: 1" in inc[0] and str(d) in inc[0], top
+            assert ("full, batch 6 (" if main is summarize_tf_cells.main else "S (") in inc[0], inc
+            assert top[top.index(inc[0]) - 1].startswith("Code version per cell (profile.json): ") and top[top.index(inc[0]) + 1] == "", top
+        assert (o / "tf_tables.md").read_text(encoding="utf-8").split("\n")[1] == "Code version per cell (profile.json): S: 687f763"
+        # the folder complete: no such line, with or without the flag
+        _raw(d / "raw" / f"{keys[3]}.csv.gz", seed=1)
+        for main, argv, name in ((summarize_tf_cells.main, ["--root", tmp], "tf_cells.md"), (summarize_tf.main, ["--S", str(d)], "tf_tables.md")):
+            for flag in ([], ["--allow_incomplete"]):
+                run(main, argv + ["--out", str(o), "--workers", "1"] + flag)
+                text = (o / name).read_text(encoding="utf-8")
+                assert "INCOMPLETE" not in text and "Code version per cell (profile.json): " in text.split("\n\n")[0], text[:400]
 
 
 def test_ci_format():
@@ -319,11 +482,34 @@ def test_fuse_forecast_mean():
     assert RecalledLearner(obj.pf, obj.delta_state).theta_post_mean is None        # from construction
 
 
+def test_gate_marking():
+    import torch
+    from calib.pf import ParticleFilter
+    from calib.recall.diag_tf_gate import gate_skip, prior_only
+
+    pf = SimpleNamespace(config=SimpleNamespace(theta_gate_x=(0.0, 1.0)))
+    rng = np.random.default_rng(0)
+    xs = [rng.uniform(lo, lo + w, n) for lo, w, n in zip(rng.uniform(0, 0.6, 200), rng.uniform(0.3, 1.0, 200), rng.choice([6, 10, 20, 40], 200))]
+    xs = [np.clip(x, 0.0, 1.0) for x in xs] + [np.array([0.0, 0.25, 0.5, 0.75]), np.array([0.1, 0.3, 0.6, 1.0]), np.array([0.0, 0.2499, 0.5, 1.0]),
+                                                 np.array([0.1, 0.3, 0.6, 0.7499])]
+    got = [gate_skip(x, 0.0, 1.0) for x in xs]
+    assert got == [ParticleFilter._x_gate_skip(pf, torch.tensor(x, dtype=torch.float64)[:, None]) for x in xs]
+    assert got[-4:] == [False, False, True, True] and 40 < sum(got) < 180          # both outcomes occur among the random batches
+    #            batch  0  1  2  3  4  5  6  7  8  9      restarts at 4 and 7; batch 0 starts the first learner
+    skip = np.array([1, 1, 0, 1, 1, 1, 0, 0, 1, 0], bool)
+    assert prior_only(skip, [4, 7]).tolist() == [True, True, False, False, True, True, False, False, False, False]
+    assert prior_only(skip, []).tolist() == [True, True] + [False] * 8 and prior_only(skip, [8]).tolist() == [True, True] + [False] * 6 + [True, False]
+
+
 if __name__ == "__main__":
     test_one_alignment()
     print("theta_err is state-aligned; first row and gap without value; subsets; fallback without theta_filt")
+    test_m1_rebuild()
+    print("file without pi_rec_filt: M1 rows rebuilt with the filtered weights (start, later, recall off; alpha); no value without the parts")
     test_load_guard()
-    print("load stops on a missing job, on unequal streams per seed and on an empty folder; allow_incomplete warns")
+    print("load stops on a missing job, on unequal streams per seed and on an empty folder; allow_incomplete warns and notes")
+    test_incomplete_header()
+    print("both main programs write the line INCOMPLETE below the header only for an incomplete folder; code version in the header")
     test_ci_format()
     print("ci: bounds near zero keep their sign, dropped seeds are marked; code_version reads the launches")
     test_predictive_theta_filt()
@@ -332,3 +518,5 @@ if __name__ == "__main__":
     print("M1 rows: theta_hat with the forecast weights, theta_filt with the filtered weights; pi_rec_filt")
     test_fuse_forecast_mean()
     print("fuse_forecast keeps the weighted posterior mean; a step clears it")
+    test_gate_marking()
+    print("diag_tf_gate: the gate rule of the particle filter; prior-only states from a restart to the first batch that passes")
