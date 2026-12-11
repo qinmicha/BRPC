@@ -31,6 +31,14 @@ Opt-in options added for P2 step 2:
   rng_index     gives a head the random stream of a fixed position, so that a head keeps its numbers
                 when it is listed in another profile;
   PassConfig.intervals=True adds interval diagnostics to every forecast row (see predictive.finish).
+
+Opt-in option of the particle side experiment (default: every head unchanged):
+  tf_rep="particle"  a fused-theta head (th_fuse "hist" or "flat", tf_fc "pred") whose theta posterior is a set of
+                weighted particles instead of the grid (calib/recall/theta_fuse_pf.py): same likelihood, transition,
+                history prior and discrepancy borrowing; the particles carry their own discrepancy (no rank swap).
+                tf_M = number of particles (0 = num_particles), tf_pseed = replicate index of its random draws.  The
+                grid fuser of the same (q, h) is kept in the pass and gives the grid posterior of the same batches and
+                decisions for the diagnostics rows (meta "pfdiag", written by the runner to pfdiag/<job>.csv.gz).
 """
 from __future__ import annotations
 
@@ -126,6 +134,10 @@ class HeadSpec:
     tf_h: float = 0.1           # th_fuse: reset hazard of the grid filter's transition
     tf_fc: str = "post"         # th_fuse: theta used for the next forecast: post = posterior after the current batch |
                                 # pred = that posterior moved one step by the transition (the model's forecast)
+    tf_rep: str = "grid"        # th_fuse: representation of the fused theta posterior: grid (theta_fuse.py, the method) |
+                                # particle (theta_fuse_pf.py, opt-in side experiment; needs tf_fc="pred")
+    tf_M: int = 0               # tf_rep="particle": number of theta particles (0 = PassConfig.num_particles)
+    tf_pseed: int = 0           # tf_rep="particle": replicate index; enters only the seeds of the particle draws
 
 
 def window_offsets(window: str, n: int, m: int) -> List[int]:
@@ -170,7 +182,8 @@ def retrieval_key(sp: HeadSpec) -> tuple:
     """Everything that determines the search and the recalled learner (not the mixing rule)."""
     return (sp.eps, sp.beta, sp.m, sp.window, sp.prior, sp.gamma, sp.kappa, sp.init, sp.max_ent, sp.q_floor, sp.disabled,
             sp.pool_w, sp.pick) + ((sp.borrow,) if sp.borrow != "both" else ()) + \
-        (("th_fuse", sp.th_fuse, sp.tf_q, sp.tf_wflat) + ((sp.tf_h,) if sp.tf_h != 0.1 else ()) + ((sp.tf_fc,) if sp.tf_fc != "post" else ()) if sp.th_fuse != "none" else ()) +         (("pf_gate", sp.pf_gate) if sp.pf_gate != "none" else ())
+        (("th_fuse", sp.th_fuse, sp.tf_q, sp.tf_wflat) + ((sp.tf_h,) if sp.tf_h != 0.1 else ()) + ((sp.tf_fc,) if sp.tf_fc != "post" else ()) if sp.th_fuse != "none" else ()) +         (("pf_gate", sp.pf_gate) if sp.pf_gate != "none" else ()) + \
+        (("tf_rep", sp.tf_rep, sp.tf_M, sp.tf_pseed) if sp.th_fuse != "none" and sp.tf_rep != "grid" else ())
 
 
 def quarter_mask(x) -> int:
@@ -373,6 +386,24 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
             if (sp.tf_q, sp.tf_h) not in tr.fusers:
                 tr.fusers[(sp.tf_q, sp.tf_h)] = ThetaFuser(pc.sigma_eps, q=sp.tf_q, hazard=sp.tf_h,
                                                            gate=getattr(cfg.pf, "theta_gate_x", None) is not None)
+    # opt-in (HeadSpec.tf_rep = "particle"): one particle fuser per (q, h, particle count, replicate) on a random stream
+    # of its own; the grid fuser of the same (q, h) above also exists then and serves the diagnostics
+    tr.pfusers, tr.pfdiag, tr.pf_seconds = {}, [], {}
+    for sp in tf_specs:
+        if sp.tf_rep == "grid":
+            continue
+        if sp.tf_rep != "particle" or sp.tf_fc != "pred" or sp.th_fuse not in ("hist", "flat"):
+            raise ValueError(f"head {sp.name!r}: tf_rep={sp.tf_rep!r} needs tf_rep='particle', th_fuse 'hist' or 'flat' and tf_fc='pred'")
+        from .theta_fuse_pf import TAG, ParticleThetaFuser, fuser_key, stream_id
+        key = fuser_key(sp, pc.num_particles)
+        if key not in tr.pfusers:
+            tr.pfusers[key] = ParticleThetaFuser(pc.sigma_eps, q=sp.tf_q, hazard=sp.tf_h, M=key[2],
+                                                 gate=getattr(cfg.pf, "theta_gate_x", None) is not None,
+                                                 seed=(int(seed), TAG, 1, stream_id(st, pc), int(round(sp.tf_q * 1e6)),
+                                                       int(round(sp.tf_h * 1e6)), key[2], key[3]))
+        tr.pf_seconds[sp.name] = dict(diag=0.0)
+    if tr.pfusers:
+        tr.pf_seconds["_smooth_diag"] = dict(diag=0.0)
     archive: List[Checkpoint] = []
     heads: List[Head] = []
     leaders: Dict[tuple, Head] = {}
@@ -421,6 +452,9 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
             if lead is None:
                 leaders[k] = hd
         hd.vague_src = vsrc
+        if hs.th_fuse != "none" and hs.tf_rep != "grid":
+            from .theta_fuse_pf import TAG, stream_id
+            hd.pf_rng = np.random.default_rng([seed * 1000 + 17 + i, TAG, stream_id(st, pc), int(hs.tf_pseed)])
         heads.append(hd)
     rows: List[dict] = []
     audit = dict(n_scored=0, tag_changed=0)
@@ -428,6 +462,8 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
     if ctrl is not None:
         timing["ctrl"] = 0.0
     seg_of_batch = [b["seg"] for b in st.batches]
+    head_sec = {h.spec.name: [0.0, 0.0] for h in heads}      # seconds per head: [head_step, head_forecast]
+    t_grid = 0.0                                             # seconds in the grid fusers (add_batch, close_segment)
 
     for t in range(T):
         b = st.batches[t]
@@ -451,7 +487,9 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
             timing["freeze"] += time.time() - s0
             s0 = time.time()
             for h in heads:
+                s1 = time.time()
                 rows.append(dict(base, method=h.spec.name, **head_forecast(h, cal, fr_loc, ai, X, Y, F, emu, rho, pc.sigma_eps, sc)))
+                head_sec[h.spec.name][1] += time.time() - s1
             timing["heads"] += time.time() - s0
             audit["n_scored"] += 1
         # ---------------- 3. local step
@@ -465,13 +503,24 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
         archive.append(snapshot(cal.bocpd.experts[anchor_index(cal)]))
         tr.thbar.append(float((torch.exp(archive[-1].logw.double()) * archive[-1].theta.double()).sum()))
         timing["local"] += time.time() - s0
+        s1 = time.time()
         for fu in tr.fusers.values():
             fu.add_batch(b["x"], b["y"])
+        t_grid += time.time() - s1
+        for pfu in tr.pfusers.values():
+            pfu.add_batch(b["x"], b["y"])
         if restart:
             s, e = tr.tau, t - 1
             tr.completed.append((s, e))
+            s1 = time.time()
             for fu in tr.fusers.values():
                 fu.close_segment(s, e)
+            t_grid += time.time() - s1
+            if tr.pfusers:
+                from .theta_fuse_pf import smooth_diag
+                for key, pfu in tr.pfusers.items():
+                    pfu.close_segment(s, e)
+                    smooth_diag(tr, key, s, e)
             for h in heads:
                 h.close_segment(tr, s, e)
             tr.tau = t
@@ -483,7 +532,9 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
         s0 = time.time()
         n = t - tr.tau + 1
         for h in heads:
+            s1 = time.time()
             head_step(h, tr, t, n, X, Y, mu, fgrid, archive, cal, emu, rho, pc, kw, seg_of_batch)
+            head_sec[h.spec.name][0] += time.time() - s1
         timing["heads"] += time.time() - s0
         if verbose and t % 100 == 0:
             print(f"  t={t} segs={len(tr.completed)} local={timing['local']:.0f}s heads={timing['heads']:.0f}s", flush=True)
@@ -493,6 +544,12 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
     labs = [r for h in heads for r in h.label_rows]
     det = [s for s, _ in tr.completed[1:]] + ([tr.tau] if tr.tau > 0 else [])
     meta = dict(timing=timing, archive_bytes=mem, audit=audit, detected_taus=det, true_taus=true_taus, T=T)
+    if tr.pfusers:
+        # particle heads in the pass: seconds per head [head_step, head_forecast] (the particle heads' head_step seconds
+        # include their diagnostics, given separately), of the fusers, and the diagnostics rows
+        meta.update(timing_heads=head_sec, timing_tf=dict(grid_fuser=t_grid, particle_fuser={str(k): f.seconds for k, f in tr.pfusers.items()},
+                                                          diag={k: v["diag"] for k, v in tr.pf_seconds.items()}),
+                    pfdiag=tr.pfdiag)
     return rows, retr, labs, meta
 
 
@@ -808,7 +865,11 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                                    torch.tensor(tr.st.batches[r]["y"], dtype=torch.float64)) for r in range(tr.tau, t)]
             with h.rng:
                 first = h.learner is None
-                if sp.th_fuse != "none":
+                if sp.th_fuse != "none" and sp.tf_rep != "grid":
+                    # opt-in: the fused posterior held by weighted particles (calib/recall/theta_fuse_pf.py)
+                    from .theta_fuse_pf import search_build
+                    search_build(h, tr, t, cks, ents_sel, qsel, cal, emu, kw, pc)
+                elif sp.th_fuse != "none":
                     if sp.th_fuse not in ("hist", "flat") or sp.tf_fc not in ("post", "pred"):
                         raise ValueError(f"head {sp.name!r}: th_fuse={sp.th_fuse!r}, tf_fc={sp.tf_fc!r}")
                     fu = tr.fusers[(sp.tf_q, sp.tf_h)]
@@ -825,7 +886,10 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                     h.learner.skip_pf_once = True          # theta stays as pooled; B_t only enters the discrepancy
                     h.retrieval_rows[-1]["pf_skipped"] = 1
                 h.learner.step(X, Y, emu, rho, pc.sigma_eps)
-                if sp.th_fuse != "none" and sp.tf_fc == "pred":
+                if sp.th_fuse != "none" and sp.tf_rep != "grid":
+                    from .theta_fuse_pf import forecast_move
+                    forecast_move(h, tr, pc)
+                elif sp.th_fuse != "none" and sp.tf_fc == "pred":
                     h.learner.fuse_forecast(fu.sample(fu.predict(h.tf_p), pc.num_particles))
             h.search_hit_t = t
             h.last_dmin = float(np.sqrt(np.min(D2[inQ])))
@@ -846,7 +910,10 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
         return
     if h.learner is not None:
         with h.rng:
-            if sp.th_fuse != "none" and h.tf_p is not None:
+            if sp.th_fuse != "none" and h.tf_p is not None and sp.tf_rep != "grid":
+                from .theta_fuse_pf import step_update
+                step_update(h, tr, t, pc)       # opt-in particle posterior: reweight, resample (discrepancy follows)
+            elif sp.th_fuse != "none" and h.tf_p is not None:
                 fu = tr.fusers[(sp.tf_q, sp.tf_h)]
                 p_new = fu.advance(h.tf_p, t)
                 h.learner.fuse_move(fu.sample(p_new, pc.num_particles))
@@ -854,7 +921,10 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
             if pf_gate_skip(sp, tr, t, X):
                 h.learner.skip_pf_once = True
             h.learner.step(X, Y, emu, rho, pc.sigma_eps)
-            if sp.th_fuse != "none" and h.tf_p is not None and sp.tf_fc == "pred":
+            if sp.th_fuse != "none" and h.tf_p is not None and sp.tf_rep != "grid":
+                from .theta_fuse_pf import forecast_move
+                forecast_move(h, tr, pc)
+            elif sp.th_fuse != "none" and h.tf_p is not None and sp.tf_fc == "pred":
                 h.learner.fuse_forecast(tr.fusers[(sp.tf_q, sp.tf_h)].sample(tr.fusers[(sp.tf_q, sp.tf_h)].predict(h.tf_p), pc.num_particles))
 
 

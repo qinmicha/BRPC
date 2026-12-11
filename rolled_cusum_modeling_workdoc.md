@@ -3720,3 +3720,112 @@ theta error reported for every method is the filtered estimate against the truth
   for files without `pi_rec_filt` assumes shared learners (not valid for `--no_share_learners` folders) and
   falls back to alpha 0.2 without notice when the meta file is missing; `diag_tf_gate` reads only the jobs listed
   in `profile.json`.
+
+**Particle version of the fused theta (side experiment): `HeadSpec.tf_rep = "particle"` (2026-12-11)** (opt-in,
+default `"grid"`: every existing head is unchanged; the shared heads of the runs below are byte-identical to the
+official v3 files). Question: does the fused theta get worse when its posterior is held by weighted particles instead
+of the 1201-point grid? `calib/recall/theta_fuse_pf.py` (`ParticleThetaFuser`; head side `search_build`,
+`step_update`, `forecast_move`, called from `driver.head_step`) keeps everything else of the fused head (retrieval and
+recall decisions, borrowed discrepancy, L_t with the misfit scale s_t^2 = max(sigma_eps^2, min SSE_t / N_t) over the
+same grid, the gate, q, h, wflat, tf_fc = "pred") and holds every density by M = 1024 weighted particles:
+
+- transition T(theta, theta') = (1 - h) phi((theta' - theta) / q) / (q Z(theta)) + h / 3 on [0, 3], Z(theta) =
+  Phi((3 - theta) / q) - Phi(-theta / q): a truncated Gaussian step or a uniform jump (the grid: K renormalised over
+  the grid, flat = 1 / G);
+- history of a completed segment s..e: bootstrap filter from M stratified U[0, 3] draws (systematic resampling and a
+  move by T at every batch), then the marginal smoother (FFBSm, O(M^2) per batch)
+  w_i^{b|e} = w_i^b sum_j w_j^{b+1|e} T(theta_i^b, theta_j^{b+1}) / sum_k w_k^b T(theta_k^b, theta_j^{b+1});
+- search step with a match: M particles from (1 - wflat) sum_a q_a s_a + wflat U[0, 3] (flat control: U alone) by one
+  systematic draw over the mixture, filter over tau..t (no move before batch tau), E[theta] = the weighted mean before
+  the resampling (theta_filt, tf_err), systematic resampling to the recalled learner's particles, discrepancy borrowed
+  as for the grid head (`RecalledLearner.from_fused`);
+- every later batch: the learner's particles (a sample of the forecast distribution) are reweighted by L_t, the
+  weighted mean is theta_filt, systematic resampling (each particle's discrepancy follows its ancestor,
+  `PooledDelta.resample`), the learner step adds B_t to the discrepancy, then every particle moves by T and keeps its
+  discrepancy, also when it jumps (the grid head instead redraws all particles from the grid and hands each draw the
+  discrepancy of the particle of the same rank).
+
+Random numbers come from numpy streams of their own (fuser: (pass seed, 0x5046, 1, stream id, q, h, M, replicate);
+head: (head seed, 0x5046, stream id, replicate); stream id = crc32 of the stream configuration and seed, local method
+and tau source); the entrance labels of the borrowed discrepancy use the head's torch stream as for a grid head; no
+existing stream is touched. `HeadSpec` fields: `tf_rep` ("grid" | "particle"; needs th_fuse "hist" or "flat" and
+tf_fc "pred"), `tf_M` (0 = the learner's particle count), `tf_pseed` (replicate index). Runner:
+`tuned["tf"]["particle"] = {"M": 0, "rng_index": 60, "flat": true, "m1": true, "reps": [...]}` adds to the p2tf*
+profiles ":e0.45:tfp[:M1]" and ":e0.45:tfpflat[:M1]" (random-stream positions 60-63) and the replicates
+":e0.45:tfp:r<k>" (positions 64, 65, ..., tf_pseed = k); `tuned["tf"]["tags"]` limits the other fused heads. Not
+combinable with `fc_both`, whose heads in `figs/recall/s02/v2` are also called ":tfp". Extra outputs:
+`pfdiag/<key>.csv.gz` (per batch of every particle head: ESS, share and weight of the particles that jumped, mean /
+sd of the particle posterior against the grid posterior of the same batches and decisions, W1; "smooth" rows for the
+history), `timing_heads` and `timing_tf` in the metas. Settings fixed a priori (no tuning on the test seeds): M =
+1024 (the learner's particle count), q, h, wflat as `figs/recall/s02/v3/tuned_tf.json`.
+
+    python -m calib.recall.test_theta_fuse_pf [--slow]
+    for p in S6 S H Hn S10: python -m calib.run_recall_multiregime --profile p2tf$p --seeds 5 6 7 8 9 --workers 8 --tuned figs/recall/pf/tuned_pf.json --out_dir figs/recall/pf/tf_$p
+    for p in S6 H Hn: python -m calib.run_recall_multiregime --profile p2tf$p --seeds 5 6 --workers 8 --tuned figs/recall/pf/tuned_pf_rep.json --out_dir figs/recall/pf/rep_$p
+    python -m calib.recall.summarize_pf --cells S6=figs/recall/pf/tf_S6 S=figs/recall/pf/tf_S H=figs/recall/pf/tf_H Hn=figs/recall/pf/tf_Hn S10=figs/recall/pf/tf_S10 --reps S6=figs/recall/pf/rep_S6 H=figs/recall/pf/rep_H Hn=figs/recall/pf/rep_Hn --out figs/recall/pf/summary
+
+- Runs: 5 cells x 30 streams (seeds 5-9) and replicate runs (seeds 5-6; S6, H, Hn), every job rc 0.  Shared heads
+  identical to the official v3 files (every column of raw, retr and labels: 90 of 90 files per cell, 36 of 36 per
+  replicate folder); the particle head of a replicate folder is identical to the one of the main folder (deterministic,
+  independent of the other heads); `check_tf_raw` passes in every folder (tfp: the reported tf_err equals
+  |theta_filt - theta*| to 4e-16; slope of theta_hat - theta_filt on 1.5 - theta_filt 0.020 = h).
+- theta_err (`figs/recall/pf/summary/overview.md`, mean [95% t interval] over the 5 seeds; pooled: per seed the mean
+  over the cells):
+
+  | | full, batch 6 | full, batch 10 | full, batch 20 | mixed, no gate | mixed, gate | pooled |
+  |---|---|---|---|---|---|---|
+  | baseline (PS) | 0.177 | 0.072 | 0.033 | 0.199 | 0.102 | 0.117 |
+  | fused, grid (tf) | 0.072 | 0.028 | 0.014 | 0.162 | 0.044 | 0.064 |
+  | fused, particles (tfp) | 0.070 | 0.028 | 0.014 | 0.140 | 0.044 | 0.059 |
+  | tfp - tf | -0.001 [-0.005, +0.002] | +0.000 [-0.001, +0.001] | +0.000 [+0.0003, +0.001] | -0.022 [-0.032, -0.011] | -0.001 [-0.003, +0.002] | -0.005 [-0.008, -0.001] |
+  | same on rev3 | -0.001 [-0.002, +0.001] | +0.000 [-0.0003, +0.001] | +0.002 [+0.001, +0.003] | -0.019 [-0.034, -0.005] | +0.000 [-0.002, +0.002] | -0.003 [-0.007, -0.0002] |
+  | same, M1 | -0.000 [-0.003, +0.002] | +0.001 [-0.0002, +0.001] | +0.000 [+0.0001, +0.001] | -0.011 [-0.016, -0.006] | +0.000 [-0.0005, +0.001] | -0.002 [-0.003, -0.001] |
+  | flat controls: tfpflat - tfflat | -0.002 [-0.004, +0.001] | -0.000 [-0.001, +0.0004] | +0.001 [+0.0002, +0.001] | -0.018 [-0.026, -0.010] | -0.000 [-0.002, +0.001] | -0.004 [-0.006, -0.002] |
+  | history, particles: tfp - tfpflat | -0.040 [-0.052, -0.027] | -0.017 [-0.030, -0.003] | -0.005 [-0.010, +0.001] | -0.009 [-0.015, -0.003] | -0.046 [-0.068, -0.024] | -0.023 [-0.034, -0.012] |
+  | tfp - PS | -0.106 [-0.132, -0.080] | -0.044 [-0.081, -0.008] | -0.019 [-0.039, +0.001] | -0.059 [-0.079, -0.039] | -0.059 [-0.096, -0.021] | -0.057 [-0.080, -0.035] |
+  | tf - PS | -0.105 [-0.128, -0.082] | -0.045 [-0.081, -0.008] | -0.019 [-0.039, +0.001] | -0.037 [-0.051, -0.023] | -0.058 [-0.093, -0.023] | -0.053 [-0.072, -0.033] |
+
+  In the batch-20 cell tfp - tf is +0.0003 to +0.0005 in every seed (all batches).  Forecasts, tfp - tf (pooled, all
+  batches): rmse_f -0.000 [-0.001, +0.0005] (cells -0.002 to +0.001; rev3 +0.001 [+0.0003, +0.001]), ls_joint
+  +0.001 [-0.005, +0.007] (every cell's interval holds 0; rev3 -0.001 [-0.003, -0.0001]), cov90 +0.005
+  [+0.005, +0.006] (+0.005 to +0.006 in every cell, all intervals above 0; M1 +0.003): slightly wider 90% intervals,
+  closer to the nominal level (pooled tf 0.873, tfp 0.878; PS 0.837).  Not tested: the cause of the cov90 shift
+  (candidate: a particle that moves keeps the discrepancy of its old theta, where the rank assignment moves every
+  discrepancy by the smallest step).
+- Particle against grid posterior, same rows and decisions (`diagnostics.md`): median ESS / M before the resampling
+  0.78-1.0 at the search steps and later batches, 0.68-0.71 in the history (Hn 0.59-0.63 and 0.47); share of
+  particles from the uniform jump 0.020 = h; median W1 0.0014-0.0051; |mean_p - mean_g| > 0.05 in 0.2-2.5% of the
+  rows of the S cells and H, 7-10% in Hn.  In Hn the particle mean is the closer one: err_p - err_g -0.020
+  [-0.030, -0.011] at the search steps and -0.034 [-0.050, -0.017] at the later batches, and the half-window batches
+  (the ones the gate neutralises) carry 85-95% of it (-0.039, -0.057, history -0.037 on them; full windows -0.002,
+  -0.011, -0.002); in H both windows are within 0.002.
+- Offline filter alone (flat prior over the true segments, no learner; mean error over 11140 batches of 10 streams;
+  particle rows: mean of 3 random seeds):
+
+      python -m calib.recall.pf_filter_only --design S --seeds 5 6 7 8 9 --M 256 1024 4096 16384 --reps 3 > figs/recall/pf/filter_only/S.md
+      python -m calib.recall.pf_filter_only --design H --seeds 5 6 7 8 9 --M 256 1024 4096 16384 --reps 3 > figs/recall/pf/filter_only/H_nogate.md
+      python -m calib.recall.pf_filter_only --design H --gate --seeds 5 6 7 8 9 --M 256 1024 4096 16384 --reps 3 > figs/recall/pf/filter_only/H_gate.md
+
+  | | grid | M = 256 | M = 1024 | M = 4096 | M = 16384 |
+  |---|---|---|---|---|---|
+  | design H, no gate | 0.1586 | 0.1185 | 0.1347 | 0.1523 | 0.1572 |
+  | same, half-window batches | 0.2457 | 0.1712 | 0.2025 | 0.2351 | 0.2431 |
+  | design H, gate | 0.0706 | 0.0706 | 0.0707 | 0.0704 | 0.0706 |
+  | design S (batch 20) | 0.0143 | 0.0145 | 0.0144 | 0.0143 | 0.0143 |
+
+  The particle filter converges to the grid filter as M grows, so the Hn gain is a property of the finite-M
+  approximation, not of a better posterior, and the batch-20 penalty is a finite-M loss.  Interpretation, not tested
+  further: with fewer particles the filter follows the misleading likelihoods of ungated half-window batches less than
+  the exact posterior does (the gate removes those batches and the gap).
+- Monte Carlo reference (three more particle replicates of the hard head, other draws everywhere, history included;
+  same streams and decisions): in S6 and H the particle-grid differences behave as Monte Carlo noise (|z| > 3.18 in
+  4.7-5.3% of the rows, the 4-run mean is half as far from the grid as one run); in Hn they do not average out (6.3-7.6%
+  of the rows, the 4-run mean 0.8 times as far), and every replicate shows the same theta_err gain over tf (-0.015 to
+  -0.019; 2 seeds, wide intervals).
+- Runtime per stream (`runtime.md`, mean over the 30 streams of a cell): the four particle heads plus the particle
+  fuser 56-85 s against 44-71 s for the four grid heads plus the grid fuser (ratio 1.20-1.29); the heads themselves
+  take the same time (tf 22.4 s, tfp 22.4 s in S6), the difference is the history (particle fuser 11-13 s, FFBSm
+  O(M^2), against 0.5-0.7 s); whole job 135-211 s, peak memory at most 649 MB.
+- Answer: with the settings of the grid version (nothing tuned for the particles, M = 1024) the particle fused theta is
+  not worse: equal within 0.002 in four cells (a significant +0.0004 with batch 20), better in the mixed cell without
+  the gate (-0.022 [-0.032, -0.011]), which comes from the finite particle count, not from the estimator.

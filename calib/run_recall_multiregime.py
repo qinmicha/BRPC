@@ -24,6 +24,11 @@ weighted by all batches of the current segment; both at the tuned and at the str
 (p2s2b: the main-table heads again in one pass, with the "random history" control heads and interval diagnostics.
  p2s2d: the p2s2b passes on the slow-drift version of the same streams, see MRConfig.drift.)
 
+Particle side experiment (opt-in through the tuned file, default off): with tuned["tf"]["particle"] the fused-theta
+profiles p2tf* add the heads ":e0.45:tfp[:M1]" and ":e0.45:tfpflat[:M1]" (HeadSpec.tf_rep = "particle", see
+calib/recall/theta_fuse_pf.py) after the official ones, and the job writes pfdiag/<job>.csv.gz (diagnostics rows);
+tuned["tf"]["tags"] keeps only the listed official head pairs ("", ":tf", ":tfflat").
+
 Each job = one stream (seed, phase mode, design) x one local learner (repository method) x
 one tau source, with a list of SR heads sharing that local learner and its archive.
 Raw per-forecast rows go to figs/recall/<profile>/raw/<job>.csv.gz, retrieval diagnostics
@@ -120,6 +125,8 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
         tk = dict(tf_q=float(tf["q"]), tf_h=float(tf["h"]), tf_wflat=float(tf["wflat"]), tf_fc=str(tf.get("fc", "post")))
         H.append(HeadSpec(f"{base}:off", disabled=True))
         for tag, extra, ri in (("", {}, pos), (":tf", dict(th_fuse="hist", **tk), 40), (":tfflat", dict(th_fuse="flat", **tk), 42)):
+            if tag not in tf.get("tags", ("", ":tf", ":tfflat")):       # opt-in (tuned["tf"]["tags"]): only these head pairs
+                continue
             H.append(HeadSpec(f"{base}:e0.45{tag}", rng_index=ri, **extra, **ks))
             H.append(HeadSpec(f"{base}:e0.45{tag}:M1", rng_index=ri + 1, **extra, **mk, **ks))
         if tf.get("fc_both"):
@@ -130,6 +137,29 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
             for tag, extra, ri in ((":tfp", dict(th_fuse="hist", **tp), 44), (":tfflatp", dict(th_fuse="flat", **tp), 46)):
                 H.append(HeadSpec(f"{base}:e0.45{tag}", rng_index=ri, **extra, **ks))
                 H.append(HeadSpec(f"{base}:e0.45{tag}:M1", rng_index=ri + 1, **extra, **mk, **ks))
+        pf = tf.get("particle")
+        if pf:
+            # opt-in (tuned["tf"]["particle"], side experiment): the fused-theta heads with the theta posterior held by
+            # weighted particles (HeadSpec.tf_rep = "particle"), settings as ":tf" / ":tfflat": ":e0.45:tfp[:M1]" (history
+            # prior) and ":e0.45:tfpflat[:M1]" (flat control), after every other head, on random streams of their own:
+            # positions r, r + 1, r + 2, r + 3 (r = pf["rng_index"], default 60).  pf["M"]: particles (0 = the learner's
+            # particle count); pf["flat"], pf["m1"] (default true): add the flat control / the M1 heads; pf["reps"]:
+            # replicate indices k > 0 of extra hard-decision heads ":e0.45:tfp:r<k>" (tf_pseed = k, independent draws
+            # everywhere, history included) on the positions r + 4, r + 5, ...
+            if tf.get("fc_both") or tk["tf_fc"] != "pred":
+                raise ValueError("tuned['tf']['particle'] needs tuned['tf']['fc'] = 'pred' and no fc_both (which names its heads ':tfp')")
+            kp = dict(tk, tf_rep="particle", tf_M=int(pf.get("M", 0)))
+            r0 = int(pf.get("rng_index", 60))
+            for j, (tag, extra) in enumerate(((":tfp", dict(th_fuse="hist")), (":tfpflat", dict(th_fuse="flat")))):
+                if tag == ":tfpflat" and not pf.get("flat", True):
+                    continue
+                H.append(HeadSpec(f"{base}:e0.45{tag}", rng_index=r0 + 2 * j, **extra, **kp, **ks))
+                if pf.get("m1", True):
+                    H.append(HeadSpec(f"{base}:e0.45{tag}:M1", rng_index=r0 + 2 * j + 1, **extra, **kp, **mk, **ks))
+            for i, k in enumerate(pf.get("reps", [])):
+                if int(k) <= 0:
+                    raise ValueError("tuned['tf']['particle']['reps']: replicate indices must be > 0 (0 is ':tfp')")
+                H.append(HeadSpec(f"{base}:e0.45:tfp:r{int(k)}", rng_index=r0 + 4 + i, th_fuse="hist", **dict(kp, tf_pseed=int(k)), **ks))
         return H
     if profile == "p2t":
         # theta pilot: strict threshold; borrow both (the method so far), delta only (theta = local particle filter),
@@ -619,7 +649,8 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
             fac["drift"] = j["drift"]
         if j.get("lam") is not None:
             fac["lam"] = j["lam"]
-        for sub, data in (("raw", rows), ("retr", retr), ("labels", labs)):
+        pfdiag = meta.pop("pfdiag", None)          # particle heads only (opt-in): diagnostics rows, a file of their own
+        for sub, data in (("raw", rows), ("retr", retr), ("labels", labs)) + ((("pfdiag", pfdiag),) if pfdiag is not None else ()):
             (od / sub).mkdir(parents=True, exist_ok=True)
             df = pd.DataFrame(data)
             for k, v in fac.items():
@@ -653,7 +684,8 @@ _LATER_HEAD_FIELDS = [dict(cont="R1", spawn="label", k_e=3, ctrl="none"),      #
                       dict(borrow="both"),                                      # pilot: theta x delta ablation
                       dict(pf_gate="none"),                                     # follow-up: gated theta reweighting
                       dict(th_fuse="none", tf_q=0.02, tf_wflat=0.1),
-                      dict(tf_h=0.1), dict(tf_fc="post")]          # theta pilot: fused theta
+                      dict(tf_h=0.1), dict(tf_fc="post"),          # theta pilot: fused theta
+                      dict(tf_rep="grid", tf_M=0, tf_pseed=0)]     # particle side experiment
 
 
 def _head_sig(h) -> Dict:
