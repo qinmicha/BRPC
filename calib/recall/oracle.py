@@ -33,6 +33,9 @@ Selections (positions into the candidate list; every set is listed in the respon
   random          k_t candidates drawn uniformly without replacement (the head's own selection generator, ``SEL_TAG``),
                   equal weights;
   all             every candidate, equal weights.
+Version v4.1a (opt-in, no truth): response top 1 (``select_resp_top1``: the first retained entrance of the response rule,
+weight 1); discrepancy subset (``select_subset``: dl_cap of the theta-prior set's candidates uniformly without
+replacement, a generator of the head's own seeded with ``SUB_TAG``, equal weights).
 """
 from __future__ import annotations
 
@@ -40,6 +43,7 @@ import numpy as np
 
 G_DELTA = 400           # midpoint grid of the true-discrepancy integral on [0, 1]
 SEL_TAG = 0x524E44      # seed component of the random-selection generator of a head with ret_theta = "random"
+SUB_TAG = 0x535542      # seed component of the discrepancy-subset generator of a head with dl_cap > 0 (v4.1a)
 
 
 class OracleTruth:
@@ -131,6 +135,19 @@ def select_all(n_cand: int, rank: np.ndarray):
     """Every candidate, equal weights."""
     pos = np.arange(n_cand)
     return _in_order(pos, np.full(n_cand, 1.0 / n_cand), rank)
+
+
+def select_resp_top1(sel_pos: np.ndarray):
+    """v4.1a: the response rule's nearest retained entrance (the first of its retained set, in select_q's order: the
+    largest q, i.e. the smallest window distance), weight 1."""
+    return np.asarray(sel_pos, int)[:1], np.ones(1)
+
+
+def select_subset(rng: np.random.Generator, pos: np.ndarray, k: int, rank: np.ndarray):
+    """v4.1a: k of the candidates pos uniformly without replacement (the head's own subset generator), equal weights."""
+    pos = np.asarray(pos, int)
+    pick = pos[rng.choice(len(pos), size=k, replace=False)]
+    return _in_order(pick, np.full(k, 1.0 / k), rank)
 
 
 def diag_columns(tr, t: int, ents: np.ndarray, rank: np.ndarray, dist: tuple, sel_pos: np.ndarray, qsel: np.ndarray) -> dict:

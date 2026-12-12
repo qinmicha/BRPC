@@ -186,3 +186,114 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   response - flat prior -0.023 [-0.028, -0.017]; random entrances - flat prior -0.017 [-0.023, -0.012]; random -
   response +0.006 [+0.004, +0.007] (H+gate +0.018 [+0.014, +0.022]); oracle theta - response -0.003 [-0.004, -0.002];
   oracle discrepancy - response in rmse_f -0.007 [-0.008, -0.006]; window-end prior - response +0.002 [+0.001, +0.002].
+
+## v4.1 stream options: generator options for the v4.1 screens (2026-12-12; on top of v4o)
+
+- Purpose: streams for the v4.1 questions (input coverage of partial batches, regime separation, non-recurring
+  regimes, discrepancy strength) as plain MRConfig fields. No tracked runner exposes them yet: the screening tool
+  (delivered separately) builds `make_stream(seed, MRConfig(**options))` from key=value options, the full runner builds
+  MRConfig from a fixed set of arguments. No learner, head, runner or summary changes.
+- New MRConfig fields (all opt-in, none in repr; with the defaults every stream and particle stream number is bit for
+  bit the earlier one): partial_width = c (design "H" only: partial batches on [s, s + c], s uniform on {0, 0.25, ...,
+  1 - c}, c one of 0.25, 0.5, 0.75, 1; None = 0.5 = design H), partial_share = p (design "H" only: share of partial
+  batches; None = 1/2 = design H; 1 = every batch partial), no_reuse = d (non-recurring, separated regimes: each new
+  regime at mean-curve distance > d >= 0 from all earlier ones; None = off), b0_lo / b0_hi (range of the a2 start of a
+  new regime; 5 / 9.5; wide-theta* variant 3.5 / 11.5; another range is refused with drift). Options that change the
+  stream go into Stream.sid_extra ("v41:..."), which theta_fuse_pf.stream_id appends.
+- Evaluation-only helpers (pure functions of a stream): theta_star_interval and projection_bias (theta*_I =
+  projection on the batch's input interval, b_I = |theta*_I - theta*|), quarters_reached (the gate's rule),
+  window_match (noise-free search distance at every segment start: minimum over the earlier entrances of the aligned
+  window distance of the true curves on the recall grid over the first n batches, and the share <= eps), stream_facts
+  (separation, first visits, window matches, theta* spread, coverage, sampler draws).
+- Facts: partial batches start on the quarter grid, so for c <= 0.75 the gate skips every partial batch (c = 1: none);
+  for 0 <= lam <= 1 theta* does not depend on lam, and b_I = 0 at lam = 0 (b_I mean at c = 0.5: 0.046 / 0.096 / 0.364
+  for lam = 0.25 / 0.5 / 1). min_sep with K = 10: 0.5 is the largest value feasible on 40 seeds (0.55 on 37, 0.75 and
+  1.0 on none); the confusable partners keep 4 of 10 regimes within 0.45 at every min_sep; n_confusable = 0 with
+  min_sep = 0.46 removes them (40 seeds). no_reuse = 0.45: 10 segments feasible on every seed with the base range, 18
+  with b0 in [3.5, 11.5] (theta* q05-q95 1.18-2.68 against 1.37-2.33). Separation of the regimes' mean curves does not
+  prevent matches of the search, which compares batch windows: at no_reuse = 0.45, 0.45-0.61 of the segment starts
+  have a noise-free search window within 0.45 of an earlier entrance (seeds 1000-1009, phase modes random / reset);
+  with no_reuse = 0.6 and b0 in [3.5, 11.5] (10 segments feasible on seeds 10-14 and 1000-1009) 0.03-0.07, with 0.8 /
+  1.0 (3-6 segments) 0-0.07; in the base design 0.86-0.87 of the segment starts have a window of another regime within
+  0.45 (window_match; workdoc item 5).
+- Conditions as keywords: workdoc section "v4.1 stream options", item 7 (e.g. design=H partial_width=0.25;
+  design=H partial_share=1.0 partial_width=0.5; min_sep=0.5; n_confusable=0 min_sep=0.46; no_reuse=0.45
+  n_segments=10 [b0_lo=3.5 b0_hi=11.5]; no_reuse=0.6 n_segments=10 b0_lo=3.5 b0_hi=11.5; lam=0.25).
+- Code: calib/recall/multiregime.py (fields, noreuse_plan, _partial_design, validation, helpers; sample_regimes and
+  recurrence_plan read b0_lo / b0_hi), test_recall_v41g.py (new; pinned stream hashes of twelve earlier
+  configurations).
+- Formulas, feasibility tables, match shares and theta* ranges: workdoc section "v4.1 stream options".
+## v4.1 fast screen (2026-12-12; new files only)
+
+- Tool: calib/recall/quick_theta_screen.py, checks calib/recall/test_quick_theta_screen.py; workdoc section "v4.1 fast
+  screen". No existing file, profile or output changes.
+- What: a theta-only screen of retrieval priors on known (true) segment boundaries with the particle theta fuser alone
+  (no local learner, discrepancy, forecast or M1; hard decisions). At the queries n = 1..3 (--horizon up to m) of
+  revisits and first visits: the theta error after batch t (the estimator of a full run's theta_err in row t + 1) of
+  the sources distance, top1, random-k, random-1, random-k-x / random-1-x (oracle: no entrance of the current true
+  regime), all, all-always (no trigger), oracle-k / oracle-1 (oracle: true-theta distance), ind-all / ind-random-k (an
+  independent stream, seed + 100000), flat (= local), flat-informed (U over the range of the smoothed historical theta
+  means), obs, obs-rank, grid-rank (observed-input distance: own trigger; obs ranking with the grid trigger and count;
+  the mirror; left out by default only when every batch reaches all four quarters of [0, 1], where they equal
+  distance). Common random numbers across sources at a query; every random selection has a generator of its own; an
+  empty selection is U[0, 3] alone.
+- Not bit-exact with a full run: the screen draws every query's prior and filter afresh from a per-query generator, a
+  full run's head carries persistent generators through the stream; same history (same fuser seed) and estimator,
+  other draws, so agreement is statistical.
+- Reported: match rate, mean k, matched MAE (split by no theta update yet / at least one), d_theta of the set, weight on
+  and presence of the current true regime, distance - P and all - P over all queries; means over distinct seeds and
+  paired 95% t intervals with >= 3 seeds (also by n with --by_n); --json (written before the tables); --grid (series
+  over one option; values split at top-level commas, all checked before the first run, columns of every run);
+  --cfg (any MRConfig field, also later ones).
+- Check: reproduces the first screening script for distance, random-k and flat (and, as random-1-of-k, its random-1)
+  to every printed digit on design H with the gate, seeds 10 and 11, both phases, 1024 particles. About 6.5 s per
+  stream with 256 particles, 32 s with 1024 (every source).
+- Cannot show: change detection (known boundaries only), discrepancy, forecasts, M1. Default 256 particles
+  under-sample the uniform jumps of the transition; confirm a trend with 1024 before a full run.
+## v4.1a: controls that replace more than the theta prior's source (2026-12-12; on top of v4o)
+
+- Purpose: the v4o controls ":rnd" and ":hall" replace only the theta prior's entrances; their discrepancy is still
+  the response retrieval's. v4.1a asks how much of the method's gain needs the response retrieval for theta AND the
+  discrepancy, and whether an unconditional historical prior (no response distance anywhere) does as well. Not a new
+  method. No v4.1a head reads the truth (oracle = False); the truth enters only the evaluation columns of
+  PassConfig.oracle_diag, as in v4o.
+- New options (opt-in; defaults = the earlier behaviour; particle fused heads with the response search, validate_v4o):
+  - HeadSpec.ret_theta = "top1": the theta prior from the response rule's nearest retained entrance alone (the first
+    of the retained set in select_q's order), weight 1; with ret_delta = "resp".
+  - HeadSpec.ret_delta = "same" (with ret_theta "random" or "all"): the discrepancy from the theta-prior set itself
+    (the same entrances and weights).
+  - HeadSpec.ret_on = "match" | "cand": "cand" recalls at every search step with candidates (also where the response
+    rule retains none); needs ret_theta "all", ret_delta "same" and pi_start "half" (no response distance read for
+    any decision).
+  - HeadSpec.dl_cap (int, 0 = none; with ret_theta "all" and ret_delta "same"): at a step with more than dl_cap
+    candidates the discrepancy comes from a uniform random subset of dl_cap of them (Head.sub_rng, equal weights);
+    the theta prior keeps every candidate.
+  - Retrieval column o_dl_dth (evaluation only, v4.1a heads only): the weighted true-theta distance of the
+    discrepancy set, next to the v4o columns o_th_dq, o_th_ddl, o_dl_dq, o_th_same, o_dl_same.
+- Heads (all on the reference's random positions 60/61; each with ":M1"; trigger, k_t and M1 start weight of rnd2,
+  hall2, top1th = the reference's): ":e0.45:tfp:rnd2" (theta prior and discrepancy from the same k_t random candidates,
+  the entrances of ":rnd"), ":e0.45:tfp:hall2" (from all candidates; discrepancy capped at 32), ":e0.45:tfp:hallA"
+  (as hall2 at every search step with candidates; M1 start weight 1/2), ":e0.45:tfp:top1th" (theta prior from the
+  response top 1, discrepancy from the response set). With them in each job: ":off", ":e0.45:tfp[:M1]",
+  ":e0.45:tfpflat[:M1]", ":e0.45:tfp:rnd[:M1]", ":e0.45:tfp:hall[:M1]" (specs of p4o) and ":tfploc[:M1]" (improved
+  local, spec of p4). The hard rnd2 / hall2 heads have the theta of rnd / hall in every row (the theta of a hard
+  particle head never reads the discrepancy), so rnd2 - rnd and hall2 - hall show the discrepancy source alone.
+- Deviation, the cap: the discrepancy from all candidates costs about 12 times the reference's head (one H stream,
+  1134 batches, mean 367 candidates at its 474 search steps: 352 s against 30 s; with the cap 48 s), so hall2 and
+  hallA borrow it from at most 32 candidates (the method's top-k cap max_ent), a uniform random subset when there are
+  more (most search steps); their theta prior keeps every candidate.
+- Code: driver.py (HeadSpec fields ret_on, dl_cap and the new values; validate_v4o, retrieval_key, src_default;
+  _v4o_sources; the "cand" trigger in head_step), oracle.py (select_resp_top1, select_subset, SUB_TAG),
+  run_recall_multiregime.py (profiles p41aS6, p41aS, p41aH, p41aHn; heads_v41a; job signature defaults),
+  summarize_v41a.py (new), test_recall_v41a.py (new).
+- Checks: the base heads of a p41a job equal those of the p4o job and ":tfploc[:M1]" those of the p4 job on the same
+  stream (every column of raw, retr, labels and pfdiag; H and S6, 400 batches); a p4oH job is identical under this code
+  and the code before v4.1a (job key, signature, every column; 400 batches); the hard rnd2 / hall2 theta equals the hard
+  rnd / hall theta in every row (tests and the truncated jobs); test_recall_v41a and test_recall_v4o pass. Smoke: one
+  full job of p41aH and of p41aS6 (668 s and 702 s on a fully loaded machine; workdoc section v4.1a, item 10).
+- Tuned file: figs/recall/s02/v4.1/tuned_v41a.json (= tuned_v4o.json, no new tuned value; dl_cap 32 is a code
+  constant, P41A_DL_CAP). Job field and raw column version = "v4.1a". Output: figs/recall/s02/v4.1/a/<cell>.
+- Not comparable / not readable elsewhere: summarize_v4o refuses v4.1a folders (version) and would label ":top1th"
+  "ref"; summarize_v41a reads v4.1a folders only. The base heads of a p41a job equal those of the p4o job (and
+  ":tfploc" those of the p4 job) on the same stream, so v4.1a, v4o and v4 folders of a cell agree on those heads only.
+  hallA leaves the reference's random numbers after its first step without a response match.

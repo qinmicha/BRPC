@@ -4437,3 +4437,559 @@ pairs and are accepted, untested). k_t is the number of entrances the response r
 window-end prior draws from the particle fuser's smoothed laws (ParticleThetaFuser.smo: every batch of every completed
 segment, forward filter and backward smoothing at close_segment), as the reference's prior; its grid diagnostics in
 pfdiag (mean_g, sd_g, w1) use the grid fuser's smoothed laws of the same batches times the grid likelihood of batch t.
+
+### v4.1 stream options (2026-12-12): input coverage, regime separation, non-recurring regimes, discrepancy strength
+
+Version naming (docs/notes/recall_versions.md): "v4.1 stream options" = options of the MultiRegime generator
+(calib/recall/multiregime.py) for the v4.1 screens; no learner, head, runner or summary changes. Every option is a
+plain MRConfig field. No tracked runner exposes them yet: the screening tool (delivered separately) builds
+`make_stream(seed, MRConfig(**options))` from key=value options, while the full runner (run_recall_multiregime,
+run_job) builds MRConfig from a fixed set of arguments. With the defaults every stream and its particle stream number
+are bit for bit the earlier ones (checks, item 8).
+
+**1. Fields.** None is in the configuration's text (repr), which seeds the particle heads' random streams
+(theta_fuse_pf.stream_id). make_stream writes the options whose values change the stream into `Stream.sid_extra`
+(e.g. "v41:partial_width=0.25", "v41:no_reuse=0.45;b0=3.5,11.5"; None for the defaults and the special values below),
+which stream_id appends: a stream with options has a particle stream number of its own.
+
+| field | default | meaning |
+|---|---|---|
+| partial_width = c | None (= 0.5) | design "H" only: a partial batch has its inputs on [s, s + c], s uniform on {0, 0.25, ..., 1 - c}; c one of 0.25, 0.5, 0.75, 1 |
+| partial_share = p | None (= 0.5) | design "H" only: a batch is partial with probability p in [0, 1] (full when U < 1 - p, the U of design H); p = 1: every batch partial |
+| no_reuse = d | None (off) | non-recurring, separated regimes: segment k opens regime k, whose mean curve is at distance > d >= 0 from that of every earlier regime; retrieval matches remain possible (item 5) |
+| b0_lo, b0_hi | 5.0, 9.5 | start of the a2 path of a new regime, b0 ~ U[b0_lo, b0_hi], b1 = b0 + U[-1, 1] (sample_regimes, recurrence_plan, noreuse_plan) |
+
+Design H draws per batch N from {6, 10, 20, 40}, U, and for U >= 1/2 a start s from {0, 0.25, 0.5} with width 0.5; the
+inputs are stratified on [lo, hi] (x_i = lo + (hi - lo)(i + V_i) / N, shuffled). partial_width = 0.5 and
+partial_share = 0.5 are therefore design H itself (the same draws and stream number). Refused (ValueError): a partial
+option with a design other than "H" (also "h", which make_stream otherwise treats as H), a width other than 0.25,
+0.5, 0.75, 1, a share outside [0, 1], recur together with no_reuse, a negative or non-finite no_reuse, a b0 range
+that is not finite with b0_lo < b0_hi, and a b0 range other than 5, 9.5 together with drift != 0 (the drift reflects
+a2 into [drift_lo, drift_hi] = [4.7, 9.8], which belongs to the base range; no rule moves these bounds with b0).
+
+Common random numbers: at one share, the streams of the four widths have the same regimes, segments, theta*, batch
+sizes, full / partial pattern, stratification draws and noise; only the interval of the partial batches differs
+(c = 1 has one start and takes a bounded-integer draw in place of the start draw; the start draw of the default width
+is repeated with probability 2^-32 per partial batch, which would end the coupling from there on). Streams of
+different shares are coupled only up to the first batch that is full in one and partial in the other (a full batch
+draws no start).
+
+**2. Input coverage and the gate.** The gate (calib/pf.py `_x_gate_skip`, theta_fuse and theta_fuse_pf) leaves theta
+unchanged for a batch whose inputs reach fewer than 4 of the quarters floor(4x) in {0, 1, 2, 3}. Every start lies on
+the quarter grid, so a partial batch of width c reaches exactly 4c quarters (helper `quarters_reached`): for c <= 0.75
+the gate skips every partial batch, as in design H; for c = 1 a partial batch is [0, 1] and nothing is skipped. With
+the gate a width sweep reaches theta only through the full batches; the effect of coverage on theta needs the learner
+without the gate (cell Hn). Measured (seeds 10-14, both phase modes): share of partial batches 0.49-0.52 at p = 1/2;
+share of partial batches that miss a quarter 1.0 for c = 0.25, 0.5, 0.75 and none for c = 1; p = 1: every batch
+partial.
+
+**3. Partial-projection bias (evaluation only).** For a batch with input interval I = [lo, hi]:
+theta*_I = argmin over the theta grid THG (3001 points on [0, 3]) of the mean over X_I = lo + (hi - lo) XG (401 points)
+of (f_lam(x) - y_sim(x, theta))^2, and b_I = |theta*_I - theta*| with theta* the batch's full-interval projection
+(batch field th). Helpers `theta_star_interval(phi, th, lam, lo, hi)` and `projection_bias(stream)` (arrays t, seg,
+reg, N, lo, hi, theta_star, theta_star_I, b_I; the partial batches by default); no learner or head reads them. With
+I = [0, 1] the arithmetic is that of theta_star (bit for bit at lam = 1). For 0 <= lam <= 1 theta* does not depend on
+lam (other values of lam are accepted as before, without this property): with f_lam = (1 - lam) y_sim(theta*) +
+lam eta, ||eta - y_sim(theta)|| <= ||f_lam - y_sim(theta)|| + (1 - lam) ||eta - y_sim(theta*)|| and
+||eta - y_sim(theta)|| >= ||eta - y_sim(theta*)|| (theta* is the projection of eta) give ||f_lam - y_sim(theta)|| >=
+lam ||eta - y_sim(theta*)|| = ||f_lam - y_sim(theta*)|| for every theta. The streams of different lam share regimes,
+theta*, inputs and noise draws; only f and y change. lam = 0: b_I = 0.
+
+b_I over the partial batches (design H, seeds 10-14 x phase modes reset and random, 5495 partial batches per row;
+design S has none):
+
+| c | lam | mean | median | p90 | p99 | max | share > 0.1 | share > 0.2 |
+|---|---|---|---|---|---|---|---|---|
+| any | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.25 | 0.25 | 0.176 | 0.059 | 0.556 | 1.460 | 1.486 | 0.34 | 0.26 |
+| 0.25 | 0.5 | 0.469 | 0.152 | 1.464 | 1.861 | 1.993 | 0.57 | 0.39 |
+| 0.25 | 1 | 0.754 | 0.399 | 1.882 | 2.290 | 2.370 | 0.72 | 0.63 |
+| 0.5 (H) | 0.25 | 0.046 | 0.039 | 0.097 | 0.128 | 0.134 | 0.09 | 0 |
+| 0.5 (H) | 0.5 | 0.096 | 0.075 | 0.216 | 0.264 | 0.277 | 0.40 | 0.14 |
+| 0.5 (H) | 1 | 0.364 | 0.137 | 1.439 | 2.146 | 2.356 | 0.57 | 0.37 |
+| 0.75 | 0.25 | 0.020 | 0.002 | 0.053 | 0.068 | 0.082 | 0 | 0 |
+| 0.75 | 0.5 | 0.038 | 0.004 | 0.101 | 0.128 | 0.134 | 0.11 | 0 |
+| 0.75 | 1 | 0.110 | 0.007 | 0.207 | 1.795 | 1.851 | 0.37 | 0.13 |
+
+Values above 1 are other branches of sin(5 theta x) that fit a short interval.
+
+**4. Regime separation (existing field min_sep).** K = 10: K - n_confusable = 8 base regimes at pairwise mean-curve
+distance >= min_sep (rejection, at most SAMPLE_TRIES = 200000 draws; the error now names the number placed), then
+n_confusable = 2 partners (a base regime's a2 path shifted by +-0.3). Feasibility over 40 seeds (0-29, 1000-1009):
+
+| min_sep | seeds feasible | draws (median / max) |
+|---|---|---|
+| 0.25 (default) | 40 | 11 / 21 |
+| 0.4 | 40 | 20 / 69 |
+| 0.5 | 40 | 126 / 1132 |
+| 0.55 | 37 (not 3, 22, 24) | 637 / 167122 |
+| 0.6 | 23 (not 1, 2, 3, 5, 6, 10, 15, 16, 17, 21, 24, 27, 1001, 1002, 1004, 1006, 1007) | |
+| 0.65 | 2 | |
+| 0.7, 0.75, 1.0 | 0 (0.75 places 4-6 of 8, 1.0 places 3-5) | |
+
+The largest value feasible on every seed is 0.5 (0.55 on the seeds 10-14). Realised on seeds 10-14 (design S, batch
+size 6; min / mean / max over the five streams):
+
+| min_sep | min pair | median pair | min pair without the confusable pairs | share with a neighbour within 0.45 | first visits with an earlier regime within 0.45 | theta* range | theta* sd |
+|---|---|---|---|---|---|---|---|
+| 0.25 | 0.13 / 0.19 / 0.25 | 0.86 / 0.94 / 1.03 | 0.20 / 0.27 / 0.32 | 0.7 / 0.86 / 0.9 | 0.56 / 0.58 / 0.67 | 1.35-2.36 | 0.25 |
+| 0.4 | | 1.05 (mean) | | 0.78 (mean) | 0.49 (mean) | | |
+| 0.5 | | 1.03 / 1.21 / 1.38 | 0.26 / 0.38 / 0.50 | 0.4 / 0.42 / 0.5 | 0.24 (mean) | 1.26-2.42 | 0.31 |
+| 0.55 | | 1.21 (mean) | | 0.44 (mean) | | | 0.33 |
+
+The confusable partners stay at distance 0.12-0.33 from their base regime at every min_sep (and a partner can be close
+to other base regimes): the minimum pair does not grow with min_sep and at least 4 of the 10 regimes keep a neighbour
+within eps = 0.45. A set without such neighbours uses the existing field n_confusable = 0 (10 base regimes):
+min_sep = 0.46 is feasible on all 40 seeds (draws median 190, max 4008; 0.5 fails on 5 of 40, among them seed 13). On
+seeds 10-14: min pair 0.461-0.474, median pair 1.08-1.31, no regime with another within 0.45, theta* 1.26-2.38, sd
+0.30-0.36. The regimes still recur (80 segments over 10 regimes). All these distances are between regime mean curves;
+the search compares batch windows, which can be much closer (item 5).
+
+**5. Non-recurring, separated regimes (no_reuse = d).** `noreuse_plan` draws candidates from the base distribution
+(a1 ~ U[1.5, 3], b0 ~ U[b0_lo, b0_hi], b1 = b0 + U[-1, 1]) on a random stream of its own (seed, 59), in blocks of
+4096; the first candidate of a block whose mean curve is at distance > d from every earlier regime opens the next
+segment (the rest of the block is discarded); at most 200000 candidates per regime, else RuntimeError naming the
+number placed. As with recur, the other draws (segment lengths, phases, batches) are kept; the regimes are replaced
+and the sequence is 0, 1, ..., n_segments - 1 (K = n_segments, no confusable partners, no transition structure,
+pred_type "uniform"). Regimes placed at d = 0.45 (40 seeds): base range [5, 9.5]: 10-15 (median 13; 10 on seeds 10 and
+25; seeds 10-14: 10, 14, 12, 13, 15), so n_segments = 10 is feasible on every seed; wide range [3.5, 11.5]: 18-22
+(median 20; seeds 10-14: 18, 21, 19, 19, 20), n_segments up to 18. The streams are short (10 segments: 124-181
+batches against about 1100 in the base design): compare per batch or per segment.
+
+Separated regimes do not mean that the search finds no match. The separation is between the regimes' mean curves,
+averaged over all 30 phases (Stream.regime_dist); the search compares aligned windows of batch curves at the phases a
+segment visits (phase mode reset: every segment starts at phase 0 and visits 8-20 of the 30 phases), and these can be
+much closer. Example (seed 10, design S, batch size 6, no_reuse = 0.45, 10 segments): the regimes of segments 2 and 0
+are at distance 0.521, while the true curves of the first 4 batches of segment 2 are at window distance 0.059 from
+segment 0 at its best entrance (0.063 from its start); 5 of the 9 segment starts have a true window within 0.45 (n = 1,
+2 and 3). The realised match rate must therefore be measured. `window_match(stream, eps=0.45, m=6, ns=(1, 2, 3))`
+(also in stream_facts, keys match_*) gives for every segment start tau the minimum over the earlier entrances a of the
+noise-free aligned window distance over its first n batches,
+D_n^2(a) = (1 / n) sum_{r < n} sum_g h_g (f_{tau+r}(g) - f_{a+r}(g))^2,
+with the true curves f of the batches on the recall grid (J = 50 points, h_g = 1 / 50: the grid distance of the
+method's heads, ":e0.45:tfp"; the driver's true-curve diagnostic Dtrue has the same arithmetic) and the entrances of
+the search (the batches a of the earlier segments with a + m - 1 <= that segment's last batch, m = 6), and the share
+of segment starts with D_n^2 <= eps^2 (a match at step n if the curves were known), also restricted to entrances of
+other regimes and to first visits. The observed-input distance of the ":dobs" heads (partial batches) is not covered;
+for a batch that reaches all four quarters (every batch of design S) it equals the grid value. With estimated curves
+the search distance has an additional noise part.
+
+Noise-free match shares, seeds 1000-1009 (design S, batch size 6; a share is over all segment starts after the first,
+n = 1 / 2 / 3; "other" = an entrance of another regime within 0.45, "first" = first visits only):
+
+| stream | regimes placed per seed: 1000-1009 min / median / max (10-14: min-max) | n_segments | segment starts | share, phase mode reset (n = 1 / 2 / 3) | share, phase mode random (n = 1 / 2 / 3) | median minimum distance, n = 1 (reset / random) |
+|---|---|---|---|---|---|---|
+| base design (K = 10, recurring) | | 80 | 790 | 0.96 / 0.96 / 0.96; other 0.86 / 0.86 / 0.87; first 0.64 / 0.64 / 0.64 | 0.96 / 0.96 / 0.96; other 0.87 / 0.86 / 0.86; first 0.64 / 0.61 / 0.61 | 0 / 0 |
+| n_confusable = 0, min_sep = 0.46 | | 80 | 790 | 0.94 / 0.94 / 0.94; other 0.75 / 0.76 / 0.75; first 0.47 / 0.47 / 0.46 | 0.93 / 0.93 / 0.93; other 0.72 / 0.72 / 0.70; first 0.36 / 0.38 / 0.34 | 0 / 0 |
+| no_reuse = 0.45 | 12 / 13 / 15 (10-15) | 12 | 110 | 0.61 / 0.60 / 0.60 | 0.45 / 0.45 / 0.46 | 0.42 / 0.46 |
+| no_reuse = 0.6 | 7 / 7.5 / 9 (6-9) | 7 | 60 | 0.23 / 0.22 / 0.22 | 0.05 / 0.03 / 0.03 | 0.57 / 0.67 |
+| no_reuse = 0.8 | 4 / 5 / 6 (5-6) | 4 | 30 | 0.07 / 0.07 / 0.03 | 0 / 0 / 0 | 1.00 / 0.94 |
+| no_reuse = 1.0 | 3 / 4 / 4 (3-5) | 3 | 20 | 0 / 0 / 0 | 0 / 0 / 0 | 1.12 / 1.17 |
+| no_reuse = 0.45, b0 in [3.5, 11.5] | 18 / 19 / 22 (18-21) | 18 | 170 | 0.52 / 0.52 / 0.51 | 0.44 / 0.43 / 0.42 | 0.44 / 0.47 |
+| no_reuse = 0.6, b0 in [3.5, 11.5] | 10 / 12 / 13 (11-12) | 10 | 90 | 0.07 / 0.07 / 0.07 | 0.04 / 0.04 / 0.03 | 0.67 / 0.70 |
+| no_reuse = 0.8, b0 in [3.5, 11.5] | 6 / 7.5 / 8 (6-8) | 6 | 50 | 0.04 / 0.04 / 0.04 | 0 / 0 / 0 | 0.93 / 1.01 |
+| no_reuse = 1.0, b0 in [3.5, 11.5] | 5 / 5 / 6 (5-6) | 5 | 40 | 0 / 0 / 0 | 0 / 0 / 0 | 1.15 / 1.15 |
+
+n_segments = the smallest number placed on seeds 1000-1009; with no_reuse every segment start is a first visit and
+every entrance belongs to another regime, so the three shares coincide. In the base design the median minimum distance
+is 0: a revisit usually finds the same regime at the same phase. Stricter settings: no_reuse = 0.6 with b0 in
+[3.5, 11.5] keeps 10 segments on every seed above (11-12 on seeds 10-14) and lowers the noise-free match share to
+0.07 (reset) / 0.03-0.04 (random), against 0.60 / 0.45 at 0.45 with the base range; 0.8 (6 segments) and 1.0 (5
+segments) remove almost every match. With estimated curves the search distances carry an additional noise part, so
+the rate in a run can differ in either direction; the retrieval rows of a run report it.
+
+theta* over the batches (seeds 10-14, design S, batch size 6, pooled; min / q05 / median / q95 / max, sd):
+
+| stream | theta* | sd | min pair | batches |
+|---|---|---|---|---|
+| base design (80 segments, recurring) | 1.346 / 1.418 / 1.831 / 2.244 / 2.356 | 0.257 | 0.13-0.25 | 1031-1134 |
+| base design, b0 in [3.5, 11.5] | 1.160 / 1.224 / 1.864 / 2.505 / 2.708 | 0.414 | | (share within 0.45: 0.62) |
+| no_reuse = 0.45, 10 segments | 1.276 / 1.372 / 1.897 / 2.327 / 2.371 | 0.310 | 0.453-0.465 | 128-181 |
+| no_reuse = 0.45, 10 segments, b0 in [3.5, 11.5] | 1.137 / 1.181 / 1.905 / 2.675 / 2.753 | 0.486 | 0.461-0.503 | 124-150 |
+| no_reuse = 0.45, 18 segments, b0 in [3.5, 11.5] | 1.088 / 1.138 / 1.913 / 2.702 / 2.789 | 0.513 | | 228-259 |
+
+Choice of the wide range (theta* of a constant a2, a1 = 1.5, 1.875, ..., 3): for a2 in [2.5, 12.5] theta* rises
+monotonically with a2 for every a1 and depends little on a1 (spread over a1 at most 0.035, at a2 = 2.5): about 1.0
+at 2.5, 1.4 at 5, 2.0 at 8, 2.4 at 10, 2.8 at 12. Outside this interval theta* depends on a1: at a2 = 13-13.5 it sits
+at the boundary 3 for every a1; at a2 = 14 it is 0.064 for a1 = 1.5 but 3.0 for a1 = 1.875 to 3 (the wrap to about 0
+comes later for larger a1; at 14.5 it is 0.05-0.11 for every a1); at a2 = 2 it is 0.017 for a1 = 1.5 but 0.81-0.82
+for a1 >= 1.875. b0 in [3.5, 11.5] keeps the a2 path in [2.5, 12.5] (the confusable partners of the base design can
+leave it by 0.3).
+
+**6. Stream facts (evaluation only).** `stream_facts(stream, eps=0.45, m=6, ns=(1, 2, 3))`: number of regimes,
+segments, batches and visited regimes, revisit share; pairwise mean-curve distances (min, median, min without the
+confusable pairs, the confusable pairs), share of regimes whose nearest other regime is within eps (among all
+regimes; among the visited regimes, the neighbours also restricted to visited regimes), first visits with the
+distance to the nearest earlier regime (min, median, share <= eps); window_match per segment start (match_dmin_n<n>)
+and its shares (match_share_n<n>, match_share_other_n<n>, match_share_first_n<n>); theta* min / q05 / median / q95 /
+max / sd / range; share of partial batches, their widths, share of batches (and of partial batches) that miss a
+quarter; draws of the regime samplers (Stream.info, filled by make_stream: "sample_regimes" and "noreuse_plan" tries).
+
+**7. Planned conditions as MRConfig keywords** (key=value options of the screening tool; the gate is a learner
+setting: H+gate and Hn read the same streams):
+
+| condition | keywords |
+|---|---|
+| base S6 / H | design=S batch_size=6 / design=H |
+| discrepancy strength | add lam=0.0, lam=0.25, lam=0.5 or lam=1.0 (= base) |
+| input coverage | design=H partial_width=0.25, 0.5 (= H), 0.75 or 1.0 |
+| every batch partial | design=H partial_share=1.0 partial_width=0.25, 0.5 or 0.75 |
+| separation | add min_sep=0.25 (= base), 0.4 or 0.5; without confusable pairs: n_confusable=0 min_sep=0.46 |
+| non-recurring, separated regimes | add no_reuse=0.45 n_segments=10 (noise-free match share 0.45-0.61, item 5) |
+| the same, wide theta* | add no_reuse=0.45 n_segments=10 b0_lo=3.5 b0_hi=11.5 (n_segments up to 18) |
+| the same, stricter | add no_reuse=0.6 n_segments=10 b0_lo=3.5 b0_hi=11.5 (match share 0.03-0.07; 0.8: n_segments=6) |
+| wide theta*, base design | add b0_lo=3.5 b0_hi=11.5 (not with drift) |
+
+**8. Checks** (`python -m calib.recall.test_recall_v41g`, 2-6 minutes on one core): (1) hashes of the generated
+streams (regimes, transition structure, segments, every batch's inputs, outputs, truth and fields, distance matrix,
+truth on the grid) and particle stream numbers of twelve earlier configurations (designs S, S with batch size 6, H,
+both phase modes, recur, lam, drift, min_sep, K = 6), pinned with the code before the options (numpy 2.4.6); (2) the
+special values (partial_width = 0.5, partial_share = 0.5, lam = 1, min_sep = 0.25, b0 range 5 / 9.5 given explicitly)
+reproduce those streams and numbers; (3) widths, starts, inputs inside the interval, quarters reached, partial share,
+common random numbers across the widths, p = 1 and p = 0, refused values; (4) no_reuse: all pairs > 0.45, no revisit,
+10 segments on seeds 10-14 for both ranges, wider theta* with the wide range, RuntimeError at 11 segments on seed 10;
+min_sep = 0.5 feasible on seeds 10-14, 0.75 refused; (5) lam in 0, 0.25, 0.5, 1 with designs S and H: the same
+regimes, theta*, inputs and noise, f by the formula; theta*_I = theta* on [0, 1]; b_I = 0 at lam = 0 and its mean
+grows with lam; (6) stream_facts on known streams; (7) window_match against a brute-force evaluation on every segment
+start of a no_reuse stream, the example above, the other-regime minimum never below the minimum; (8) the refused
+values of item 1 (partial_width = 1e-14 and 0.25 + 1e-13, design "h", negative and non-finite no_reuse, infinite
+b0_hi, another b0 range with drift; the default range with drift reproduces the pinned drift stream); (9) the
+visited-neighbour share on a stream that visits part of its regimes, where it differs from the earlier definition
+(neighbours among all regimes). The streams of the documented settings (item 7; 27 settings x seeds 10, 13, 1000)
+were hashed before and after the review fixes: identical.
+### v4.1 fast screen (2026-12-12): theta-only screen of retrieval priors
+
+New files only: the tool `calib/recall/quick_theta_screen.py` and its checks `calib/recall/test_quick_theta_screen.py`
+(no existing file, profile or output changes). Purpose: exploratory questions about the theta prior of the particle
+fused head go through this screen first (1 seed, then 2-3 seeds, seconds per stream); a full run only once a trend is
+clear. It keeps the logic of the first screening script (known boundaries, hard recall, particle fuser only, no
+discrepancy, no forecasts, common filtering draws across priors per query, history only from closed segments) and
+generalises its sources, evaluation steps, stream options and reports.
+
+**1. What runs.** Per stream (seed x phase; a MultiRegime stream with the MRConfig of the options) only the particle
+theta fuser of the particle fused head (`theta_fuse_pf.ParticleThetaFuser`; q, h, w_flat and the search settings eps,
+beta, m of the tuned file, default figs/recall/s02/v4o/tuned_v4o.json, entry e0.45: eps = 0.45, beta = 1, m = 6), on
+KNOWN segment boundaries (the true ones, i.e. the oracle tau source). No local learner, no discrepancy, no forecast, no
+M1 mixture.
+- History: at the end of every segment the fuser's filter and FFBSm smoother over it (`close_segment`). Candidate
+  entrances of a later query: the batches a of closed segments with a + m - 1 <= segment end (the search-phase
+  entrances of `driver.Tracker`). The current segment never enters its own history; the last segment of the stream is
+  not closed.
+- Query at batch t = tau + n - 1 of a segment, n = 1..horizon (default 3, at most m): the response rule of the method on
+  the mean curves (`driver.pair_e` on the J-grid, window W0: D^2(a) = (1/n) sum_{r<n} e(tau + r, a + r);
+  Q_t = {D^2 <= eps^2}; softmax of -beta n D^2 on Q_t, the top 32 with q >= 1e-4: `driver.select_q`). Then for every
+  source S with entrance set A_S and weights w_S the prior
+      pi_S = (1 - w_flat) sum_{a in A_S} w_a s_a + w_flat U[0, 3]       (s_a = smoothed law of batch a; flat sources: U alone)
+  filtered over the batches tau..t (`prior_sample` + `filter_from`); estimate = E[theta | B_tau..B_t] (the weights
+  before resampling), error = |estimate - theta*_t|. This is the estimator behind the theta_err of a full run's row of
+  batch t + 1 (whose theta_filt is the posterior after batch t); revisits with n = 1..3 are the rows of "rev3". An
+  empty selection (no candidate of another regime for random-k-x / random-1-x, an independent stream without
+  entrances) is U[0, 3] alone (prior_sample's flat_only path: the same particles as the mixture whose only component is
+  the flat part when w_flat > 0, and defined for w_flat = 0 too).
+- Trigger: a "grid" source fires when the grid rule's Q_t is not empty (the method's search), an "obs" source when the
+  observed-input rule's Q_t is not empty, "always" at every query (every query has candidates). A source that does
+  not fire keeps the local estimate = the flat prior U[0, 3] filtered over tau..t: the local learner of the screen IS
+  the flat source, so "local" is not listed separately.
+- Common random numbers: at a query every source draws its particles and its filter moves from one generator,
+  default_rng([seed, stream number, t, 712]), so two sources differ only through their sets and weights. Every random
+  selection has a generator of its own, default_rng([seed, stream number, t, tag]) with tag 711 random-k, 713
+  random-1, 714 random-k-x, 715 random-1-x, 716 ind-random-k. The stream number is `theta_fuse_pf.stream_id` of a full
+  run's oracle job (local learner PS-Oracle-BRPC-F, with "-Gate" when the gate is on) and the fuser's seed is that job's
+  fuser seed (tf_pseed 0): with --particles 1024 the smoothed history is exactly that job's.
+- Not bit-exact with a full run: the screen draws the prior and the filter of every query afresh from the per-query
+  generator above, whereas a head of a full run carries persistent generators through the whole stream (one for its
+  prior and filter draws, one for its random selections). Same history, same estimator, other draws: a screen and a
+  full run agree statistically (in the mean over queries and seeds), never query by query.
+
+**2. Sources** (oracle = the selection reads the true regime labels or the true theta: a diagnostic, never a method;
+flagged in every table):
+
+| source | trigger | entrance set and weights |
+|---|---|---|
+| distance | grid | the grid rule's retained entrances and weights (the method) |
+| top1 | grid | its response-nearest entrance alone, weight 1 |
+| random-k | grid | k_t entrances (k_t = the grid rule's count) uniformly without replacement, equal weights |
+| random-1 | grid | one entrance uniformly (a draw of its own) |
+| random-k-x (oracle) | grid | k_t uniformly among the candidates whose regime differs from the current true regime (fewer if fewer exist; U[0, 3] alone if none) |
+| random-1-x (oracle) | grid | one such |
+| all | grid | every candidate entrance, equal weights (all history) |
+| all-always | always | the same at every query: no distance, no trigger |
+| oracle-k (oracle) | grid | the k_t candidates nearest in d_theta, the grid rule's weights in that order (the nearest gets the largest) |
+| oracle-1 (oracle) | grid | the d_theta-nearest candidate, weight 1 |
+| ind-all | grid | every entrance of an independent stream (seed + 100000, same configuration, its own fuser and stream number, every segment closed: its full history), equal weights |
+| ind-random-k | grid | k_t of those uniformly, equal weights |
+| flat | grid | U[0, 3] (= local) |
+| flat-informed | grid | U[lo, hi], lo / hi = the smallest / largest smoothed theta mean over every batch of the closed segments so far |
+| obs | obs | the observed-input rule of v4 (HeadSpec.dist = "obs" through `driver.pair_e`: the mean curves evaluated at the batch's own inputs where it misses a quarter of [0, 1]): its own trigger, count and weights |
+| obs-rank | grid | ranking by the observed-input distance; trigger, count k_t and weights of the grid rule (weights in obs-rank order) |
+| grid-rank | obs | ranking by the grid distance; trigger, count and weights of the observed-input rule |
+| random-1-of-k | grid | only when listed in --priors: the random-1 of the first screening script, a uniform member of the random-k set drawn after it from the random-k generator (same law as random-1, other draws) |
+
+d_theta(a)^2 = (1/n) sum_{r<n} (theta*_{tau+r} - theta*_{a+r})^2 (for the independent stream with its own theta*). The
+observed-input distance differs from the grid distance only at current batches whose inputs miss a quarter of [0, 1].
+When every batch of every stream of a run reaches all four quarters (with the stratified inputs of multiregime: design
+S with batch_size 4 or >= 6), the obs sources equal distance and are left out unless listed; otherwise (design H;
+design S with batch_size 5 or <= 3) they are computed. The line "obs sources" of a run says which, with the number of
+batches that miss a quarter. The independent stream's sources never read the current stream's truth (it enters only
+their d_theta, an evaluation column).
+
+**3. Reports.** Per visit type: revisits, and first visits (segments of a regime not seen before; queries with at least
+one candidate, so not the stream's first segment). Per source: match rate, mean k, matched MAE (queries where the
+source fires), the same split by "no theta update yet" (every batch tau..t gated: no input reached all four quarters)
+/ "at least one update", d_theta of the set (weighted with its weights), weight on the current true regime and the
+share of sets holding it, and the paired differences
+
+    distance - P = mean over all queries of (error of distance - error of P),     all - P likewise against all
+
+(a source that does not fire counts with the local estimate, so two sources with the same trigger differ by 0 there;
+negative = the reference has the smaller error). --by_n adds matched MAE and distance - P by n; flat-informed also
+reports the mean range width and the share of queries with theta* inside the range. Seeds: the queries of a seed's
+streams (phases) are pooled; with >= 2 seeds the table holds the means over seeds, with >= 3 also the paired 95% t
+interval over seeds of every difference (with --by_n also of distance - P at every n), mean +- t_{0.975, S-1} sd /
+sqrt(S). Seeds and phases must be distinct: a repeated seed is the same stream again and would narrow the interval
+without new evidence, so it is refused. --json writes the configuration, settings, every stream's and seed's tables
+and the aggregate (--steps: every query too), before any table is printed; --per_seed prints every seed's tables.
+
+--grid KEY=V1,V2,... sweeps one option (an MRConfig field, or particles, gate, horizon, phase; phase_mode is taken as
+phase) and prints a series table of distance - P per value (--grid_cols chooses the sources). The values are split at
+the commas outside brackets and quotes (--grid batch_sizes_H=[6,10],[20,40] gives two values); every value is checked
+and every stream built before the first run (an invalid value, e.g. gate=typo, stops before anything runs); the JSON
+is written before the tables; the series table has a column for every source of any run, blank where a run has none
+(the obs sources of a run with full coverage; every column of a run without revisits, e.g. recur = 0).
+
+**4. Stream options.** --design, --batch_size, --gate auto|on|off (auto: on for design H, off for design S), --lam,
+--recur, --min_sep, --K, --n_segments, --phase (default: reset random), and --cfg KEY=VALUE ... for any other MRConfig
+field: the names are read from MRConfig itself at run time (a field added later is accepted, an unknown one refused),
+values parsed as JSON (lists become tuples where the default is a tuple). --particles (default 256), --horizon,
+--priors (a subset; distance, all and flat are always computed), --tuned, --alt. Deterministic for a given seed and
+configuration.
+
+Commands (repository root, the project's interpreter):
+
+    python -m calib.recall.quick_theta_screen --seeds 10 11 --particles 1024            # design H with the gate
+    python -m calib.recall.quick_theta_screen --design S --batch_size 6 --seeds 10 11 12
+    python -m calib.recall.quick_theta_screen --grid lam=0,0.25,0.5,1 --seeds 10 11 12 --json lam.json
+    python -m calib.recall.test_quick_theta_screen                                       # checks, about 1 min
+
+**5. Checks.** test_quick_theta_screen: --cfg parsing and types (a field added to MRConfig later is accepted, an
+unknown one refused); on a short real stream (design H with the gate, every source): deterministic, history from closed
+segments only (candidate count), every trigger and count, the excluding random sources never hold an entrance of the
+current true regime, the common random numbers (flat = local, all = all-always where the grid rule matches, top1 =
+distance where k_t = 1, oracle-1 and oracle-k have the smallest weighted d_theta), the informed range in [0, 3];
+truth isolation (another true theta and other regime labels change only the oracle sources' estimates; leaving out
+the independent-stream and random sources changes no other source's estimate); coverage (design S batch 6: obs
+sources left out by default and equal to distance when listed; batch 5: computed by default, different from distance
+somewhere); empty selections (every candidate of the current regime: the excluding sources give U[0, 3] alone, equal
+to the local estimate, with w_flat = 0 and 0.02); repeated seeds and phases refused; --grid (top-level comma split,
+gate=on,typo refused before any run, phase_mode = phase, the columns of every run with blank cells for design H,S
+and recur 0,0.5, the JSON written before any table); the summaries on synthetic queries, the t interval (also by n,
+and printed with --by_n), the command line (JSON before the tables, determinism, an unknown --cfg field). Each of
+the fixes for the --grid columns, the JSON order, phase_mode, repeated seeds, the comma split, the gate values, empty
+selections and the by-n intervals was reverted once in a copy of the tool: the matching check fails.
+Reproduction of the first screening script (design H with the gate, seeds 10 and 11, both phases, 1024 particles):
+matched MAE and paired differences of distance, random-k and flat equal it to every printed digit on all four streams
+(distance 0.0253 / 0.0309 / 0.0331 / 0.0310, random-k 0.0898 / 0.0647 / 0.0845 / 0.0871, flat 0.1349 / 0.0976 /
+0.1922 / 0.1362 for seed 10 reset, seed 10 random, seed 11 reset, seed 11 random), and so does random-1-of-k (its
+random-1: 0.1409 / 0.1167 / 0.1184 / 0.1246); random-1 itself is the same law with other draws (0.1319 / 0.1391 /
+0.1412 / 0.1358). The gate split of the screen counts every query of the split (a no-match query, difference 0,
+included); the first script counted the matched queries only.
+
+Time per stream (one thread, every source, idle machine, building the stream included): about 6.5 s with 256
+particles (design H with the gate; design S, batch 6), 32 s with 1024 particles (13-17 s with the sources of the
+first script only), plus about 5 s of imports per command. The streams of a run are built first (1-3 s each; with
+--grid those of every run), so the time a stream's line reports is the screen alone. On a busy machine all of this
+takes 2-4 times longer.
+
+**Limits (what the screen cannot show).** No change detection: known boundaries only (no wCUSUM or BOCPD tau source,
+no spurious or late restart, no detection delay). No discrepancy, no forecast, no M1 mixture: the theta of a hard head
+only, so rmse_f, ls_joint and coverage are out of reach, and so is everything a borrowed discrepancy changes. Hard
+decisions only. First visits only at queries with candidates. Not bit-exact with a full run (other draws, see 1).
+Small --particles (the default 256) under-samples the uniform-jump part of the transition (h = 0.02: about 5 of 256
+particles per batch), which matters most where a few partial batches leave theta poorly identified (the
+mixed-coverage cell without the gate); confirm a trend with --particles 1024 before a full run.
+### v4.1a (2026-12-12): controls that replace more than the theta prior's source (no head reads the truth)
+
+Version naming (docs/notes/recall_versions.md): v4.1a = the v4o code plus the options below. The v4o controls ":rnd"
+and ":hall" (v4o item 4) replace the entrances of the theta prior only; their discrepancy is still borrowed from the
+response retrieval's retained set. v4.1a adds controls that replace the discrepancy's source too, a control that reads
+no response distance at all, and a theta prior from the response top 1. They are controls, not candidate methods. No
+v4.1a head reads the truth (HeadSpec.oracle = False, validate_v4o); the truth enters only the evaluation columns of
+PassConfig.oracle_diag (v4o item 7). Every new behaviour is opt-in: all earlier heads, profiles and outputs are
+unchanged (item 8). Results go to `figs/recall/s02/v4.1/a/<cell>` (profiles `p41a<cell>`, job field version =
+"v4.1a"); tuned file `figs/recall/s02/v4.1/tuned_v41a.json` = tuned_v4o.json, no new tuned value.
+
+**1. Notation.** At the search step of batch t (n = t - tau + 1 <= m = 6, v4o item 1): C_t = the candidate entrances
+(N_t = |C_t|), Q_t = {a : D_n^2(a) <= eps^2} (response distance over the aligned window), K_t = the retained set (the
+top k_t = min(|Q_t|, 32) of Q_t by q = softmax(-beta |R| D_n^2), in select_q's order) with weights q, D_min = the
+smallest D_n over Q_t. A particle fused head built from a theta set A with weights w and a discrepancy set B with
+weights v: theta prior (1 - w_flat) sum_{a in A} w_a s_a + w_flat U[0, 3] (s_a the smoothed law of entrance batch a),
+filtered over tau..t; the discrepancy borrowed from the checkpoints archive[b + n - 1], b in B, with entrance labels by
+systematic allocation in proportion to v (`RecalledLearner._delta_only`). Reference ":e0.45:tfp": A = B = K_t, w = v =
+q, recall iff k_t >= 1. v4o ":rnd": A = R_t (k_t candidates drawn uniformly without replacement from C_t, weights 1 /
+k_t, generator sel_rng), B = K_t with q. v4o ":hall": A = C_t with 1 / N_t, B = K_t with q.
+
+**2. Options** (HeadSpec; `validate_v4o` refuses every other combination; the v4o conditions still apply: particle
+fused head, th_fuse "hist", tf_fc "pred", grid distance, softmax weights, R1, M0 or M1):
+- `ret_theta = "top1"` (new value): A = {first entrance of K_t} (largest q, i.e. the smallest D_n^2: the response
+  nearest), weight 1 (`oracle.select_resp_top1`); needs ret_delta = "resp";
+- `ret_delta = "same"` (new value): B = A with v = w (the discrepancy from the theta-prior set); needs ret_theta
+  "random" or "all";
+- `ret_on = "match" | "cand"` (default "match"): "cand" builds at every search step with N_t >= 1, also where k_t = 0;
+  needs ret_theta "all", ret_delta "same" and pi_start "half": the response distance enters no decision (trigger, sets,
+  weights, M1 start weight). The response rule is still evaluated at those steps for the retrieval row's evaluation
+  columns (Qsize, n_sel, qmax, auc and the others describe the response rule at that step; no decision reads them);
+  the head's raw columns Qsize / qmax and its segment label describe its own pool C_t;
+- `dl_cap` (int >= 0, default 0; with ret_theta "all" and ret_delta "same"): N_t > dl_cap: B = a uniform random subset
+  of dl_cap candidates (without replacement), v = 1 / dl_cap (`oracle.select_subset`, generator `Head.sub_rng =
+  default_rng([seed * 1000 + 17 + i, SUB_TAG = 0x535542, stream_id])`, i = the head's random position, used for
+  nothing else); N_t <= dl_cap: B = C_t with 1 / N_t; the theta prior keeps all of C_t.
+Share key (`retrieval_key`) and `src_default` include ret_on and dl_cap when they are not the defaults; the job
+signature leaves them out at their defaults (`_LATER_HEAD_FIELDS`), so finished folders of earlier profiles stay
+finished.
+
+**3. Heads** (all at the reference's random positions 60/61, each with ":M1"; trigger, k_t and M1 start weight of
+rnd2, hall2 and top1th are the reference's: recall iff k_t >= 1, pi_start "dist" = clip(1 - D_min / eps, 0.05, 0.95)):
+- ":e0.45:tfp:rnd2": A = B = R_t, w = v = 1 / k_t (ret_theta "random", ret_delta "same"). sel_rng has the seed of
+  ":rnd" and the same calls (one draw of k_t of N_t per matched step), so R_t is ":rnd"'s set at every step;
+- ":e0.45:tfp:hall2": A = C_t with 1 / N_t; B = C_t with 1 / N_t, or 32 random candidates with 1 / 32 when N_t > 32
+  (ret_theta "all", ret_delta "same", dl_cap 32 = P41A_DL_CAP = HeadSpec.max_ent, item 5);
+- ":e0.45:tfp:hallA" ("always, no distance"): as hall2 at every search step with N_t >= 1 (ret_on "cand"); M1 start
+  weight 1/2 (as ":tfploc:M1"). Unlike the improved local ":tfploc" (flat prior, fresh discrepancy, no history) it
+  uses history at every search step, with no distance;
+- ":e0.45:tfp:top1th": A = {a_1}, the response-nearest retained entrance, weight 1; B = K_t with q.
+Pairs and what they isolate: rnd2 - ref (theta prior and discrepancy from k_t random candidates against the response
+set), rnd2 - rnd (the discrepancy source alone, random set against response set, the same random theta prior),
+hall2 - ref, hall2 - hall (discrepancy from all history, capped, against the response set; the same all-history theta
+prior), hallA - hall2 (recall at every search step against the response trigger, both all-history), hallA - ref (an
+unconditional historical prior against the method), top1th - ref (theta prior from one entrance against the
+retained set), ref - loc (the method against the improved local), each also against ":tfpflat" and with ":M1".
+
+**4. Common random numbers.** Draw counts of a particle fused leader do not depend on its sets (v4o item 6: pf_rng
+1 + (n - 1)(1 + 3 M) + 1 per build, torch 1 + randperm(P) for the discrepancy labels, after the search phase 1 + 3 M per
+batch); the selections draw from sel_rng / sub_rng only. rnd2, hall2 and top1th build exactly where the reference
+builds, so their generators stay in step with the reference's in every row (test: their generators end the pass in
+the reference's state). The theta of a hard particle head never reads its discrepancy (v4o item 6), hence:
+- hard rnd2 has the theta of hard ":rnd", hard hall2 that of hard ":hall", hard top1th that of a v4 qw = "top1" head
+  (theta_filt, theta_hat, th_lo90, th_hi90 equal in every row: test; summarize_v41a checks.md on the runs): rnd2 -
+  rnd and hall2 - hall are exactly 0 in theta_err and th_cov90 and show the discrepancy source in rmse_f, ls_joint,
+  cov90; not for M1 heads (the mixture weight follows the forecasts);
+- hallA builds also at the steps with N_t >= 1 and k_t = 0, so its draws leave the reference's after its first such
+  step: hallA - ref and hallA - hall2 pair heads with different random numbers (independent Monte Carlo noise in the
+  differences, no bias).
+
+**5. Deviation: the discrepancy cap.** Requested: hall2 / hallA borrow the discrepancy from all candidates, capped at
+the method's top-k cap (32) by a uniform random subset if that is computationally heavy. The recalled learner's
+discrepancy is a mixture over its donors, and its cost grows with their number. Measured on one stream (design H with
+the gate, seed 10, phase random, tau source oracle, 1134 batches; 474 search steps with candidates, N_t mean 367, max
+723), head_step + head_forecast seconds: reference 30.4, ":hall" 30.3, hall2 with the cap 48.3, hall2 without the cap
+352.2 (12 times the reference; the whole job with these five heads took 492 s); in the v4o runs N_t averages 167-367
+per stream (max up to 723). So hall2 and hallA use dl_cap = 32: at most steps "all history" is, for the discrepancy, 32
+history candidates drawn uniformly at random (equal weights), while the theta prior keeps every candidate. hall2
+differs from rnd2 then by its theta prior (all candidates against k_t random ones) and its discrepancy count (32
+against k_t).
+
+**6. Columns.** Retrieval rows (oracle_diag; evaluation only): the v4o set columns for every v4.1a head at its steps
+with sets (k_t >= 1; hallA every step with candidates): o_th_n / o_dl_n (entrance counts), o_th_same / o_dl_same
+(1 = the response rule's entrances and weights), o_th_corr_w / o_dl_corr_w, o_th_dq (d_theta of the theta set),
+o_th_ddl (d_delta of the theta set), o_dl_dq (d_delta of the discrepancy set) and, new and for v4.1a heads only (the v4o
+heads keep their columns), o_dl_dth = the weighted true-theta distance of the discrepancy set; nan without the truth.
+Raw o_same / o_gov_t as v4o item 7 (o_same = 1: both sets are the response rule's, e.g. top1th at a step with k_t = 1).
+
+**7. Runner and tables.** Profiles p41aS6, p41aS, p41aH, p41aHn: the cells and jobs of p4oS6, p4oS, p4oH, p4oHn (seeds
+default 10-14 x phase reset, random x tau source oracle, wcusum, bocpd; intervals, theta_ci, seg_diag, oracle_diag),
+version "v4.1a", default `--tuned figs/recall/s02/v4.1/tuned_v41a.json`, default `--out_dir
+figs/recall/s02/v4.1/a/<cell>`. Heads (`heads_v41a`): ":off"; ":e0.45:tfp[:M1]" (60/61, the reference),
+":e0.45:tfpflat[:M1]" (62/63), ":e0.45:tfp:rnd[:M1]", ":e0.45:tfp:hall[:M1]" (60/61) with the specs of the p4o job;
+":tfploc[:M1]" (84/85) with the spec of the p4 job; ":e0.45:tfp:rnd2", ":hall2", ":hallA", ":top1th" with ":M1" (60/61):
+19 heads, 8 of them searching (and ":tfploc", which builds at every segment start). `calib/recall/summarize_v41a.py`
+(one folder per cell; summarize_v4o.one_stream per stream; heads labelled from their HeadSpec fields: PS, off, ref,
+flat, rnd, hall, loc, rnd2, hall2, hallA, top1th, with ":M1"): levels and paired differences of theta_err, th_cov90,
+rmse_f, ls_joint, cov90 on all | rev | rev3 | first; pairs X - ref and X - flat for X in rnd2, hall2, hallA, top1th;
+rnd2 - rnd, hall2 - hall, hallA - hall2; ref - loc; rnd - ref, hall - ref (context); hard and ":M1". Rows of A and B of
+the same stream and batch; per stream the mean, per seed the mean over its streams, then the mean and 95% t interval
+over the seeds (>= 2 seeds); with one seed the mean alone, marked "1 seed, no interval". Every table pooled over the tau
+sources ("all") and per tau source (oracle, wcusum, bocpd); pooled over cells: per seed the mean over the cells.
+answers.md: the decisive pairs on theta_err (all, rev3) and rmse_f (all), cells and tau sources pooled, call by the
+interval ("A better" / "B better" / "too wide" / "identical" / "1 seed, no interval"). checks.md: the v4o checks for
+":rnd" / ":hall" plus, per v4.1a head: o_same on exactly the recall rows, k_t = ref's k_t at every search step, recall
+(tf_err written) exactly at its trigger steps, entrance counts (rnd2 k_t and k_t; hall2 / hallA N_t and min(N_t, cap);
+top1th 1 and k_t), rnd2's theta set = rnd's (o_th_dq, o_th_ddl, o_th_corr_w), hard rnd2 theta = rnd theta and hard hall2
+theta = hall theta (the four theta columns compared themselves; 0 expected). Strict as summarize_v4o (every job
+finished, version v4.1a with oracle_diag, the same heads in every job, one dl_cap per head; otherwise it stops unless
+--allow_incomplete, which lists the gaps under NOTES); Markdown cells escape "|"; v41a_tables.csv, v41a_streams.csv.gz,
+answers.csv, checks.csv, runtime.md.
+
+**8. Checks (2026-12-12, CPU, thread variables exported).** The base heads of a p41a job equal the same heads of the p4o
+job on the same stream, and ":tfploc[:M1]" those of the p4 job: every column of the p4o / p4 run's raw, retr, labels and
+pfdiag rows of the local learner and of each of these heads (a column that only the other run's files have, e.g.
+wend_clip of ":wend", must be empty in these rows; the new column o_dl_dth is empty for them), over 400 batches of p41aH
+/ p4oH / p4H (seed 10, phase random, tau source oracle) and of p41aS6 / p4oS6 / p4S6 (seed 10, phase reset, tau source
+bocpd): identical (23 (file, head) blocks against p4o and 6 against p4 per stream). On the same streams the hard rnd2
+theta equals the hard ":rnd" theta and the hard hall2 theta the hard ":hall" theta in every row (four theta columns);
+rnd2, hall2 and top1th have recall on as many rows as the reference (298 in H, 341 in S6), hallA on more (380, 393).
+Earlier code: the p4oH job above (400 batches) under this code and under the code of 67e6029 (before v4.1a): the same
+job key and signature, every column of raw, retr, labels and pfdiag identical. `python -m calib.recall.test_recall_v4o`
+passes with this code.
+
+**9. Tests**, `python -m calib.recall.test_recall_v41a` (all pass, about 3 min with one thread; the pass tests run the
+v4o test stream: design S, batch size 6, seed 5, phase reset, 120 batches, 64 particles, local learner
+PS-Oracle-BRPC-F; the discrepancy cap there is 24, so that steps with more and with fewer candidates occur):
+- test_options_and_runner: allowed and refused combinations of the new values and fields; every head of the p4 and p4o
+  profiles keeps ret_on / dl_cap at the defaults, its share key and its job signature; the base heads of a p41a job
+  equal the p4o heads (":tfploc" the p4 heads), every field; each new head is the reference but for its v4.1a fields
+  and pi_start (1/2 for hallA:M1), leading its share key with its M1 twin following; the p41a jobs are the p4o jobs
+  (keys and fields) but for profile and version; P41A_DL_CAP = HeadSpec.max_ent;
+- test_off_unchanged_and_truth: adding the new heads leaves the local learner and every base head unchanged (raw, retr,
+  labels, pfdiag; the new retrieval column o_dl_dth empty for them); without oracle_diag the truth is never built with
+  the new heads in the pass; perturbing the truth (theta* and delta*) changes no head's rows;
+- test_sets_and_crn: the sets passed to the particle fuser at every build (search_build wrapped): rnd2 theta set =
+  discrepancy set = ":rnd"'s random set (k_t entrances, weights 1 / k_t); hall2 / hallA theta set = all candidates
+  (1 / N_t), discrepancy set = all of them or, above the cap, a subset of cap distinct candidates (1 / cap), the
+  checkpoints those of the discrepancy set; top1th theta set = the reference's first retained entrance (weight 1) =
+  the entrance of a qw = "top1" head, discrepancy set = the reference's retained set and weights; the response rule
+  evaluated as the reference's at every search step (n, n_ent, Qsize, n_sel); rnd2, hall2, top1th build exactly where
+  the reference builds, hallA at every search step with candidates (20 steps more than the reference in the test
+  stream, 51 rows with recall where the reference has none, never the converse); o_same on exactly the recall rows;
+  generators of rnd2, hall2, top1th end in the reference's state, rnd2's selection generator in ":rnd"'s; hard rnd2
+  theta = ":rnd" theta, hard hall2 theta = ":hall" theta, hard top1th theta = the qw = "top1" head's theta (four theta
+  columns, every row), while rnd2's forecasts differ from ":rnd"'s; M1 start weights = the reference's for rnd2, hall2,
+  top1th and 1/2 for hallA;
+- test_summary: labels of the p41a heads (and the v4o labels unchanged for the p4o heads); summarize_v41a on synthetic
+  folders with known effects, three seeds and two cells (levels and differences pooled and per tau source, identical
+  pairs exactly 0, answers calls, checks 0, Markdown tables with escaped pipes) and one seed (means only, marked "1
+  seed, no interval" in levels, differences and answers); a hard rnd2 theta moved off ":rnd"'s is caught; a missing retr
+  file and a v4o folder stop the script, --allow_incomplete lists the gap.
+
+**10. Smoke run and time.** One full job per cell with this code (seed 10, phase reset, tau source bocpd, the first job
+of `--limit 1`; 1134 batches), one job at a time next to one other process of this work, on a machine fully loaded by
+other jobs (CPU load about 99%: the local learner took 40-46 s against 24 s in the v4o smoke run, so these times are
+about twice those of an idle machine): p41aH 668 s wall, p41aS6 702 s. Per head (head_step + head_forecast, H / S6): ref
+61 / 72 s, flat 51 / 61, rnd 53 / 62, hall 60 / 70, tfploc 18 / 14, rnd2 55 / 67, hall2 88 / 80, hallA 93 / 82, top1th
+51 / 62, every M1 follower 2-3 s, the local learner 46 / 40 s. Truncated 400-batch passes (identity checks, two
+processes at a time): p41a 144 s, p4o 118 s, p4 107 s (H); 189, 165, 108 s (S6): a p41a job costs about 1.2 times the
+p4o job of the same stream. Expected with 6 workers: about 30-40 min per cell on an idle machine (v4o: 25-30 min), 2-2.5
+h for the four cells, about twice that under the present load; the one-seed run (6 jobs per cell, one round) about one
+job time per cell. summarize_v41a on the two smoke folders writes every table (one seed: means only, marked).
+
+**Commands** (bash; export the thread variables first; in PowerShell `$env:OMP_NUM_THREADS = "1"` etc.).
+
+    export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=""
+    # unit tests
+    python -m calib.recall.test_recall_v41a
+    # smoke (one job; not the folder of the real run)
+    python -m calib.run_recall_multiregime --profile p41aH --seeds 10 --limit 1 --workers 1 --out_dir figs/recall/s02/v4.1/a/smoke/H
+    # one seed, 6 jobs per cell; tuned file figs/recall/s02/v4.1/tuned_v41a.json and folder figs/recall/s02/v4.1/a/<cell> by default
+    for c in S6 S H Hn; do python -m calib.run_recall_multiregime --profile p41a$c --seeds 10 --workers 6; done
+    python -m calib.recall.summarize_v41a --cells S6=figs/recall/s02/v4.1/a/S6 S=figs/recall/s02/v4.1/a/S \
+        H=figs/recall/s02/v4.1/a/H Hn=figs/recall/s02/v4.1/a/Hn --out figs/recall/s02/v4.1/a/summary_seed10
+    # seeds 10-14 in the same folders (30 jobs per cell; the finished seed-10 jobs are skipped; the manifest records
+    # the new seed list, hence --allow_config_change)
+    for c in S6 S H Hn; do python -m calib.run_recall_multiregime --profile p41a$c --seeds 10 11 12 13 14 --workers 6 --allow_config_change; done
+    python -m calib.recall.summarize_v41a --cells S6=figs/recall/s02/v4.1/a/S6 S=figs/recall/s02/v4.1/a/S \
+        H=figs/recall/s02/v4.1/a/H Hn=figs/recall/s02/v4.1/a/Hn --out figs/recall/s02/v4.1/a/summary
+
+**Limits.** The cap (item 5) makes hall2 / hallA's discrepancy a 32-candidate random draw at most steps, not the whole
+history. hallA's raw Qsize / qmax and its segment label describe its pool (all candidates); its retrieval rows keep
+the response rule's evaluation columns. top1th's entrance is the first of the retained set in select_q's order (the
+largest q; with the label prior off, as in these heads, the smallest D_n^2). Without oracle_diag the d_theta /
+d_delta columns are nan (the truth is then not built). Tested with the window W0 of the v4 heads.

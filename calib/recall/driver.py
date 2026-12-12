@@ -178,6 +178,18 @@ class HeadSpec:
                                 # (aligned with tau), filtered over tau..t (the method);  end  ("window-end prior") mixture
                                 # (same entrances, weights, w_flat) of the smoothed laws at a + n - 1 (aligned with t),
                                 # no move, only batch t absorbed (batches tau..t-1 are not used for theta at that step)
+    # ---- v4.1a: controls that replace more than the theta prior's source (opt-in; the defaults leave every head
+    # unchanged; no truth read).  New values of the v4o fields:  ret_theta = "top1": the theta prior from the response
+    # rule's nearest retained entrance alone (the first of the retained set, weight 1);  ret_delta = "same" (with ret_theta
+    # "random" or "all"): the borrowed discrepancy from the theta-prior set itself (the same entrances and weights).
+    ret_on: str = "match"       # match | cand: when the head recalls.  match: at the search steps where the response rule
+                                # retains k_t >= 1 entrances (every earlier head).  cand ("always, no distance"; needs
+                                # ret_theta="all", ret_delta="same", pi_start="half"): at every search step with candidate
+                                # entrances; the response distance is read for no decision (trigger, sets, weights, M1 start)
+    dl_cap: int = 0             # ret_theta="all" with ret_delta="same": 0 = every candidate lends its discrepancy; n > 0 = when
+                                # a step has more than n candidates, the discrepancy from a uniform random subset of n of them
+                                # (without replacement, a generator of the head's own: Head.sub_rng), equal weights 1 / n; the
+                                # theta prior keeps every candidate
 
 
 def window_offsets(window: str, n: int, m: int) -> List[int]:
@@ -225,17 +237,21 @@ def retrieval_key(sp: HeadSpec) -> tuple:
         (("th_fuse", sp.th_fuse, sp.tf_q, sp.tf_wflat) + ((sp.tf_h,) if sp.tf_h != 0.1 else ()) + ((sp.tf_fc,) if sp.tf_fc != "post" else ()) if sp.th_fuse != "none" else ()) +         (("pf_gate", sp.pf_gate) if sp.pf_gate != "none" else ()) + \
         (("tf_rep", sp.tf_rep, sp.tf_M, sp.tf_pseed) if sp.th_fuse != "none" and sp.tf_rep != "grid" else ()) + \
         (("p1", sp.dist, sp.qw, sp.tf_delta, sp.tf_on) if (sp.dist, sp.qw, sp.tf_delta, sp.tf_on) != P1_DEFAULTS else ()) + \
-        (("v4o", sp.ret_theta, sp.ret_delta, sp.ret_sel, bool(sp.oracle), sp.tf_prior) if not src_default(sp) else ())
+        (("v4o", sp.ret_theta, sp.ret_delta, sp.ret_sel, bool(sp.oracle), sp.tf_prior) if not src_default(sp) else ()) + \
+        (("v41a", sp.ret_on, int(sp.dl_cap)) if (sp.ret_on, int(sp.dl_cap)) != V41A_DEFAULTS else ())
 
 
 P1_DEFAULTS = ("grid", "softmax", "borrow", "match")     # HeadSpec (dist, qw, tf_delta, tf_on) of every earlier head
 SRC_DEFAULTS = ("resp", "resp", "match", False, "start")  # HeadSpec (ret_theta, ret_delta, ret_sel, oracle, tf_prior) of every
                                                           # earlier head (v4o options off)
+V41A_DEFAULTS = ("match", 0)                              # HeadSpec (ret_on, dl_cap) of every earlier head (v4.1a options off)
 
 
 def src_default(sp: HeadSpec) -> bool:
-    """True when the v4o options (retrieval sources, oracle flag, window-end prior) of a head are all off."""
-    return (sp.ret_theta, sp.ret_delta, sp.ret_sel, bool(sp.oracle), sp.tf_prior) == SRC_DEFAULTS
+    """True when the v4o options (retrieval sources, oracle flag, window-end prior) and the v4.1a options (trigger,
+    discrepancy cap) of a head are all off."""
+    return (sp.ret_theta, sp.ret_delta, sp.ret_sel, bool(sp.oracle), sp.tf_prior) == SRC_DEFAULTS and \
+        (sp.ret_on, int(sp.dl_cap)) == V41A_DEFAULTS
 
 
 def is_oracle_spec(sp: HeadSpec) -> bool:
@@ -255,13 +271,27 @@ def reads_truth(sp: HeadSpec) -> bool:
 
 
 def validate_v4o(sp: HeadSpec) -> None:
-    """The v4o options of a head (ret_theta, ret_delta, ret_sel, oracle, tf_prior): allowed values and combinations."""
+    """The v4o options of a head (ret_theta, ret_delta, ret_sel, oracle, tf_prior) and the v4.1a options (ret_theta "top1",
+    ret_delta "same", ret_on, dl_cap): allowed values and combinations."""
     if src_default(sp):
         return
-    if sp.ret_theta not in ("resp", "otheta", "random", "all") or sp.ret_delta not in ("resp", "odelta") or \
-            sp.ret_sel not in ("match", "top1") or sp.tf_prior not in ("start", "end"):
+    if sp.ret_theta not in ("resp", "otheta", "random", "all", "top1") or sp.ret_delta not in ("resp", "odelta", "same") or \
+            sp.ret_sel not in ("match", "top1") or sp.tf_prior not in ("start", "end") or sp.ret_on not in ("match", "cand") \
+            or not isinstance(sp.dl_cap, int) or isinstance(sp.dl_cap, bool) or sp.dl_cap < 0:
         raise ValueError(f"head {sp.name!r}: ret_theta={sp.ret_theta!r}, ret_delta={sp.ret_delta!r}, ret_sel={sp.ret_sel!r}, "
-                         f"tf_prior={sp.tf_prior!r}")
+                         f"tf_prior={sp.tf_prior!r}, ret_on={sp.ret_on!r}, dl_cap={sp.dl_cap!r}")
+    # v4.1a combinations
+    if sp.ret_delta == "same" and sp.ret_theta not in ("random", "all"):
+        raise ValueError(f"head {sp.name!r}: ret_delta='same' (discrepancy from the theta-prior set) is defined with "
+                         f"ret_theta 'random' or 'all'")
+    if sp.ret_theta == "top1" and sp.ret_delta != "resp":
+        raise ValueError(f"head {sp.name!r}: ret_theta='top1' (theta prior from the response-nearest entrance) is defined "
+                         f"with the response rule's discrepancy (ret_delta='resp')")
+    if sp.dl_cap and (sp.ret_theta, sp.ret_delta) != ("all", "same"):
+        raise ValueError(f"head {sp.name!r}: dl_cap is defined for ret_theta='all' with ret_delta='same'")
+    if sp.ret_on == "cand" and ((sp.ret_theta, sp.ret_delta) != ("all", "same") or sp.pi_start != "half"):
+        raise ValueError(f"head {sp.name!r}: ret_on='cand' (recall at every search step, no distance) needs ret_theta='all', "
+                         f"ret_delta='same' and pi_start='half'")
     if bool(sp.oracle) != is_oracle_spec(sp):
         raise ValueError(f"head {sp.name!r}: oracle=True is required with, and only allowed with, ret_theta='otheta' or "
                          f"ret_delta='odelta' (diagnostic oracle heads)")
@@ -694,6 +724,12 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
             from .oracle import SEL_TAG
             from .theta_fuse_pf import stream_id
             hd.sel_rng = np.random.default_rng([seed * 1000 + 17 + i, SEL_TAG, stream_id(st, pc)])
+        if hs.dl_cap:
+            # opt-in (v4.1a discrepancy cap): the uniform subset of the discrepancy donors from a generator of its own
+            # (pf_rng, torch and sel_rng untouched)
+            from .oracle import SUB_TAG
+            from .theta_fuse_pf import stream_id
+            hd.sub_rng = np.random.default_rng([seed * 1000 + 17 + i, SUB_TAG, stream_id(st, pc)])
         heads.append(hd)
     rows: List[dict] = []
     audit = dict(n_scored=0, tag_changed=0)
@@ -992,7 +1028,12 @@ def _v4o_sources(h: Head, tr: Tracker, t: int, ents, R, D2, inQ, q, sel_pos, qse
     prior, "dl": those of the borrowed discrepancy}, writes the row columns o_th_* / o_dl_* (count, equal to the response
     set, weight on the current true regime, and with the truth available the weighted true distance; o_th_ddl: the
     weighted true-discrepancy distance of the theta-prior set) and h.o_gov; None otherwise (the reference's build).
-    Only oracle heads (oracle=True) take a decision from the truth."""
+    Only oracle heads (oracle=True) take a decision from the truth.
+
+    v4.1a (opt-in): ret_theta "top1" = the response rule's nearest retained entrance, weight 1; ret_delta "same" = the
+    discrepancy from the theta-prior set (with dl_cap > 0 and more candidates than dl_cap: a uniform subset of dl_cap of
+    them from Head.sub_rng, equal weights); ret_on "cand" = sets at every step with candidates, also without a response
+    match (k_t = 0); the column o_dl_dth (evaluation only) = the weighted true-theta distance of the discrepancy set."""
     from . import oracle as O
     sp = h.spec
     rank = O.response_rank(D2, inQ, q)
@@ -1000,7 +1041,7 @@ def _v4o_sources(h: Head, tr: Tracker, t: int, ents, R, D2, inQ, q, sel_pos, qse
     row = h.retrieval_rows[-1]
     if pc.oracle_diag:
         row.update(O.diag_columns(tr, t, ents, rank, dist, sel_pos, qsel))
-    if not has_src(sp) or not len(qsel):
+    if not has_src(sp) or not (len(qsel) or sp.ret_on == "cand"):
         return None
     resp = (np.asarray(sel_pos, int), np.asarray(qsel, float))
     if sp.ret_theta == "otheta":
@@ -1009,9 +1050,16 @@ def _v4o_sources(h: Head, tr: Tracker, t: int, ents, R, D2, inQ, q, sel_pos, qse
         th = O.select_random(h.sel_rng, len(ents), len(qsel), rank)
     elif sp.ret_theta == "all":
         th = O.select_all(len(ents), rank)
+    elif sp.ret_theta == "top1":
+        th = O.select_resp_top1(resp[0])
     else:
         th = resp
-    dl = O.select_oracle(dist[1], rank, qsel, sp.ret_sel) if sp.ret_delta == "odelta" else resp
+    if sp.ret_delta == "odelta":
+        dl = O.select_oracle(dist[1], rank, qsel, sp.ret_sel)
+    elif sp.ret_delta == "same":
+        dl = O.select_subset(h.sub_rng, th[0], sp.dl_cap, rank) if sp.dl_cap and len(th[0]) > sp.dl_cap else th
+    else:
+        dl = resp
 
     def same(a) -> bool:
         return bool(np.array_equal(a[0], resp[0]) and np.array_equal(a[1], resp[1]))
@@ -1025,6 +1073,9 @@ def _v4o_sources(h: Head, tr: Tracker, t: int, ents, R, D2, inQ, q, sel_pos, qse
     # evaluation only: the true-discrepancy distance of the theta-prior set (for :rnd the d_delta of its random entrances,
     # next to the response, oracle and all-candidate sets of the oracle_diag columns); no draw, no decision
     row["o_th_ddl"] = float(th[1] @ np.sqrt(dist[1][th[0]])) if dist is not None else float("nan")
+    if not (sp.ret_theta in ("resp", "otheta", "random", "all") and sp.ret_delta in ("resp", "odelta") and sp.ret_on == "match"):
+        # v4.1a heads only (the v4o heads keep their columns): the true-theta distance of the discrepancy set; evaluation only
+        row["o_dl_dth"] = float(dl[1] @ np.sqrt(dist[0][dl[0]])) if dist is not None else float("nan")
     h.o_gov = (int(t), int(same(th) and same(dl)))
     return dict(th=(ents[th[0]], th[1]), dl=(ents[dl[0]], dl[1]))
 
@@ -1138,10 +1189,12 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
             if pc.oracle_diag or not src_default(sp):
                 # opt-in (v4o): oracle diagnostics of this step; entrance sets of a head with other retrieval sources
                 vsrc = _v4o_sources(h, tr, t, ents, R, D2, inQ, q if inQ.any() else None, sel_pos, qsel, pc)
+                if sp.ret_on == "cand" and vsrc is not None:
+                    h.last_q = vsrc["th"]       # v4.1a ret_on="cand": the head's own pool (labels, raw Qsize / qmax)
         else:
             ents_sel, qsel = ents[:0], np.zeros(0)
             h.last_q = (ents_sel, qsel)
-        if ents_sel.size:
+        if ents_sel.size or (sp.ret_on == "cand" and vsrc is not None):     # v4.1a ret_on="cand": every step with candidates
             # tf_delta="fresh": no checkpoint of history is read (the fused theta prior reads the fuser's smoothed
             # history only); the discrepancy starts from the local learner's checkpoint of this batch
             cks = [] if sp.tf_delta == "fresh" else [archive[int(a) + n - 1] for a in ents_sel]
@@ -1199,7 +1252,7 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                     if _pred.OPTS.get("thci"):
                         h.learner.th_dist = (fu.grid, h.tf_p)      # opt-in theta interval: the grid posterior
             h.search_hit_t = t
-            h.last_dmin = float(np.sqrt(np.min(D2[inQ])))
+            h.last_dmin = float(np.sqrt(np.min(D2[inQ]))) if sp.ret_on != "cand" else float("nan")   # cand: no distance read
             if h.pi is None:
                 if sp.pi_start == "dist":
                     Dmin = h.last_dmin
