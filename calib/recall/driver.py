@@ -154,6 +154,30 @@ class HeadSpec:
                                 # search; the fused learner is built at the first batch of every segment of the local
                                 # learner (stream start included) and continued like a recalled learner after the
                                 # decision (the fused estimator without any history, "improved local")
+    # ---- v4o: retrieval sources of the particle fused head (opt-in; calib/recall/oracle.py; the defaults leave every
+    # head unchanged).  The search (Q_t, decisions, M1 start weight) is always the response (mean-curve) rule; these
+    # options only change WHICH entrances (and weights) feed the theta prior and the borrowed discrepancy, at the steps
+    # where the response rule retains k_t >= 1 entrances.  "otheta" / "odelta" are DIAGNOSTIC ORACLES: they read the
+    # simulation's true regime quantities at run time and need oracle=True; no other head reads them.
+    oracle: bool = False        # marks a diagnostic oracle head (required with, and only allowed with, otheta / odelta);
+                                # a head without it may not use an oracle head as its leader or vague_head (_run_pass)
+    ret_theta: str = "resp"     # resp | otheta | random | all: entrances and weights of the theta prior (th_fuse="hist")
+                                #   resp    the response retrieval (the method)
+                                #   otheta  ORACLE: among all candidate entrances of the step, the nearest in the true-theta
+                                #           distance over the response rule's aligned pairs (count and weights: ret_sel)
+                                #   random  control: k_t entrances drawn uniformly without replacement from all candidate
+                                #           entrances of the step (a generator of its own), equal weights
+                                #   all     control: every candidate entrance of the step, equal weights (history pooled)
+    ret_delta: str = "resp"     # resp | odelta: entrances and weights of the borrowed discrepancy; odelta = ORACLE, nearest
+                                #           in the true-discrepancy L2 distance (count and weights: ret_sel)
+    ret_sel: str = "match"      # oracle retrievals: match | top1.  match: k_t entrances (k_t = the number the response rule
+                                # retains), weighted by the response rule's own retained weights in oracle-rank order (the
+                                # nearest gets the largest); top1: the single oracle-nearest entrance, weight 1
+    tf_prior: str = "start"     # v4o control (particle fused head, th_fuse="hist"): start | end.  At a search step with n
+                                # batches tau..t:  start  prior = mixture of the smoothed laws at the entrance batches a
+                                # (aligned with tau), filtered over tau..t (the method);  end  ("window-end prior") mixture
+                                # (same entrances, weights, w_flat) of the smoothed laws at a + n - 1 (aligned with t),
+                                # no move, only batch t absorbed (batches tau..t-1 are not used for theta at that step)
 
 
 def window_offsets(window: str, n: int, m: int) -> List[int]:
@@ -200,10 +224,61 @@ def retrieval_key(sp: HeadSpec) -> tuple:
             sp.pool_w, sp.pick) + ((sp.borrow,) if sp.borrow != "both" else ()) + \
         (("th_fuse", sp.th_fuse, sp.tf_q, sp.tf_wflat) + ((sp.tf_h,) if sp.tf_h != 0.1 else ()) + ((sp.tf_fc,) if sp.tf_fc != "post" else ()) if sp.th_fuse != "none" else ()) +         (("pf_gate", sp.pf_gate) if sp.pf_gate != "none" else ()) + \
         (("tf_rep", sp.tf_rep, sp.tf_M, sp.tf_pseed) if sp.th_fuse != "none" and sp.tf_rep != "grid" else ()) + \
-        (("p1", sp.dist, sp.qw, sp.tf_delta, sp.tf_on) if (sp.dist, sp.qw, sp.tf_delta, sp.tf_on) != P1_DEFAULTS else ())
+        (("p1", sp.dist, sp.qw, sp.tf_delta, sp.tf_on) if (sp.dist, sp.qw, sp.tf_delta, sp.tf_on) != P1_DEFAULTS else ()) + \
+        (("v4o", sp.ret_theta, sp.ret_delta, sp.ret_sel, bool(sp.oracle), sp.tf_prior) if not src_default(sp) else ())
 
 
 P1_DEFAULTS = ("grid", "softmax", "borrow", "match")     # HeadSpec (dist, qw, tf_delta, tf_on) of every earlier head
+SRC_DEFAULTS = ("resp", "resp", "match", False, "start")  # HeadSpec (ret_theta, ret_delta, ret_sel, oracle, tf_prior) of every
+                                                          # earlier head (v4o options off)
+
+
+def src_default(sp: HeadSpec) -> bool:
+    """True when the v4o options (retrieval sources, oracle flag, window-end prior) of a head are all off."""
+    return (sp.ret_theta, sp.ret_delta, sp.ret_sel, bool(sp.oracle), sp.tf_prior) == SRC_DEFAULTS
+
+
+def is_oracle_spec(sp: HeadSpec) -> bool:
+    """A diagnostic oracle head: its decisions read the simulation's true regime quantities (calib/recall/oracle.py)."""
+    return sp.ret_theta == "otheta" or sp.ret_delta == "odelta"
+
+
+def has_src(sp: HeadSpec) -> bool:
+    """A head whose theta prior or borrowed discrepancy comes from another retrieval than the response rule (v4o)."""
+    return (sp.ret_theta, sp.ret_delta) != ("resp", "resp")
+
+
+def reads_truth(sp: HeadSpec) -> bool:
+    """A head flagged as, or built as, a diagnostic oracle (v4o): its recalled learner, forecasts and labels may come
+    from the simulation's true regime quantities, so no other head may read them (_run_pass refuses that)."""
+    return bool(sp.oracle) or is_oracle_spec(sp)
+
+
+def validate_v4o(sp: HeadSpec) -> None:
+    """The v4o options of a head (ret_theta, ret_delta, ret_sel, oracle, tf_prior): allowed values and combinations."""
+    if src_default(sp):
+        return
+    if sp.ret_theta not in ("resp", "otheta", "random", "all") or sp.ret_delta not in ("resp", "odelta") or \
+            sp.ret_sel not in ("match", "top1") or sp.tf_prior not in ("start", "end"):
+        raise ValueError(f"head {sp.name!r}: ret_theta={sp.ret_theta!r}, ret_delta={sp.ret_delta!r}, ret_sel={sp.ret_sel!r}, "
+                         f"tf_prior={sp.tf_prior!r}")
+    if bool(sp.oracle) != is_oracle_spec(sp):
+        raise ValueError(f"head {sp.name!r}: oracle=True is required with, and only allowed with, ret_theta='otheta' or "
+                         f"ret_delta='odelta' (diagnostic oracle heads)")
+    if sp.ret_sel != "match" and not is_oracle_spec(sp):
+        raise ValueError(f"head {sp.name!r}: ret_sel applies to the oracle retrievals only")
+    if sp.tf_prior != "start" and (sp.ret_theta, sp.ret_delta) != ("resp", "resp"):
+        raise ValueError(f"head {sp.name!r}: tf_prior='end' is defined with the response retrieval only")
+    if sp.th_fuse not in ("hist", "flat") or sp.tf_rep != "particle" or sp.tf_fc != "pred" or sp.tf_delta != "borrow" \
+            or sp.tf_on != "match" or (sp.dist, sp.qw) != ("grid", "softmax"):
+        raise ValueError(f"head {sp.name!r}: the v4o options are defined for the particle fused head (tf_rep='particle', "
+                         f"tf_fc='pred', tf_delta='borrow', tf_on='match', dist='grid', qw='softmax')")
+    if (sp.ret_theta != "resp" or sp.tf_prior != "start") and sp.th_fuse != "hist":
+        raise ValueError(f"head {sp.name!r}: a theta-prior option needs the prior from history (th_fuse='hist')")
+    if sp.disabled or is_dependent(sp) or sp.pool_w != "last" or sp.pick != "dist" or sp.borrow != "both" or sp.prior != "none" \
+            or sp.vague != "none" or sp.widen != 1.0 or sp.pf_gate != "none" or sp.mix not in ("M0", "M1"):
+        raise ValueError(f"head {sp.name!r}: the v4o options are defined for R1 heads (M0 or M1) without a control learner, "
+                         f"vague component or label prior, pool_w='last', pick='dist', borrow='both', pf_gate='none'")
 
 
 def validate_p1(sp: HeadSpec) -> None:
@@ -356,6 +431,8 @@ class Head:
         self.pi_all = None          # R2: weights over [local, leader's recalled learner (if used), extra...]
         self.rec0_dropped = False   # R2: the leader's recalled learner was dropped from this head's mixture
         self.pi3 = None             # vague heads: weights by component name ("loc", "rec", "vague")
+        self.o_gov = None           # v4o heads: (batch, 1 if the theta-prior and discrepancy entrance sets and weights equal the
+                                    # response rule's) of the search step that built the current recalled learner
 
     # ------------------------------------------------------------- labels / prior
     def seg_labels(self, tr: Tracker) -> List[int]:
@@ -465,6 +542,10 @@ class PassConfig:
     seg_diag: bool = False         # opt-in: column dmin_prev in every row = mean-curve distance (Stream.regime_dist) of
                                    # the row's regime to the nearest regime of an earlier segment (0 on a revisit, nan in
                                    # the first segment)
+    oracle_diag: bool = False      # opt-in (v4o): evaluation-only columns in the retrieval row of every search step of every
+                                   # head that searches (n_true, o_resp1 ... o_ddl_oq; oracle.diag_columns) and the true
+                                   # distances of the entrance sets a v4o head uses (o_th_dq, o_dl_dq, ...).  Reads the true
+                                   # regime quantities for evaluation only: no decision of any head depends on it
 
 
 def run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: int, verbose: bool = False):
@@ -494,8 +575,15 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
                  markov_process_noise_type=cfg.model.delta_bpc_markov_process_noise_type)
     for sp in heads_spec:
         validate_p1(sp)
+        validate_v4o(sp)
     t0 = time.time()
     tr = Tracker(st)
+    tr.oracle = None
+    if pc.oracle_diag or any(is_oracle_spec(sp) for sp in heads_spec):
+        # opt-in (v4o): the true per-batch theta* and discrepancy, read by the diagnostic oracle heads (decisions) and by
+        # the evaluation-only columns of PassConfig.oracle_diag; built only then
+        from .oracle import OracleTruth
+        tr.oracle = OracleTruth(st, T)
     if any(sp.dist == "obs" for sp in heads_spec):
         # opt-in: the same mean curves (identical numbers) and the stored fit of every batch for ObsDist
         from .fingerprint import fingerprints_and_states
@@ -552,6 +640,7 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
         if hs.rng_index is not None:
             i = int(hs.rng_index)        # the head's random stream; the list position by default
         vsrc = None
+        vhead = None
         if hs.vague != "none" or hs.widen != 1.0:
             if hs.vague not in ("none", "wide", "pool"):
                 raise ValueError(f"head {hs.name!r}: vague={hs.vague!r}")
@@ -565,6 +654,7 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
                 cand = [x for x in heads if x.spec.name == hs.vague_head]
                 if not cand:
                     raise ValueError(f"head {hs.name!r}: vague_head={hs.vague_head!r} must be listed before it")
+                vhead = cand[-1]
                 vsrc = cand[-1].leader if cand[-1].leader is not None else cand[-1]
         if is_dependent(hs):
             # continued-recall and control heads always follow the latest R1 head with the same retrieval settings
@@ -585,9 +675,25 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
             if lead is None:
                 leaders[k] = hd
         hd.vague_src = vsrc
+        if not reads_truth(hs):
+            # truth isolation (v4o): a head that is not a diagnostic oracle never reads a learner, forecast, label or
+            # retrieval built from the true regime quantities, neither through its leader (shared learner, labels and
+            # retrieval; R2 / control heads follow a leader too) nor through its vague component (vague="pool": the
+            # named head and the head whose learner it uses).  No other path lets a head read another head's state.
+            for what, other in (("leader", hd.leader), (f"vague_head {hs.vague_head!r}", vhead),
+                                (f"vague source (leader of vague_head {hs.vague_head!r})", vsrc)):
+                if other is not None and reads_truth(other.spec):
+                    raise ValueError(f"head {hs.name!r}: its {what} is the diagnostic oracle head {other.spec.name!r}, which "
+                                     f"reads the true regime quantities; only a diagnostic oracle head (oracle=True) may read it")
         if hs.th_fuse != "none" and hs.tf_rep != "grid":
             from .theta_fuse_pf import TAG, stream_id
             hd.pf_rng = np.random.default_rng([seed * 1000 + 17 + i, TAG, stream_id(st, pc), int(hs.tf_pseed)])
+        if hs.ret_theta == "random":
+            # opt-in (v4o random-retrieval control): a generator of its own for the selection only, so that the head's
+            # other draws (pf_rng, torch) stay those of the head on the same position (common random numbers)
+            from .oracle import SEL_TAG
+            from .theta_fuse_pf import stream_id
+            hd.sel_rng = np.random.default_rng([seed * 1000 + 17 + i, SEL_TAG, stream_id(st, pc)])
         heads.append(hd)
     rows: List[dict] = []
     audit = dict(n_scored=0, tag_changed=0)
@@ -700,6 +806,11 @@ def head_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sigm
     out = dict(recall_on=0, Qsize=len(src.last_q[0]) if src.last_q is not None else 0,
                qmax=float(max(src.last_q[1])) if src.last_q is not None and len(src.last_q[1]) else float("nan"),
                pi_rec=float("nan"), pi_rec_filt=float("nan"))
+    if has_src(src.spec):
+        # v4o heads: the search step that built the recalled learner of this forecast (o_gov_t) and whether its entrance
+        # sets and weights were the response rule's (o_same = 1: the learner is the reference's); nan without recall
+        g = src.o_gov if src.learner is not None else None
+        out.update(o_same=float(g[1]) if g is not None else float("nan"), o_gov_t=float(g[0]) if g is not None else float("nan"))
     st_l = getattr(fr_loc, "_stats", None)
     if st_l is None:
         st_l = stats(fr_loc, Y)
@@ -874,6 +985,50 @@ def fast_auc(match: np.ndarray, s: np.ndarray) -> float:
     return float((r[match].sum() - n1 * (n1 + 1) / 2.0) / (n1 * n0))
 
 
+def _v4o_sources(h: Head, tr: Tracker, t: int, ents, R, D2, inQ, q, sel_pos, qsel, pc: PassConfig):
+    """Opt-in (v4o) part of a search step with candidates (calib/recall/oracle.py).  PassConfig.oracle_diag: the
+    evaluation-only oracle columns of the retrieval row.  A head with other retrieval sources (has_src) at a step where
+    the response rule retains k_t >= 1 entrances: returns the entrance sets {"th": (entrances, weights) of the theta
+    prior, "dl": those of the borrowed discrepancy}, writes the row columns o_th_* / o_dl_* (count, equal to the response
+    set, weight on the current true regime, and with the truth available the weighted true distance; o_th_ddl: the
+    weighted true-discrepancy distance of the theta-prior set) and h.o_gov; None otherwise (the reference's build).
+    Only oracle heads (oracle=True) take a decision from the truth."""
+    from . import oracle as O
+    sp = h.spec
+    rank = O.response_rank(D2, inQ, q)
+    dist = O.step_distances(tr, t, ents, R) if (pc.oracle_diag or is_oracle_spec(sp)) else None
+    row = h.retrieval_rows[-1]
+    if pc.oracle_diag:
+        row.update(O.diag_columns(tr, t, ents, rank, dist, sel_pos, qsel))
+    if not has_src(sp) or not len(qsel):
+        return None
+    resp = (np.asarray(sel_pos, int), np.asarray(qsel, float))
+    if sp.ret_theta == "otheta":
+        th = O.select_oracle(dist[0], rank, qsel, sp.ret_sel)
+    elif sp.ret_theta == "random":
+        th = O.select_random(h.sel_rng, len(ents), len(qsel), rank)
+    elif sp.ret_theta == "all":
+        th = O.select_all(len(ents), rank)
+    else:
+        th = resp
+    dl = O.select_oracle(dist[1], rank, qsel, sp.ret_sel) if sp.ret_delta == "odelta" else resp
+
+    def same(a) -> bool:
+        return bool(np.array_equal(a[0], resp[0]) and np.array_equal(a[1], resp[1]))
+
+    cur = tr.reg_of_batch[t]
+    for tag, (pos, w), j in (("th", th, 0), ("dl", dl, 1)):
+        row[f"o_{tag}_n"] = int(len(pos))
+        row[f"o_{tag}_same"] = int(same((pos, w)))
+        row[f"o_{tag}_corr_w"] = float(w[tr.reg_of_batch[ents[pos]] == cur].sum())        # evaluation only
+        row[f"o_{tag}_dq"] = float(w @ np.sqrt(dist[j][pos])) if dist is not None else float("nan")   # evaluation only
+    # evaluation only: the true-discrepancy distance of the theta-prior set (for :rnd the d_delta of its random entrances,
+    # next to the response, oracle and all-candidate sets of the oracle_diag columns); no draw, no decision
+    row["o_th_ddl"] = float(th[1] @ np.sqrt(dist[1][th[0]])) if dist is not None else float("nan")
+    h.o_gov = (int(t), int(same(th) and same(dl)))
+    return dict(th=(ents[th[0]], th[1]), dl=(ents[dl[0]], dl[1]))
+
+
 def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, cal, emu, rho, pc: PassConfig, kw, seg_of_batch):
     sp = h.spec
     if not tr.completed and sp.tf_on != "always":
@@ -901,6 +1056,7 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
         ents = tr.entrances(sp.m, tr.tau, min_r, n)
         if sp.disabled:
             ents = ents[:0]
+        vsrc = None                 # v4o heads: entrance sets of the theta prior and of the discrepancy (_v4o_sources)
         if ents.size:
             Ra = np.array(R)
             ia = (ents[:, None] + Ra[None, :]).reshape(-1)
@@ -979,6 +1135,9 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                 th_regend_err=float(ends.mean()) if ends.size else nan,       # last checkpoint of earlier visits
                 th_regend_best=float(ends.min()) if ends.size else nan)
             h.last_q = (ents_sel, qsel)
+            if pc.oracle_diag or not src_default(sp):
+                # opt-in (v4o): oracle diagnostics of this step; entrance sets of a head with other retrieval sources
+                vsrc = _v4o_sources(h, tr, t, ents, R, D2, inQ, q if inQ.any() else None, sel_pos, qsel, pc)
         else:
             ents_sel, qsel = ents[:0], np.zeros(0)
             h.last_q = (ents_sel, qsel)
@@ -1007,7 +1166,14 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                 if sp.th_fuse != "none" and sp.tf_rep != "grid":
                     # opt-in: the fused posterior held by weighted particles (calib/recall/theta_fuse_pf.py)
                     from .theta_fuse_pf import search_build
-                    search_build(h, tr, t, cks, ents_sel, qsel, cal, emu, kw, pc, **fkw)
+                    if vsrc is not None:
+                        # v4o: the theta prior and the borrowed discrepancy from their own entrance sets (oracle.py);
+                        # the checkpoints are those of the discrepancy's entrances
+                        (e_th, q_th), (e_dl, q_dl) = vsrc["th"], vsrc["dl"]
+                        search_build(h, tr, t, [archive[int(a) + n - 1] for a in e_dl], e_th, q_th, cal, emu, kw, pc,
+                                     dsel=(e_dl, q_dl), **fkw)
+                    else:
+                        search_build(h, tr, t, cks, ents_sel, qsel, cal, emu, kw, pc, **fkw)
                 elif sp.th_fuse != "none":
                     if sp.th_fuse not in ("hist", "flat") or sp.tf_fc not in ("post", "pred"):
                         raise ValueError(f"head {sp.name!r}: th_fuse={sp.th_fuse!r}, tf_fc={sp.tf_fc!r}")

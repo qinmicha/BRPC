@@ -12,7 +12,9 @@
 4. theta interval (PassConfig.theta_ci): weighted quantiles, mixtures of atom sets, coverage flags on synthetic
    posteriors; nothing is added when the option is off;
 5. small fixes: norm_w with all weights -inf, systematic positions that round to 1; summarize_v4 on a synthetic
-   input: recall-state shares, pooled lines, the "identical" call, empty retrieval files;
+   input: recall-state shares, pooled lines, the "identical" call, empty retrieval files; input checks: a head in two
+   folders compared on every column and row, missing raw / retrieval files (strict stop, or the job skipped and
+   listed), escaped "|" in table headers, header-only pfdiag files in summarize_pf;
 6. (--slow) 2 x 2 wiring on a short real stream (design S): which heads read the history (archive checkpoints, smoothed
    history of the fuser, the mean curves), the fresh discrepancy, the heads without history active from the first batch;
    with theta_ci the existing columns are unchanged; common random numbers (thonly = both, neither = donly in theta);
@@ -210,7 +212,7 @@ def test_summary_states():
     "other on only" has rows in cell A only): the four recall-state shares of every line (cells and pooled) sum to 1,
     the pooled state lines use the cells and seeds of the difference (seed 12 dropped and named), a state without rows
     has share 0 and no mean; a difference of exactly 0 in every seed is called identical; retrieval files without rows
-    or without columns are skipped."""
+    or without columns are skipped, a missing one stops the script."""
     import gzip
     import tempfile
     from pathlib import Path
@@ -251,10 +253,146 @@ def test_summary_states():
             f.write("\n")
         with gzip.open(Path(tmp) / "retr" / "j2.csv.gz", "wt") as f:
             f.write("head,t,n,n_ent,Qsize,n_sel,sel_corr_w,revisit\n")
-        for j in ("j1", "j2", "j3"):
+        for j in ("j1", "j2"):
             q = S4._retr([str(Path(tmp) / "raw" / f"{j}.csv.gz")])
             assert len(q) == 0 and S4.RETR_COLS <= set(q.columns)
+        try:                                       # a missing retrieval file is an error, never skipped silently
+            S4._retr([str(Path(tmp) / "raw" / "j3.csv.gz")])
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("missing retrieval file not reported")
     return dict(pooled_shares={k[4:]: round(v, 4) for k, v in P.share.items()})
+
+
+def test_summary_inputs():
+    """summarize_v4 / summarize_pf input checks on synthetic folders: (1) a method present in two folders must have the
+    same rows and every column of the union equal (a change of th_hi90 alone stops the script, in either folder order,
+    the message gives the largest absolute difference; so do a missing row, a change in the last bit of a float, and an
+    extra column with a value; an extra column that is NaN everywhere does not stop it); its retrieval rows likewise
+    (a changed Qsize or a missing row stops it, equal rows are kept once); a (method, t) key in two rows of one file
+    stops it; (2) a job without its raw or retrieval file stops the script in strict mode and names the file (at most
+    10 paths and a count), with allow_incomplete it is skipped in every folder of the cell and listed; (3) a "|" in a
+    column name is escaped in the Markdown header; (4) summarize_pf.one_diag returns an empty frame for a header-only v4
+    pfdiag file (column names, no mean_g, no rows) and for a file without columns, and reads rows without the grid
+    columns (mean_g, sd_g, w1 = NaN)."""
+    import gzip
+    import json
+    import re
+    import tempfile
+    from pathlib import Path
+    import pandas as pd
+    from calib.recall import summarize_pf as SP
+    from calib.recall import summarize_v4 as S4
+    T = 6
+    base = dict(t=np.arange(1, T + 1), theta_hat=np.linspace(1, 2, T), theta_filt=np.linspace(1, 2, T), theta_star=1.5,
+                pi_rec_filt=np.nan, rmse_f=0.1, ls_joint=-1.0, cov90=1.0, recall_on=0, revisit=0, n_true=1, seg=0,
+                th_lo90=1.0, th_hi90=2.0, dmin_prev=np.nan)
+    raw = pd.concat([pd.DataFrame(dict(base, method=m)) for m in ("PS-B-BRPC-F", "SR-B-BRPC-F:off")], ignore_index=True)
+    lab = {"SR-B-BRPC-F:off": "off"}
+    out = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+
+        def folder(name, df, retr=True, rawfile=True, retr_rows=None):
+            d = tmp / name
+            for sub in ("meta", "raw", "retr"):
+                (d / sub).mkdir(parents=True, exist_ok=True)
+            (d / "profile.json").write_text(json.dumps(dict(profile="p4S6", job_keys=["s10_x"])))
+            (d / "meta" / "s10_x.json").write_text(json.dumps(dict(job=dict(version="v4", seed=10),
+                                                                    heads=[dict(name="SR-B-BRPC-F:off", disabled=True)])))
+            if rawfile:
+                df.to_csv(d / "raw" / "s10_x.csv.gz", index=False)
+            if retr and retr_rows is not None:
+                retr_rows.to_csv(d / "retr" / "s10_x.csv.gz", index=False)
+            elif retr:
+                with gzip.open(d / "retr" / "s10_x.csv.gz", "wt") as f:
+                    f.write("head,t,n,n_ent,Qsize,n_sel,sel_corr_w,revisit\n")
+            return d
+        a = folder("A", raw)
+        bad = raw.copy()
+        bad.loc[3, "th_hi90"] = 1.2
+        b = folder("B", bad)
+        c = folder("C", raw.drop(index=4))
+        e = folder("E", raw)
+        fa, fb, fc, fe = (str(x / "raw" / "s10_x.csv.gz") for x in (a, b, c, e))
+        assert len(S4.stream_frame([fa, fe], lab)) == len(S4.stream_frame([fa], lab))
+        ulp = raw.copy()
+        ulp.loc[2, "th_hi90"] = np.nextafter(2.0, 3.0)
+        fu = str(folder("U", ulp) / "raw" / "s10_x.csv.gz")
+        fn = str(folder("N", raw.assign(extra=np.nan)) / "raw" / "s10_x.csv.gz")
+        fv = str(folder("V", raw.assign(extra=np.where(raw.t == 2, 5.0, np.nan))) / "raw" / "s10_x.csv.gz")
+        fd = str(folder("D", pd.concat([raw, raw.iloc[[0]]], ignore_index=True)) / "raw" / "s10_x.csv.gz")
+        assert len(S4.stream_frame([fa, fn], lab)) == len(S4.stream_frame([fn, fa], lab)) == len(S4.stream_frame([fa], lab))
+        for fs, what in (([fa, fb], "th_hi90"), ([fb, fa], "th_hi90"), ([fa, fb], "largest absolute difference 0.8"),
+                         ([fa, fc], "other rows"), ([fc, fa], "other rows"), ([fa, fu], "th_hi90"), ([fu, fa], "th_hi90"),
+                         ([fa, fv], "extra"), ([fv, fa], "extra"), ([fd], "share their key"), ([fa, fd], "share their key")):
+            try:
+                S4.stream_frame(fs, lab)
+            except SystemExit as x:
+                assert what in str(x), (what, str(x))
+            else:
+                raise AssertionError(f"no stop for {what}")
+        # retrieval rows of a head present in both folders
+        rr = pd.DataFrame(dict(head="SR-B-BRPC-F:off", t=[2, 3, 3], n=1, n_ent=2, Qsize=[1, 0, 1], n_sel=1, sel_corr_w=0.5,
+                               revisit=0, event=[np.nan, np.nan, "r2"]))
+        r1 = str(folder("R1", raw, retr_rows=rr) / "raw" / "s10_x.csv.gz")
+        r2 = str(folder("R2", raw, retr_rows=rr) / "raw" / "s10_x.csv.gz")
+        r3 = str(folder("R3", raw, retr_rows=rr.assign(Qsize=[1, 1, 1])) / "raw" / "s10_x.csv.gz")
+        r4 = str(folder("R4", raw, retr_rows=rr.iloc[:2]) / "raw" / "s10_x.csv.gz")
+        assert len(S4._retr([r1, r2])) == 2                                  # search steps of the first folder, once
+        for fs, what in (([r1, r3], "Qsize"), ([r3, r1], "Qsize"), ([r1, r4], "other rows"), ([r1, fa], "other rows")):
+            try:
+                S4._retr(fs)
+            except SystemExit as x:
+                assert what in str(x), (what, str(x))
+            else:
+                raise AssertionError(f"no stop for retrieval {what}")
+        out["duplicate heads"] = "raw and retrieval rows checked on every column (union) and row, both folder orders"
+        # (2) missing files
+        g = folder("G", raw, retr=False)
+        h = folder("H", raw, rawfile=False)
+        for dirs, miss in (([str(a), str(g)], g / "retr" / "s10_x.csv.gz"), ([str(h)], h / "raw" / "s10_x.csv.gz")):
+            try:
+                S4.load_cell("X", dirs, False, [])
+            except SystemExit as x:
+                assert str(miss) in str(x), str(x)
+            else:
+                raise AssertionError("strict mode did not stop")
+            notes = []
+            keys, labmaps, files, info = S4.load_cell("X", dirs, True, notes)
+            assert keys == ["s10_x"] and not labmaps and not files and len(notes) == 1 and str(miss) in notes[0]
+        many = tmp / "M"
+        many.mkdir()
+        (many / "profile.json").write_text(json.dumps(dict(profile="p4S6", job_keys=[f"s10_j{i}" for i in range(12)])))
+        try:
+            S4.load_cell("X", [str(many)], False, [])
+        except SystemExit as x:
+            assert "and 26 more files" in str(x) and str(x).count(".csv.gz") + str(x).count(".json") <= 10, str(x)
+        else:
+            raise AssertionError("strict mode did not stop")
+        out["missing files"] = "strict: stop naming the file; allow_incomplete: job skipped in every folder and listed"
+    # (3) Markdown header
+    hd = S4.md_head(["head", "cell"] + [t for _, t in S4.RDIAG])
+    n = len(S4.RDIAG) + 2
+    assert len(re.split(r"(?<!\\)\|", hd[0])) == n + 2 and hd[1].count("|") == n + 1
+    out["markdown"] = f"{n} header columns"
+    # (4) summarize_pf: header-only and column-less pfdiag files
+    with tempfile.TemporaryDirectory() as tmp:
+        f1 = Path(tmp) / "h.csv.gz"
+        pd.DataFrame(columns=["head", "kind", "t", "tau", "n", "ess", "mean_p", "sd_p", "theta_star", "seed"]).to_csv(f1, index=False)
+        f2 = Path(tmp) / "e.csv.gz"
+        with gzip.open(f2, "wt") as f:
+            f.write("\n")
+        for f in (f1, f2):
+            assert SP.one_diag((str(f), "X")).empty
+        f3 = Path(tmp) / "r.csv.gz"
+        pd.DataFrame(dict(head=["SR-B-BRPC-F:e0.45:tfp"], kind=["search"], t=[3], tau=[2], n=[1], ess=[50.0], mean_p=[1.2],
+                          sd_p=[0.1], theta_star=[1.0], seed=[10])).to_csv(f3, index=False)
+        d3 = SP.one_diag((str(f3), "X"))
+        assert len(d3) == 1 and d3[["mean_g", "sd_g", "w1", "dmean", "err_g"]].isna().all().all() and d3.err_p.iloc[0] > 0
+    out["pfdiag"] = "header-only and empty files give no rows (listed by load as empty); rows without grid columns read"
+    return out
 
 
 def test_wiring(T=160):
@@ -432,6 +570,7 @@ if __name__ == "__main__":
     test_small_fixes()
     print("norm_w / systematic fixes: finite inputs unchanged")
     print("summary (synthetic):", test_summary_states())
+    print("summary inputs (synthetic):", test_summary_inputs())
     if "--slow" in sys.argv:
         print("2 x 2 wiring:", test_wiring())
         print("observed-input distance wiring:", test_wiring_obs())

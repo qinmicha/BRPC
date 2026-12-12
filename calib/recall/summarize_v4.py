@@ -136,22 +136,66 @@ def pairs_for(labs) -> list:
 def _read(f: str) -> pd.DataFrame:
     df = rows(f)
     ext = pd.read_csv(f, usecols=lambda c: c in {"method", "t", "seg", "th_lo90", "th_hi90", "dmin_prev"})
+    no_dup(ext, ["method", "t"], f)
     return df.merge(ext, on=["method", "t"], how="left", validate="one_to_one")      # recall_on: read by rows()
+
+
+def no_dup(df: pd.DataFrame, keys: list, what: str):
+    """Stop when a key appears in two rows (a damaged or concatenated file)."""
+    d = df.duplicated(keys, keep=False)
+    if d.any():
+        ex = df.loc[d, keys].drop_duplicates().head(3).values.tolist()
+        raise SystemExit(f"{what}: {int(d.sum())} rows share their key {keys} with another row, e.g. {ex}")
+
+
+def same_rows(a: pd.DataFrame, b: pd.DataFrame, what: str, keys=("method", "t")):
+    """Rows of the same methods (heads) read from two folders must be the same: the same key rows and every column of
+    the union equal in every row (numbers exactly, NaN = NaN, a column missing in one file counts as NaN there; text
+    equal).  Stops with the first difference (with the largest absolute difference of a numeric column)."""
+    keys = list(keys)
+    no_dup(a, keys, what + " (first)")
+    no_dup(b, keys, what + " (second)")
+    ka = set(map(tuple, a[keys].values.tolist()))
+    kb = set(map(tuple, b[keys].values.tolist()))
+    if ka != kb:
+        d = sorted(ka ^ kb, key=str)[:3]
+        raise SystemExit(f"{what}: methods present in both folders have other rows ({len(ka ^ kb)} rows in one only, e.g. {d})")
+    cols = sorted((set(a.columns) | set(b.columns)) - set(keys))
+    a = a.reindex(columns=keys + cols)
+    b = b.reindex(columns=keys + cols)
+    m = a.merge(b, on=keys, suffixes=("", "__2"), validate="one_to_one")
+    for c in cols:
+        x, y = m[c], m[c + "__2"]
+        num = (pd.api.types.is_numeric_dtype(x) or x.isna().all()) and (pd.api.types.is_numeric_dtype(y) or y.isna().all())
+        if num:
+            xv, yv = x.to_numpy(float), y.to_numpy(float)
+            eq = (xv == yv) | (np.isnan(xv) & np.isnan(yv))
+        else:
+            eq = ((x.astype(str) == y.astype(str)) | (x.isna() & y.isna())).to_numpy()
+        if not eq.all():
+            bad = m.loc[~eq, keys].head(3).values.tolist()
+            big = ""
+            if num:
+                dd = np.abs(xv - yv)[~eq]
+                big = f", largest absolute difference {np.nanmax(dd):.3g}" if np.isfinite(dd).any() else ", value against NaN"
+            raise SystemExit(f"{what}: methods present in both folders differ in column {c!r} in {int((~eq).sum())} rows{big}, e.g. {bad}")
 
 
 def stream_frame(fs: list, labmap: dict) -> pd.DataFrame:
     """Rows of the raw files of one job (one per folder of the cell) with label, metrics and subset flags; a method
-    found in several files (the baseline, a head run twice) must have the same values there and is kept once."""
+    found in several files (the baseline, a head run twice) must have the same rows and the same values in every column
+    of the files there (same_rows) and is kept once."""
     parts = [_read(f) for f in fs]
     df = parts[0]
-    for p in parts[1:]:
-        both = p[p.method.isin(set(df.method))]
-        if len(both):
-            chk = df.merge(both, on=["method", "t"], suffixes=("", "_2"))
-            for c in ("theta_err", "rmse_f", "ls_joint", "th_lo90"):
-                if c in chk.columns and not np.allclose(chk[c].to_numpy(float), chk[c + "_2"].to_numpy(float), rtol=0, atol=1e-12, equal_nan=True):
-                    raise SystemExit(f"{fs}: a method present in two folders differs ({c})")
-        df = pd.concat([df, p[~p.method.isin(set(df.method))]], ignore_index=True)
+    # every column of the files, read with exact float parsing, for the comparison only
+    full = pd.read_csv(fs[0], float_precision="round_trip") if len(fs) > 1 else None
+    for f, p in zip(fs[1:], parts[1:]):
+        shared = set(df.method) & set(p.method)
+        fo = pd.read_csv(f, float_precision="round_trip")
+        if shared:
+            same_rows(full[full.method.isin(shared)], fo[fo.method.isin(shared)], f"{', '.join(fs[:fs.index(f)])} / {f}")
+        df = pd.concat([df, p[~p.method.isin(shared)]], ignore_index=True)
+        full = pd.concat([full, fo[~fo.method.isin(shared)]], ignore_index=True)
     df = df.sort_values(["method", "t"], kind="stable").reset_index(drop=True)
     prev = df["theta_star"].groupby(df["method"]).shift(1)
     ok = df["t"].groupby(df["method"]).shift(1) == df["t"] - 1
@@ -180,18 +224,45 @@ def masks(df: pd.DataFrame, eps: float) -> dict:
 RETR_COLS = {"head", "t", "n", "n_ent", "Qsize", "n_sel", "sel_corr_w", "revisit"}
 
 
+def retr_path(raw: str) -> Path:
+    return Path(raw).parent.parent / "retr" / Path(raw).name
+
+
 def _retr(fs: list) -> pd.DataFrame:
-    out = []
+    """Retrieval rows (search steps) of one job, one file per folder of the cell.  A head whose method is in the raw
+    files of two folders must have the same retrieval rows there (same_rows on every column, rows matched by their
+    order within the head); the rows of the first folder are kept."""
+    out, full, meths = [], None, set()
     for f in fs:
-        g = Path(f).parent.parent / "retr" / Path(f).name
-        if not g.exists():
-            continue
+        g = retr_path(f)
+        if not g.exists():                         # load_cell checks every file before; never skipped silently
+            raise SystemExit(f"{g}: retrieval file missing")
+        if len(fs) > 1:                            # comparison: every column, exact float parsing
+            try:
+                qf = pd.read_csv(g, float_precision="round_trip")
+            except pd.errors.EmptyDataError:
+                qf = pd.DataFrame(columns=["head"])
+            if "head" not in qf.columns:
+                qf = pd.DataFrame(columns=["head"])
+            qf = qf.assign(_k=qf.groupby("head").cumcount())
+            mf = set(pd.read_csv(f, usecols=["method"]).method)
+            if full is None:
+                full = qf
+            else:
+                shared = mf & meths
+                if shared:
+                    same_rows(full[full["head"].isin(shared)], qf[qf["head"].isin(shared)],
+                              f"{', '.join(str(retr_path(x)) for x in fs[:fs.index(f)])} / {g}", keys=("head", "_k"))
+                full = pd.concat([full, qf[~qf["head"].isin(shared)]], ignore_index=True)
+            meths |= mf
         try:
             q = pd.read_csv(g, usecols=lambda c: c in RETR_COLS | {"event"})
         except pd.errors.EmptyDataError:           # a job without retrieval rows
             continue
-        if not RETR_COLS <= set(q.columns) or not len(q):
+        if not len(q):                             # header only: no retrieval rows
             continue
+        if not RETR_COLS <= set(q.columns):
+            raise SystemExit(f"{g}: retrieval rows without the columns {sorted(RETR_COLS - set(q.columns))}")
         if "event" in q.columns:                   # search steps only (no continuation events)
             q = q[q.event.isna()].drop(columns="event")
         out.append(q[~q["head"].isin(set().union(*[set(x["head"]) for x in out]) if out else set())])
@@ -283,9 +354,14 @@ def one_stream(arg) -> pd.DataFrame:
     return R, facts
 
 
+JOB_FILES = (("meta", ".json"), ("raw", ".csv.gz"), ("retr", ".csv.gz"))     # read by these tables, per job and folder
+
+
 def load_cell(cell: str, dirs: list, allow_incomplete: bool, notes: list):
-    """Job list, label map and files of a cell (one or several folders of the same jobs)."""
-    keys, labmaps, files, info = None, {}, {}, []
+    """Job list, label map and files of a cell (one or several folders of the same jobs).  A job is used only when
+    every folder of the cell has its meta, raw and retrieval files; otherwise the script stops and names the missing
+    files, or with allow_incomplete skips the job in every folder (raw and retrieval alike) and lists it in notes."""
+    keys, mans = None, []
     for d in dirs:
         d = Path(d)
         man = json.loads((d / "profile.json").read_text())
@@ -293,12 +369,23 @@ def load_cell(cell: str, dirs: list, allow_incomplete: bool, notes: list):
         keys = k if keys is None else keys
         if set(k) != set(keys):
             raise SystemExit(f"cell {cell}: {d} has another job list than {dirs[0]}")
-        miss = [x for x in k if not (d / "meta" / f"{x}.json").exists() or not (d / "raw" / f"{x}.csv.gz").exists()]
+        mans.append((d, man))
+    lack = {x: [str(d / sub / f"{x}{ext}") for d, _ in mans for sub, ext in JOB_FILES if not (d / sub / f"{x}{ext}").exists()]
+            for x in keys}
+    lack = {x: v for x, v in lack.items() if v}
+    if lack:
+        allf = [f for v in lack.values() for f in v]
+        files_txt = "; ".join(allf[:10]) + (f"; ... and {len(allf) - 10} more files" if len(allf) > 10 else "")
+        if not allow_incomplete:
+            raise SystemExit(f"cell {cell}: {len(lack)} of {len(keys)} jobs lack files: {files_txt}.  Stopped; "
+                             "--allow_incomplete makes the tables without these jobs.")
+        notes.append(f"{cell}: {len(lack)} of {len(keys)} jobs skipped (in every folder of the cell), missing files: {files_txt}")
+    use = [x for x in keys if x not in lack]
+    labmaps, files, info = {}, {}, []
+    for d, man in mans:
         vers = set()
-        for x in k:
+        for x in use:
             mf = d / "meta" / f"{x}.json"
-            if not mf.exists():
-                continue
             m = json.loads(mf.read_text())
             vers.add(str(m["job"].get("version", "before v4")))
             lm = {}
@@ -316,12 +403,7 @@ def load_cell(cell: str, dirs: list, allow_incomplete: bool, notes: list):
                 labmaps[x][name] = lab
             files.setdefault(x, []).append(str(d / "raw" / f"{x}.csv.gz"))
         info.append(dict(dir=str(d), profile=man.get("profile"), code=code_version(str(d)), version=", ".join(sorted(vers)) or "unknown",
-                         jobs=len(k), missing=len(miss)))
-        if miss:
-            msg = f"{cell} ({d}): {len(miss)} of {len(k)} jobs not finished, e.g. {', '.join(miss[:3])}"
-            if not allow_incomplete:
-                raise SystemExit(msg + ".  Stopped; --allow_incomplete makes the tables from the finished jobs.")
-            notes.append(msg)
+                         jobs=len(keys), missing=len(lack)))
     return keys, labmaps, files, info
 
 
@@ -406,6 +488,11 @@ def aggregate(R: pd.DataFrame, cells: list) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
+def md_head(cols: list) -> list:
+    """Header and separator row of a Markdown table; a "|" inside a column name is escaped."""
+    return ["| " + " | ".join(str(c).replace("|", "\\|") for c in cols) + " |", "|" + "---|" * len(cols)]
+
+
 def fmt(x: float) -> str:
     if not np.isfinite(x):
         return "n/a"
@@ -437,10 +524,11 @@ def main(argv=None):
     cells = {c.split("=", 1)[0]: c.split("=", 1)[1].split(",") for c in a.cells}
     od = Path(a.out)
     od.mkdir(parents=True, exist_ok=True)
-    notes, infos, tasks, expected = [], [], [], {}
+    notes, infos, tasks, expected, used = [], [], [], {}, {}
     for cell, dirs in cells.items():
         keys, labmaps, files, info = load_cell(cell, dirs, a.allow_incomplete, notes)
         infos += [dict(i, cell=cell) for i in info]
+        used[cell] = set(labmaps)
         allhead = sorted(set(l for lm in labmaps.values() for l in lm.values()))
         expected[cell] = allhead
         for k in keys:
@@ -479,8 +567,8 @@ def main(argv=None):
     if len(facts):
         out += ["## Streams: segments, revisits (recurrence rate = revisits / (segments - 1)), distance dmin_prev of each first "
                 f"visit's regime to the nearest earlier regime (min_sep = {MIN_SEP:g}, eps = {a.eps:g})", "",
-                "| cell | streams | segments (mean) | recurrence rate (mean) | first visits | share dmin_prev <= min_sep | share <= eps | "
-                "min | 10% | 25% | median | 75% | 90% | max |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+                *md_head(["cell", "streams", "segments (mean)", "recurrence rate (mean)", "first visits", "share dmin_prev <= min_sep",
+                          "share <= eps", "min", "10%", "25%", "median", "75%", "90%", "max"])]
         for cell, g in facts.groupby("cell", sort=False):
             dm = np.concatenate([np.asarray(x, float) for x in g.dmin_first]) if len(g) else np.zeros(0)
             dm = dm[np.isfinite(dm)]
@@ -497,7 +585,7 @@ def main(argv=None):
             L = A[(A.kind == "level") & (A.metric == met) & (A.subset == sub)]
             if not len(L):
                 continue
-            out += [f"### {met}, subset {sub}", "", "| head | cell | mean [95% CI] | n rows | n streams | n seeds |", "|---|---|---|---|---|---|"]
+            out += [f"### {met}, subset {sub}", "", *md_head(["head", "cell", "mean [95% CI]", "n rows", "n streams", "n seeds"])]
             for _, r in L.sort_values(["name", "cell"]).iterrows():
                 out.append(f"| {r['name']} | {r.cell} | {fmt(r['mean'])} [{fmt(r.lo)}, {fmt(r.hi)}] | {r.n_rows} | {r.n_streams} | {seeds_txt(r)} |")
             out.append("")
@@ -510,8 +598,7 @@ def main(argv=None):
             Dd = A[(A.kind == "diff") & (A.metric == met) & (A.subset == sub)]
             if not len(Dd):
                 continue
-            out += [f"### {met}, subset {sub}", "", "| A - B | cell | mean [95% CI] | call | n rows | n streams | n seeds |",
-                    "|---|---|---|---|---|---|---|"]
+            out += [f"### {met}, subset {sub}", "", *md_head(["A - B", "cell", "mean [95% CI]", "call", "n rows", "n streams", "n seeds"])]
             for _, r in Dd.iterrows():
                 aa, bb = r["name"].split(" - ")
                 out.append(f"| {r['name']} | {r.cell} | {fmt(r['mean'])} [{fmt(r.lo)}, {fmt(r.hi)}] | {call(r.lo, r.hi, aa, bb, r['mean'])} | "
@@ -539,8 +626,7 @@ def main(argv=None):
             X = Don[(Don.metric == met) & Don.subset.str.startswith(sub + "|")]
             if not len(X):
                 continue
-            out += [f"### {met}, subset {sub}", "", "| A - B | cell | " + " | ".join(t for _, t in STATES) + " | n seeds |",
-                    "|---|---|" + "---|" * len(STATES) + "---|"]
+            out += [f"### {met}, subset {sub}", "", *md_head(["A - B", "cell"] + [t for _, t in STATES] + ["n seeds"])]
             for (name, cell), g in X.groupby(["name", "cell"], sort=False):
                 cellv = []
                 for cat, _ in STATES:
@@ -560,7 +646,7 @@ def main(argv=None):
     out = list(head) + ["## Retrieval and recall per head and cell: mean over seeds of the per-stream values (95% t-CI in v4_tables.csv, "
                         "kind rdiag).  Search steps: retrieval rows with entrances available; M1 heads share the search of "
                         "their M0 head (no retrieval rows of their own).", "",
-                        "| head | cell | " + " | ".join(t for _, t in RDIAG) + " |", "|---|---|" + "---|" * len(RDIAG)]
+                        *md_head(["head", "cell"] + [t for _, t in RDIAG])]
     Rd = A[A.kind == "rdiag"]
     for (name, cell), g in Rd.groupby(["name", "cell"], sort=True):
         vals = {r.metric: r["mean"] for _, r in g.iterrows()}
@@ -580,9 +666,9 @@ def main(argv=None):
             continue
         cs = sorted(cs, key=lambda c: rate.get(c, np.nan))
         for met in ("theta_err", "rmse_f", "ls_joint"):
-            out += [f"### {fam}: {met}, subset all", "", "| cell | recurrence rate | first visits with dmin_prev <= eps | "
-                    + " | ".join(f"{h} (level)" for h in ("PS", "both", "neither", "loc")) + " | " + " | ".join(sers) + " |",
-                    "|---|---|---|" + "---|" * (4 + len(sers))]
+            out += [f"### {fam}: {met}, subset all", "",
+                    *md_head(["cell", "recurrence rate", "first visits with dmin_prev <= eps"]
+                             + [f"{h} (level)" for h in ("PS", "both", "neither", "loc")] + sers)]
             for c in cs:
                 fv = facts[facts.cell == c]
                 dm = np.concatenate([np.asarray(x, float) for x in fv.dmin_first]) if len(fv) else np.zeros(0)
@@ -605,6 +691,8 @@ def main(argv=None):
     for cell, dirs in cells.items():
         for d in dirs:
             for mf in sorted((Path(d) / "meta").glob("*.json")):
+                if mf.stem not in used[cell]:             # the jobs of the tables only
+                    continue
                 m = json.loads(mf.read_text())
                 lm = {h["name"]: head_label(h) for h in m["heads"]}
                 r = dict(cell=cell, dir=d, wall=m["wall"], local=m["timing"]["local"], T=m["T"])
@@ -614,7 +702,7 @@ def main(argv=None):
     if T:
         T = pd.DataFrame(T)
         cols = [c for c in T.columns if c not in ("cell", "dir", "wall", "local", "T")]
-        out += ["| cell | folder | streams | wall | local | " + " | ".join(cols) + " |", "|---|---|---|---|---|" + "---|" * len(cols)]
+        out += md_head(["cell", "folder", "streams", "wall", "local"] + cols)
         for (cell, d), g in T.groupby(["cell", "dir"], sort=False):
             out.append(f"| {cell} | {d} | {len(g)} | {g.wall.mean():.0f} | {g.local.mean():.0f} | " +
                        " | ".join(f"{g[c].mean():.1f}" if g[c].notna().any() else "" for c in cols) + " |")

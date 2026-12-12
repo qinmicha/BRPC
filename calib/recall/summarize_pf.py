@@ -170,9 +170,13 @@ def one_meta(arg) -> dict:
 
 def one_diag(arg) -> pd.DataFrame:
     f, cell = arg
-    d = pd.read_csv(f)
-    if "head" not in d.columns:
-        # an empty diagnostics file (no particle head had a match): nothing to tabulate; load() lists the job
+    try:
+        d = pd.read_csv(f)
+    except pd.errors.EmptyDataError:
+        d = pd.DataFrame()
+    if "head" not in d.columns or d.empty:
+        # an empty diagnostics file (no particle head had a match; a v4 job writes the column names without rows):
+        # nothing to tabulate; load() lists the job
         return pd.DataFrame()
     m = _meta(f)
     lm = labels_of(m) if m is not None else {}
@@ -198,6 +202,9 @@ def one_diag(arg) -> pd.DataFrame:
             d["half"] = half[tt]
         else:
             print(f"WARNING {f}: the regenerated stream does not match theta*; no window split for this job")
+    for c in ("mean_g", "sd_g", "w1"):            # rows without the grid comparison
+        if c not in d.columns:
+            d[c] = np.nan
     d["dmean"] = d.mean_p - d.mean_g
     d["err_p"] = (d.mean_p - d.theta_star).abs()
     d["err_g"] = (d.mean_g - d.theta_star).abs()

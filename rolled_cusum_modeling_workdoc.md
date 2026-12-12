@@ -3983,7 +3983,8 @@ are now positively correlated, which is the purpose; uni, top1 and obs share the
 but no table compares two of them with each other. Learner sharing is unchanged: the share key (`retrieval_key`) holds
 every option that changes the search or the learner (dist, qw, tf_delta, tf_on, th_fuse, ...) but not the position, and
 each variant differs from its reference in an option, so none follows another (M1 heads follow their M0 head as
-before). Checks: `test_wiring` (positions as in heads_v4): thonly = both and neither = donly in recall_on, theta_filt,
+before). Common random numbers last only while the two heads take the same decisions (item 12 (a): obs against
+both). Checks: `test_wiring` (positions as in heads_v4): thonly = both and neither = donly in recall_on, theta_filt,
 theta_hat, th_lo90, th_hi90 in all 159 rows; rmse_f differs in 101 of the 101 rows with recall on and in no other row.
 On the first 260 batches of p4S6 (seed 0, reset, bocpd) and p4H (seed 4, reset, oracle, gate): ":tfp:dfresh" =
 ":tfp" and ":tfpflat:dfresh" = ":tfpflat" in every theta column of all 259 rows; rmse_f differs in all 188 (S6) / 157
@@ -4049,6 +4050,46 @@ that miss a quarter of [0, 1] (55 partial batches; 115 evaluations for 37 curren
 design-S stream (every batch covers [0, 1]) the obs head equals the grid head in every row and every retrieval row
 (Qsize, selections, decisions, forecasts) and the observed-input evaluation is never called.
 
+**12. Outside review of the v4 commit (2026-12-11): limitations and summary fixes.** No run output changes.
+- (a) Common random numbers hold only while two heads take the same decisions. ":tfp:dobs" and its reference ":tfp"
+  measure different distances on partial batches (e.g. grid 0.773 against observed 0.407 on one synthetic batch), so
+  one can match at eps = 0.45 where the other does not; the matching head then draws (the theta prior sample, the
+  discrepancy labels) and the other does not, and from that batch on the two generators are out of step. After their
+  match decisions first differ, the both-on rows of obs - both contain Monte Carlo noise of independent-like draws, to
+  be judged against the replicate noise floor (the spread between independent particle replicates of the same head,
+  tfp against tfp:r<k> in the v3p replicate tables; the p4 profiles run no replicate heads). The same holds for any
+  pair whose decisions differ; thonly / both, neither / donly, uni / top1 / both share the search and its decisions.
+- (b) The theta interval of a grid fused head is the exact grid quantile only with tf_fc = "pred" (the grid posterior
+  is kept for the interval); with tf_fc = "post" it comes from the head's sampled particles (one review case: eight
+  particles, a gated flat posterior: [0.178, 2.804] against the exact [0.150, 2.850]). The p4 profiles use "pred" for
+  every fused head, grid group included.
+- (c) The weighted lower 5% / 95% quantiles (`predictive.wquantile`) compare a floating cumulative sum of the weights
+  with 0.05 / 0.95; on an exact tie of the cumulative weight with the level the rounding can pick the next atom (20
+  equally weighted atoms 1..20: Q(0.05) = 2 instead of 1). It needs exactly tied weights (equal-weight atoms after a
+  resampling); the effect is at most one atom.
+- (d) The fresh discrepancy block (`tf_delta = "fresh"`) starts from mean 0 and covariance K_ZZ, and the first batch
+  appended to it triggers one Markov propagation of the discrepancy before the update (the block has both mean and
+  covariance set), so the first effective prior covariance is about 1.00001 K_ZZ instead of K_ZZ (default settings).
+- (e) The retrieval files of v4 jobs write the flags top1_match, any_match, top1_reg_ok and any_reg as floats (1.0 /
+  0.0): the ":tfploc" head writes retrieval rows without a search, where these flags are empty. Values are unchanged
+  (the review compared a completed S6 job of both commits: every shared raw, retrieval, label and pfdiag value equal).
+- Summary fixes (summarize_v4, summarize_pf; tests in the fast part of test_recall_v4, `test_summary_inputs`): a head
+  present in several folders of a cell must have the same (method, t) rows and the same value in every column of the
+  union of the raw files' columns there (numbers exactly after exact float parsing, `float_precision="round_trip"`, in
+  these comparison reads only; NaN = NaN; a column missing in one file counts as NaN there, so a column that is NaN
+  everywhere does not stop it; text equal; the message gives the largest absolute difference). Before, four columns on
+  the common rows were compared, so a change of th_hi90 alone passed and the result depended on the folder order. The
+  retrieval rows of such a head are compared by the same rule (rows matched by their order within the head) instead of
+  keeping the first folder's silently. A (method, t) key in two rows of one raw file stops the script. A job is used
+  only when every folder of the cell has its meta, raw and retrieval files: otherwise the script stops and names the
+  missing files (at most 10 paths and a count), or with `--allow_incomplete` it skips the job in every folder (raw and
+  retrieval alike) and lists it in the NOTES of every table (before, a job with meta but no raw file was scheduled and
+  failed, and a missing retrieval file was skipped silently). runtime.md now reads only the meta files of the jobs in
+  the tables: meta files of jobs outside the manifest's job_keys (or skipped as incomplete) are ignored. A "|" in a
+  column name is escaped in every Markdown header ("mean |Q_t|" broke the retrieval table). summarize_pf reads a
+  header-only v4 pfdiag file (column names without rows and without mean_g) as an empty diagnostics file and lists it
+  (before: AttributeError), and rows without the grid columns get mean_g, sd_g, w1 = NaN.
+
 **Runner** (`calib/run_recall_multiregime.py`): profiles p4S6 (design S, batch 6), p4S (batch 20), p4H (design H +
 gate), p4Hn (design H, no gate), p4S6r0 / p4S6r25 / p4S6r50 and p4Hr0 / p4Hr25 / p4Hr50 (recurrence 0, 0.25, 0.5);
 jobs = seeds (default 10-14) x phase (reset, random) x tau source (oracle, wcusum, bocpd), with intervals, theta_ci,
@@ -4111,3 +4152,288 @@ objects of its own, seeded by its position, and the fusers do not depend on the 
 "obs"] and ["abl"], run each with `--tuned <file> --out_dir figs/recall/s02/v4/<cell>` and `.../<cell>_abl`, and give
 summarize_v4 both folders (`H=figs/recall/s02/v4/H,figs/recall/s02/v4/H_abl`); each folder repeats the local
 learner and the particle fuser (about 35-40 s per job).
+
+### v4o (2026-12-11): retrieval diagnostics of the particle fused head (oracles, random controls, window-end prior)
+
+Version naming (docs/notes/recall_versions.md): v4o = the v4 code plus the options below, used only to diagnose the
+retrieval of the v4 method (the particle fused head ":e0.45:tfp", "both" in the v4 tables). The heads ":oth", ":odl"
+and their combinations are DIAGNOSTIC ORACLES: their retrieval reads the simulation's true regime quantities at run
+time, which no method can do. They show what a separate retrieval for theta and for the discrepancy could gain and
+are never a candidate method; their names (":o..."), the HeadSpec flag `oracle = True` (required with, and only allowed
+with, an oracle retrieval) and every table mark them. No other head reads the truth for a decision, and no other head
+may read an oracle head's state: `_run_pass` refuses (ValueError) a head without `oracle = True` whose leader (the
+shared learner, labels and retrieval; also the leader an R2 or control head follows) or vague component (vague = "pool":
+the head named by vague_head and the head whose learner that is) is an oracle head. These are the only paths by which
+a head reads another head's learner or forecast; the control learner, the fusers and the local learner read the
+observed batches only. Results go to
+`figs/recall/s02/v4o/<cell>` only (profiles `p4o<cell>`, job field version = "v4o"). Every new behaviour is opt-in:
+all earlier heads, profiles and outputs are unchanged (checks, item 10). Tuned file
+`figs/recall/s02/v4o/tuned_v4o.json`: a copy of tuned_v4.json with the head groups of v4o, no new tuned value.
+
+**1. The search of every v4o head is the reference's (response retrieval).** At batch t of the search phase (n = t -
+tau + 1 <= m = 6 batches of the current segment, tau = segment start of the tracker) the candidates are the entrances
+a of completed segments (`Tracker.entrances`: a batch a of an earlier completed segment with a + m - 1 <= the
+segment's end and a + max(m, n) - 1 < tau). The aligned window of a candidate is the set of pairs (tau + r, a + r),
+r in R (W0: R = 0..n-1): the current segment's batches tau..t, each paired with the historical batch at the same
+offset from the entrance, a..a + n - 1; a candidate's window is compared batch by batch with the current one, and
+batch t is aligned with a + n - 1. D_n^2(a) = (1 / |R|) sum_r e(tau + r, a + r) (mean-curve distance on the J = 50
+grid), Q_t = {a : D_n^2(a) <= eps^2}, q = softmax over Q_t of s = -beta |R| D_n^2, retained set = the top max_ent = 32
+by q with q >= q_floor = 1e-4 (`driver.select_q`); k_t = its size (n_sel in the retrieval rows) = min(|Q_t|, 32): with
+beta = 1, eps = 0.45 and |R| <= 6 every q in Q_t is >= exp(-1.215) / |Q_t| = 0.30 / |Q_t|, so the floor would bind
+only for |Q_t| > 2900 candidates (smoke stream: 1134 batches; mean k_t 18 at its matched steps). The response order
+of all candidates (`oracle.response_rank`): Q_t in the order of select_q (its first k_t are the retained entrances,
+in the order the reference passes them), then the other candidates by D_n^2. The reference builds its learner from
+the retained set: theta prior (1 - wflat) sum_a q_a s_a + wflat U[0, 3] with s_a the smoothed law of the entrance
+batch a (aligned with tau), filtered over tau..t; the discrepancy borrowed from the checkpoints archive[a + n - 1]
+(entrance labels by systematic allocation in proportion to q). A v4o head searches exactly so: the same Q_t and k_t,
+recall at the same batches (none when k_t = 0), the same M1 start weight (pi_start "dist": clip(1 - D_min / eps,
+0.05, 0.95), D_min = the smallest D_n over Q_t, the response distance) and the same retrieval rows. Only the entrance
+sets (entrances and weights) that feed the theta prior and the discrepancy change (items 3, 4), or, for ":wend", the
+batches of the prior (item 5).
+
+**2. True quantities and distances** (`calib/recall/oracle.py`). Per batch b of a MultiRegime stream: theta*_b =
+batches[b]["th"] = theta_star(phi_b) = argmin over the 3001-point grid on [0, 3] of the mean over 401 points of [0, 1]
+of (y_sim(x, theta) - eta(x; phi_b))^2 (the theta* of every theta table), and the true discrepancy (rho = 1)
+
+    delta*_b(x) = f_b(x) - y_sim(x, theta*_b) = lam (eta(x; phi_b) - sin(5 theta*_b x) - 5 x),
+
+f_b = truth(x, phi_b, theta*_b, lam) the noiseless curve, eta(x; a1, a2, a3) = a1 x cos(a2 x) + a3 x, phi_b the
+regime's parameters at the batch's phase (and drift shift): theta* and delta* change within a segment with the
+phase. Distances of a candidate a at the search step of batch t, over the response rule's aligned pairs:
+
+    d_theta^2(a) = (1 / |R|) sum_{r in R} (theta*_{tau+r} - theta*_{a+r})^2
+    d_delta^2(a) = (1 / |R|) sum_{r in R} int_0^1 (delta*_{tau+r}(x) - delta*_{a+r}(x))^2 dx,
+
+the integral by the midpoint rule on G = 400 points x_k = (k + 1/2) / 400 (relative error <= 5e-5 against adaptive
+quadrature, test). Tables report d_theta = sqrt(d_theta^2) (theta units) and d_delta = sqrt(d_delta^2) (L2 on
+[0, 1]). The truth (`OracleTruth`) is built once per pass, only when a head is an oracle or PassConfig.oracle_diag is
+on (otherwise nothing can read it); the distances are cached per search step.
+
+**3. Oracle retrievals**, `HeadSpec.ret_theta = "otheta"` (theta prior) and `ret_delta = "odelta"` (discrepancy),
+default "resp", both need `oracle = True`; `ret_sel = "match" | "top1"` (default "match"). At a search step where the
+response rule retains k_t >= 1 entrances:
+- "match": the k_t candidates with the smallest d^2 (d_theta^2 or d_delta^2; ties: response order), any candidates of
+  the step, inside or outside Q_t (only the count is matched with the response rule), weighted with the response
+  rule's own retained weights q_(1) >= ... >= q_(k_t) in oracle order (the nearest gets q_(1));
+- "top1": the single nearest candidate, weight 1.
+k_t = 0: no recall, as the reference. Every set is passed in the response order, so a set with the reference's
+entrances and weights gives the reference's arrays, and the head the reference's numbers. Why these weights: count
+and weight profile are the reference's, so oracle - reference differs only in which entrances are used; weights from
+the oracle distance (a softmax of -d^2 / T) would need a temperature T (a new constant without a tuning rule), and
+equal weights would change the weights as well. Heads: ":oth" (theta prior from the true-theta retrieval,
+discrepancy from the response), ":odl" (discrepancy from the true-discrepancy retrieval, theta prior from the
+response), ":oth:odl" (each from its own oracle), ":oth:top1", ":odl:top1"; each with ":M1". First visits (the
+segment's regime has no earlier true segment): mostly the candidates are other regimes' entrances and the oracle
+takes the nearest of those; but the visit's own earlier batches become candidates when the detected boundaries differ
+from the true ones (a spurious restart m or more batches into the visit, or a detection of the visit's start m or more
+batches late, completes a detected segment that holds batches of the current regime), and the oracle can then take
+them. The tables report first visits apart (subset first), with the share of their search steps that have a candidate
+of the current true regime (retrieval column any_reg, item 9).
+
+**4. Random-retrieval controls** (no truth), `HeadSpec.ret_theta = "random" | "all"`. At the same steps (k_t >= 1),
+for the theta prior: "random" (":rnd") takes k_t candidates drawn uniformly without replacement from all candidates of
+the step, equal weights 1 / k_t, with a generator of the head's own (`Head.sel_rng = default_rng([seed * 1000 + 17 + i,
+SEL_TAG = 0x524E44, stream_id])`, i = the head's random-stream position 60, used for nothing else), so the head's other
+draws are the reference's; "all" (":hall") takes every candidate of the step with weight 1 / (number of candidates).
+The discrepancy is the response's. M1 twins as above.
+
+**5. Window-end prior**, `HeadSpec.tf_prior = "end"` (":wend"; default "start"; with the response retrieval only). At
+the search step of batch t (n batches tau..t, retained entrances a with weights q, w_flat as the reference):
+
+    theta_t ~ (1 - w_flat) sum_a q_a s_{e(a)} + w_flat U[0, 3],   e(a) = a + n - 1 (the historical batch aligned with t),
+
+then only batch t's likelihood is absorbed (no move before t; the batches tau..t-1 are not used for theta at this
+step). If a + n - 1 ran past the last batch of a's segment, e(a) = that last batch and the case is counted
+(retrieval column wend_clip); under the entrance rule (a + m - 1 <= segment end, n <= m) it cannot happen (count 0 in
+the tests and the smoke run). The particle fuser stores the smoothed law of every batch of every completed segment
+(ParticleThetaFuser.close_segment), so s_{e(a)} exists, as does the grid fuser's for the diagnostics. Later batches
+continue as the reference (step_update after the search phase; at the next search step the prior is rebuilt by the
+same rule). Discrepancy, retrieval, decisions, M1 start: the reference's. Common random numbers: the prior draw uses
+the reference's first uniform, the (n - 1)(1 + 3 M) uniforms of the reference's filter over tau + 1..t are drawn and
+discarded, the resampling uses the reference's last uniform: every later draw is the reference's. With n = 1 the head
+is the reference (test: m = 1, every row equal). Reading: with theta constant within a regime, s_a = s_{a+n-1} up to
+estimation noise (the smoothed laws of one segment estimate one theta), and :wend - :tfp isolates what the current
+batches tau..t-1 add to theta at the search step. In these streams theta* moves with the phase (and the drift), so
+s_{a+n-1} also carries the historical segment's own movement from a to a + n - 1, which the aligned window matches
+with tau..t.
+
+**6. Common random numbers.** Every oracle and control head is on the reference's positions (60/61; ":tfpflat" 62/63
+as in v4). Draws of a particle fused leader at a search step with a match: pf_rng 1 (prior) + (n - 1)(1 + 3 M)
+(filter) + 1 (resampling); torch 1 + randperm(P) for the discrepancy's entrance labels (`RecalledLearner._delta_only`,
+the count does not depend on the number of entrances); after the search phase pf_rng 1 (step_update) + 3 M
+(forecast_move) per batch. No count depends on the entrance sets, and the search (when a head builds, steps, moves) is
+the reference's, so the generators of every v4o head stay in step with the reference's in every row (test: every
+generator of every v4o leader ends a pass in the reference's state). Consequences:
+- a hard head whose governing search step had the reference's sets and weights (raw o_same = 1) has the reference's
+  row (every column); with an oracle distance that ranks like the response rule, every "match" oracle head equals the
+  reference in every row, M1 included (test);
+- the theta of a hard particle head never reads the discrepancy (the discrepancy's labels come from torch; theta
+  from pf_rng, the fuser and the decisions; the learner step after a build only updates the discrepancy), so ":odl"
+  and ":odl:top1" have the reference's theta_filt, theta_hat, th_lo90, th_hi90 in every row and their theta_err,
+  th_cov90 and th_w90 differences are exactly 0 (test; summarize_v4o checks.md on the runs). Not for M1 heads: the
+  mixture weight follows the forecasts;
+- M1 heads start with the reference's weight but their weights follow their forecasts, so an M1 row can differ after
+  an earlier difference in the segment even when its governing step had the reference's sets;
+- where draws could fall out of step: nowhere in this code (generator states equal at the end of a pass; switching
+  ":rnd" on or off leaves every other head unchanged). To watch if the code changes: a discrepancy draw whose count
+  depended on the number of entrances would shift the torch stream of ":odl:top1" (one entrance) against the
+  reference; the ":wend" discard must match the filter's draw pattern (systematic 1 + move 3 M per batch); a selection
+  drawing from pf_rng or torch would shift everything after it (hence sel_rng).
+
+**7. Columns.** `PassConfig.oracle_diag` (opt-in; on in the v4o jobs) adds to the retrieval row of every search step
+with candidates of every searching head (evaluation only; no decision reads them): n_true (position of batch t in its
+true segment, 1 = its first batch, as the raw column n_true; the existing columns revisit and seg_true_start say
+whether t is in a true revisit segment and where it starts); o_resp1, o_th1, o_dl1 = the response-nearest candidate
+(first in the response order), the true-theta- and the true-discrepancy-nearest (ties: response order), o_*_reg their
+true regimes, o_ne_th / o_ne_dl = 1 if the oracle-nearest differs from the response-nearest, o_ne_th_reg /
+o_ne_dl_reg = 1 if their regimes differ; distances o_dth_* (d_theta) and o_ddl_* (d_delta) of the response top 1
+(_resp1), the best candidate (_best), the mean over all candidates with equal weights (_all, the ":hall" set) and, at
+steps with k_t >= 1, the q-weighted retained set (_respq) and the oracle "match" set with the response weights (_oq,
+the smallest weighted distance reachable with that count and those weights). Heads with a set of their own (oracle,
+":rnd", ":hall"), at steps with k_t >= 1: o_th_n / o_dl_n (entrances of the theta / discrepancy set), o_th_same /
+o_dl_same (1 = the response rule's entrances and weights), o_th_corr_w / o_dl_corr_w (weight on the current true
+regime), o_th_dq / o_dl_dq (weighted d_theta / d_delta of the set; nan for ":rnd" / ":hall" without oracle_diag),
+o_th_ddl (weighted d_delta of the theta-prior set: for ":rnd" the true-discrepancy distance of its random theta
+entrances, whose own discrepancy is the response set's; evaluation only, no draw, written after the other columns;
+nan without the truth). ":wend": wend_clip, wend_skip (= n - 1 batches not used). The existing column any_reg (1 if a
+candidate of the step belongs to the current true regime) is read by the tables. Raw rows of the heads with a set of
+their own and of their M1 twins: o_same (1 / 0: the search step that built the row's recalled learner had / had not
+the reference's sets and weights) and o_gov_t (that step's batch), written on exactly the rows with recall
+(recall_on = 1), nan on the others.
+
+**8. Runner.** Profiles p4oS6, p4oS, p4oH, p4oHn (the cells of p4S6, p4S, p4H, p4Hn; jobs = seeds (default 10-14) x
+phase (reset, random) x tau source (oracle, wcusum, bocpd) with intervals, theta_ci, seg_diag, oracle_diag, version
+"v4o"; the job keys are those of the p4 jobs); default `--tuned figs/recall/s02/v4o/tuned_v4o.json`, default
+`--out_dir figs/recall/s02/v4o/<cell>`. Heads (`heads_v4o`, groups `tuned["tf"]["v4o"]["groups"]`, default base,
+oracle, ctrl): base ":off", ":e0.45:tfp[:M1]" (60/61, the reference), ":e0.45:tfpflat[:M1]" (62/63), with the specs of
+the p4 job (same numbers); oracle ":e0.45:tfp:oth", ":e0.45:tfp:odl", ":e0.45:tfp:oth:odl", ":e0.45:tfp:oth:top1",
+":e0.45:tfp:odl:top1"; ctrl ":e0.45:tfp:rnd", ":e0.45:tfp:hall", ":e0.45:tfp:wend"; each with ":M1", all at 60/61:
+21 heads, 10 of them searching. The share key (`retrieval_key`) adds the v4o options when they are not the defaults,
+so each v4o head leads and its M1 twin follows it. The job signature leaves the v4o fields out while they have their
+defaults (`_LATER_HEAD_FIELDS`), so finished folders of earlier profiles stay finished; meta files now list the new
+fields with their defaults.
+
+**9. Tables, `calib/recall/summarize_v4o.py`** (one folder per cell; heads labelled from their HeadSpec fields: PS,
+off, ref, flat, oracle-th, oracle-dl, oracle-th+dl, oracle-th-top1, oracle-dl-top1, rnd, hall, wend, with ":M1"):
+- levels and paired differences of theta_err, th_cov90, th_w90, rmse_f, ls_joint, cov90 on all | rev | rev3 | first
+  (summarize_v4.masks; rev3 = the rows n_true 2-4 of a revisit, the forecasts after 1-3 of its batches): oracle - ref,
+  rnd - ref, hall - ref, wend - ref, rnd - flat, hall - flat, ref - flat, ref - PS, the same with ":M1"; rows of A and
+  B of the same stream and batch, per stream the mean, per seed the mean over its streams, mean and 95% t interval
+  over the seeds; pooled: per seed the mean over the cells (summarize_v4.aggregate, one name at a time);
+- each X - ref difference of an oracle or random head split by the state of X's row: no recall (recall_on != 1) |
+  sets identical (recall, o_same = 1) | different (recall, o_same = 0) (share of the rows; mean [CI] per state);
+- retrieval.md, from ref's retrieval rows (every search step with candidates, and the matched ones; subsets all |
+  rev | rev3 (the search steps at the batches n_true 1-3 of a revisit, which build the learners of the rev3 rows) |
+  first): the share of steps with a candidate of the current true regime (any_reg; on first visits: steps whose
+  candidates include the visit's own earlier batches, item 3), disagreement shares o_ne_th, o_ne_th_reg, o_ne_dl,
+  o_ne_dl_reg, match share, k_t, the share of matched steps whose oracle-th / oracle-dl set equals the response set,
+  and d_theta / d_delta of the response top 1, the best candidate, the response set, the oracle set, the random set
+  (":rnd" row of the same step: o_th_dq and o_th_ddl) and all candidates;
+- decision.md / decision.csv: block 1 oracle - ref, block 2 ref - rnd ("response - random") and ref - hall
+  ("response - all-history"), theta_err and rmse_f on rev3 and all, hard and M1; call by the interval only: "gain"
+  (upper end < 0: the first-named head is better), "no gain" (lower end >= 0, or 0 in every seed), "too wide";
+- checks.md: max |difference| on the rows with identical sets (hard heads: 0 expected), hard oracle-dl theta = ref
+  theta (theta_filt, theta_hat, th_lo90 and th_hi90 compared themselves in every row, a value on one side only counts
+  as inf; 0 expected), o_same written on exactly the recall rows (0), entrance counts = k_t (n_ent for hall), k_t =
+  ref's k_t at every step, window-end clipping (0);
+- strict: every job of every folder finished (meta, raw and retr files), of version v4o with oracle_diag, the same
+  heads in every job, the raw column o_same present for the heads with a set of their own (oracle, rnd, hall, with
+  ":M1") and written on exactly their recall rows, the raw theta columns of the hard oracle-dl check present, the
+  oracle diagnostics columns in ref's retrieval rows; otherwise it stops unless --allow_incomplete (then listed under
+  NOTES; a stream without a usable o_same is left out of the split). A stream without search steps with candidates
+  (no retrieval rows) is valid: zero search steps (Streams table), no retrieval statistic from it. Only the jobs of
+  the folder's job list (profile.json) that the tables use enter any table, the runtime table included. Markdown cells
+  escape "|"; v4o_tables.csv, v4o_streams.csv.gz, decision.csv, checks.csv. summarize_v4 does not read v4o folders
+  (it would label the oracle heads "both" and stop on the duplicate label).
+
+**10. Checks (2026-12-11, CPU, thread variables exported, before any v4o run).** Earlier profiles are byte-identical
+to the code of 49547fa (every column of raw, retr, labels and pfdiag and the meta signature over the first 400
+batches of one job per profile, the whole 120-batch stream for yxc): p2tfS6, p2tfS10, p2tfS, p2tfH, p2tfHn, yxc, p4S6,
+p4S, p4Hn, p4S6r0, p4Hr25, p4H (the meta files list the new HeadSpec fields with their defaults, as for the fields of
+earlier versions). The base heads of a p4o job equal the same heads of the p4 job on the same stream (every p4 column
+of raw, retr, labels and pfdiag, for the local learner, ":off", ":e0.45:tfp[:M1]" and ":e0.45:tfpflat[:M1]"):
+identical over 400 batches for p4oS6 / p4S6 (seed 10, reset, wcusum), p4oS / p4S (seed 11, random, bocpd), p4oH /
+p4H (seed 12, random, oracle) and p4oHn / p4Hn (seed 10, reset, wcusum), and over the whole stream of the smoke job
+(1133 rows per head). After the review fixes (reader isolation, o_th_ddl, summary strictness; same day): p4S6 and
+p2tfS6 (400 batches) and p2w (the profile with vague = "pool", 200 batches) still byte-identical to 49547fa; the p4oS6
+job (400 batches) has base heads identical to p4S6, and its raw, labels and pfdiag files are byte-identical to the
+p4oS6 job before the fixes, its retr file too once the new column o_th_ddl is removed.
+
+**11. Tests**, `python -m calib.recall.test_recall_v4o` (all pass, about 1.3 min with one thread; the pass tests run
+one design-S stream with batch size 6, seed 5, phase reset, 120 batches, 64 particles, local learner PS-Oracle-BRPC-F):
+- test_distances: d_theta^2 and d_delta^2 against adaptive quadrature of the true curves (lam 1 and 0.5; relative
+  error <= 1e-4, observed <= 5e-5) and the step cache;
+- test_selection: 300 random steps through the real select_q: match = k_t entrances with the retained weights in
+  oracle order, top1, sets in the response order, candidates outside Q_t chosen when nearer; with the oracle distance
+  equal to the response distance the oracle set is the response set (entrances and weights);
+- test_options_and_runner: allowed and refused option combinations; the p4 heads keep their specs, share keys and
+  job signatures; the base heads of a p4o job equal the p4 job's heads (every field); each v4o head is the reference
+  but for its v4o fields and leads its share key with its M1 twin following; the p4o jobs are the p4 jobs (keys and
+  fields) but for profile, version and oracle_diag;
+- test_off_unchanged: the base heads are unchanged by the v4o heads and oracle_diag (raw, retr, labels, pfdiag);
+  without them no new column appears and the truth is never built (also not for a pass with :rnd, :hall, :wend);
+- test_counts_identity_crn: the same search as the reference (n, n_ent, Qsize, n_sel at every step), the entrance
+  counts (k_t; 1 for top1; all candidates for hall), hard rows with identical sets = the reference's rows (every
+  numeric column), ":odl" / ":odl:top1" theta = the reference's theta in every row, M1 start weights = the
+  reference's, every generator of every v4o leader ends the pass in the reference's state, wend_clip = 0 and wend_skip
+  = n - 1, diagnostics sanity (best <= response top 1, oracle set <= response set), o_th_ddl at exactly the matched
+  steps (":hall" = the all-candidate mean o_ddl_all, the heads with the response theta prior = o_ddl_respq, ":rnd" not
+  below the best candidate and not always the response set's);
+- test_identity_when_oracle_ranks_like_response: with the oracle distance replaced by D^2 the three "match" oracle heads
+  equal the reference in every row (M0 and M1, raw, retr, pfdiag);
+- test_wend_n1: with m = 1 the window-end head equals the reference in every row (M0 and M1, raw, retr, pfdiag);
+- test_rnd_and_truth_isolation: a pass without :rnd gives every other head the same rows; perturbing the truth
+  changes the oracle heads only;
+- test_reader_isolation: a head without the oracle flag with vague = "pool" and an oracle vague_head (":oth" or its M1
+  twin), or with an oracle leader (forced by one retrieval key for every head), stops the pass (ValueError); a
+  vague_head that is not an oracle is accepted;
+- test_summary: summarize_v4o on two synthetic folders with known effects (levels, differences, split shares, decision
+  calls, checks 0, markdown table structure with escaped pipes), and its refusals (a missing retr file, a v4 folder);
+  a job left out is not timed;
+- test_summary_strict: oracle-dl's theta mirrored at theta* (same errors, coverage and widths) is caught by the hard
+  check; a stream without retrieval rows is valid (zero search steps, no retrieval statistic); a meta file outside the
+  job list is not timed; the first-visit share of steps with a candidate of the current regime and the random set's
+  d_delta are the values written; o_same missing in a stream, or not written on a recall row, stops the script, and
+  with --allow_incomplete is noted and leaves that stream out of the split.
+
+**Smoke run** (one full job, seed 10, phase reset, tau source bocpd, design H with the gate, p4oH next to the p4H job of
+the same stream in the same code, two jobs at a time, other jobs on the machine; output in a scratch folder, not kept):
+wall 299 s (p4oH) against 229 s (p4H); per head (head_step + head_forecast): ref 27.7 s, flat 23.5 s, the oracle
+leaders 23.6-24.2 s, ":odl:top1" 12.3 s (one discrepancy block), rnd 24.0 s, hall 27.6 s, wend 23.0 s, every M1
+follower 1.3 s, the local learner 24 s. The truncated identity jobs (400 batches, two at a time) took 69 / 112 / 70 /
+63 s (p4oS6 / p4oS / p4oH / p4oHn) against 52 / 76 / 53 / 48 s for the p4 jobs. summarize_v4o on the smoke folder
+writes every table; checks.md: all 0 for the hard heads (rows with identical sets; ":odl" and ":odl:top1"
+theta_filt, theta_hat, th_lo90, th_hi90 equal to ref's in all 1133 rows; o_same on exactly the recall rows for the 14
+heads with a set of their own; entrance counts at the 675 matched steps; k_t = ref's at the 731 search steps with
+candidates; no window-end batch clipped). First visits of this stream: 6 of its 74 search steps with candidates (4 of
+48 matched) had a candidate of the current regime. The smoke run predates o_th_ddl (no random-set d_delta line). One
+seed gives no interval; no result is read from this run.
+
+**Commands** (bash; export the thread variables first; in PowerShell `$env:OMP_NUM_THREADS = "1"` etc.).
+
+    export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=""
+    # unit tests (about 1.3 min)
+    python -m calib.recall.test_recall_v4o
+    # 1-seed smoke (one job; not the folder of the real run)
+    python -m calib.run_recall_multiregime --profile p4oH --seeds 10 --limit 1 --workers 1 --out_dir figs/recall/s02/v4o/smoke/H
+    # seeds 10-14, 30 jobs per cell; tuned file figs/recall/s02/v4o/tuned_v4o.json and folder figs/recall/s02/v4o/<cell> by default
+    for c in S6 S H Hn; do python -m calib.run_recall_multiregime --profile p4o$c --seeds 10 11 12 13 14 --workers 6; done
+    python -m calib.recall.summarize_v4o --cells S6=figs/recall/s02/v4o/S6 S=figs/recall/s02/v4o/S H=figs/recall/s02/v4o/H \
+        Hn=figs/recall/s02/v4o/Hn --out figs/recall/s02/v4o/summary
+
+Expected time with 6 workers on an otherwise idle machine: a v4o job takes 1.3-1.5 times the p4 job of the same
+stream (smoke 1.31, truncated jobs 1.31-1.47), so about 25-30 min per cell (v4: 18-21 min) and 1.7-2 h for the four
+cells; no job is expected above 7 min (largest v4 smoke job 277 s, design S batch 20, times 1.47). summarize_v4o reads
+one folder per cell: keep the head groups of a cell in one folder (every pair is formed within a job).
+
+**Limits.** The oracle heads show what a retrieval with the response rule's count, weights and timing gains when it
+knows the truth; they are not a strict upper bound (an entrance nearer in the true theta can still carry a worse
+estimated smoothed law, and another count, weights from the true distance or a search on the truth could do better or
+worse). "Nearest" is over the aligned pairs of batches (theta* and delta* move with the phase), not by regime label;
+the o_*_reg columns report the regimes. Only the particle fused head with the grid distance and softmax weights has
+these options (validate_v4o refuses others); tested with the window W0 of the v4 heads (W1 / W2 give other aligned
+pairs and are accepted, untested). k_t is the number of entrances the response rule retains (min(|Q_t|, 32) here), not
+|Q_t|. The truth exists only for MultiRegime streams (batch fields phi and th); OracleTruth refuses other streams. The
+window-end prior draws from the particle fuser's smoothed laws (ParticleThetaFuser.smo: every batch of every completed
+segment, forward filter and backward smoothing at close_segment), as the reference's prior; its grid diagnostics in
+pfdiag (mean_g, sd_g, w1) use the grid fuser's smoothed laws of the same batches times the grid likelihood of batch t.

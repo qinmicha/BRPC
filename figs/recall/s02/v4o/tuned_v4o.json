@@ -1,0 +1,72 @@
+{
+ "m": 6,
+ "alpha": 0.2,
+ "pi_start": "dist",
+ "gamma": 0.5,
+ "kappa": 1.0,
+ "sigma_eps": 0.2,
+ "eps": 1.5,
+ "beta": 0.3,
+ "val_gain": 0.5626896904236464,
+ "criterion": "M1 gain, mean over tau sources",
+ "best_M0": {
+  "eps": 1.0,
+  "beta": 0.1,
+  "val_gain": 0.33408372716449597
+ },
+ "alt": [
+  {
+   "name": "e0.45",
+   "m": 6,
+   "eps": 0.45,
+   "beta": 1.0,
+   "val_gain": 0.3989374426548667,
+   "within_1se_of_best": false
+  }
+ ],
+ "tf": {
+  "fc": "pred",
+  "crit": "filt",
+  "q": 0.05,
+  "h": 0.02,
+  "wflat": 0.02,
+  "val_err": 0.0300625737343566,
+  "val_se": 0.0027702440468821,
+  "val_err_local": 0.0636499497431515,
+  "best_on_grid": {
+   "q": 0.05,
+   "h": 0.002,
+   "wflat": 0.002,
+   "val_err": 0.02800287427235315,
+   "val_se": 0.0023218569541296947
+  },
+  "criterion": "mean |E[theta | batches up to t] - theta*_t| of the hard-decision fused head (local estimate where it holds no recalled learner), validation seeds, cells S (batch 20) and H+gate pooled",
+  "rule": "values fixed on the validation seeds before the test runs, under the first criterion (theta of the forecast): q at the grid optimum; reset hazard 0.02 = the largest on the grid within one standard error of the best; flat weight set to the same value 0.02 (0.1 at that hazard was also within one standard error there, 0.0541 against 0.0545). Under this criterion (filtered estimate) the values in use are again within one standard error of the best on the grid (0.0301 against 0.0280 + 0.0023; flat weight 0.1 at hazard 0.02 is just outside, 0.0311), so they were kept",
+  "note": "forecast with the propagated posterior (tf_fc='pred'); grid in tuned_tf_grid.grid.csv",
+  "particle": {
+   "M": 0,
+   "rng_index": 60,
+   "note": "particle side experiment: no new tuned value; q, h, wflat, fc as tuned on the validation seeds for the grid version; M = 0 (the learner's 1024 particles) and the random stream positions fixed a priori"
+  },
+  "v4": {
+   "groups": [
+    "base",
+    "abl",
+    "qw",
+    "obs"
+   ],
+   "note": "head groups of a v4 job; the new options (dist, qw, tf_delta, tf_on) have no tuned constant"
+  },
+  "v4o": {
+   "groups": [
+    "base",
+    "oracle",
+    "ctrl"
+   ],
+   "note": "head groups of a v4o job (calib/run_recall_multiregime.py, P4O_GROUPS); the v4o options (ret_theta, ret_delta, ret_sel, oracle, tf_prior) have no tuned constant"
+  }
+ },
+ "version": "v4o",
+ "note_v4": "v4 tuned file: no new tuned value.  Every setting is copied unchanged from figs/recall/s02/v3/tuned_tf.json (m, alpha, pi_start, sigma_eps, alt e0.45, tf: q, h, wflat, fc, tuned on the validation seeds 1000-1009 for the grid version) and figs/recall/pf/tuned_pf.json (tf.particle: M = 0, rng_index = 60, fixed a priori). tf.v4.groups selects the head groups of the v4 profiles (calib/run_recall_multiregime.py, P4_GROUPS).",
+ "note_v4o": "v4o tuned file: no new tuned value.  A copy of figs/recall/s02/v4/tuned_v4.json (every setting unchanged; tf.v4 is not read by the v4o profiles) with tf.v4o.groups, which selects the head groups of the v4o profiles (calib/run_recall_multiregime.py, P4O_GROUPS)."
+}

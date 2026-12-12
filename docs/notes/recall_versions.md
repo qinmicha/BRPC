@@ -90,6 +90,18 @@ seeds 1000-1009; settings tuned on validation seeds only (figs/recall/s02/v3/tun
   / both off, with row shares), retrieval diagnostics per head and cell (recall-on share, match rate, |Q_t|, retained
   entrances, weight on the true regime at revisits, first-visit false recall near / far), the dmin_prev distribution
   per cell, the recurrence series; pooled lines name the seeds they drop.
+- Outside review of the v4 commit (2026-12-11), known limitations (workdoc v4 item 12): common random numbers last
+  only while two heads take the same decisions: ":tfp:dobs" and ":tfp" can match on different batches, and after their
+  first different decision the both-on part of obs - both holds Monte Carlo noise (judge it against the replicate noise
+  floor); the theta interval of a grid fused head is exact only with tf_fc = "pred" (with "post" it comes from sampled
+  particles; the p4 profiles use "pred"); the weighted 5% quantile can land one atom high on an exact tie of the
+  cumulative weight (20 equal atoms: Q05 = 2); the fresh discrepancy gets one extra Markov propagation at its first
+  update (first covariance about 1.00001 K_ZZ); four retrieval flag columns (top1_match, any_match, top1_reg_ok,
+  any_reg) are written as floats in v4 files (values equal). Summary fixes after that review (no run output changes):
+  a head in several folders is checked on every column (union) and row of its raw and retrieval files, duplicate keys
+  stop the tables, missing raw / retrieval files stop the tables or (with --allow_incomplete) skip and list the job,
+  runtime.md reads only the meta files of the jobs in the tables, "|" in table headers is escaped, summarize_pf reads
+  header-only pfdiag files and rows without the grid columns.
 - Thread variables: launch v4 runs with OMP_NUM_THREADS = MKL_NUM_THREADS = OPENBLAS_NUM_THREADS = NUMEXPR_NUM_THREADS
   = 1 exported. The runner sets them only after numpy / torch are imported, which reaches the pool workers but not a
   run with --workers 1 (main process): such a run differs in the last digits unless the variables are exported. Not
@@ -103,3 +115,53 @@ seeds 1000-1009; settings tuned on validation seeds only (figs/recall/s02/v3/tun
   cell; the v4 theta-interval and dmin_prev columns do not exist in v3 / v3p files; summarize_pf tables made with the
   v4 code pair the differences per stream (v3p tables subtracted per-seed means of all streams; equal when every
   stream has both heads, which holds for the v3p folders) and label heads from their settings.
+
+## v4o: retrieval diagnostics of the particle fused head (2026-12-11; on top of v4)
+
+- Purpose: diagnose the retrieval of the v4 method (":e0.45:tfp"): would the theta prior and the borrowed
+  discrepancy gain from a retrieval by the true theta / the true discrepancy, what do random and all-history
+  retrievals give, and what do the current batches add to theta at a search step. Not a new method. The oracle heads
+  are DIAGNOSTIC ORACLES: their retrieval reads the simulation's true per-batch quantities (theta*_b and
+  delta*_b(x) = f_b(x) - y_sim(x, theta*_b)) at run time; they carry HeadSpec.oracle = True and the tags ":oth" /
+  ":odl". No other head reads the truth for a decision, and a head without the oracle flag may not read an oracle
+  head (an oracle leader or vague_head stops the pass).
+- New options (all opt-in; defaults = the earlier behaviour; particle fused heads with the response search only):
+  - HeadSpec.ret_theta = "resp" | "otheta" | "random" | "all" (entrances and weights of the theta prior),
+    ret_delta = "resp" | "odelta" (of the borrowed discrepancy), ret_sel = "match" | "top1" (oracle: the k_t nearest
+    candidates with the response rule's retained weights in oracle order, or the nearest alone), oracle (required
+    with, and only with, otheta / odelta), tf_prior = "start" | "end" (window-end prior: the smoothed laws at
+    a + n - 1, the historical batch aligned with t; only batch t absorbed). The search, k_t (the number of entrances
+    the response rule retains), the recall timing and the M1 start weight are always the response rule's; a step with
+    k_t = 0 has no recall for every head.
+  - PassConfig.oracle_diag: evaluation-only retrieval columns (n_true; o_*: response-, theta- and
+    discrepancy-nearest candidates and their regimes, disagreement flags, true distances d_theta / d_delta of the
+    response top 1, the best candidate, the response set, the oracle set and all candidates; per head o_th_* / o_dl_*,
+    among them o_th_ddl = d_delta of the theta-prior set, for ":rnd" that of its random entrances) and the raw columns
+    o_same / o_gov_t of the heads with a set of their own (on exactly their rows with recall).
+- Distances over the aligned pairs (tau + r, a + r) of the response rule: d_theta^2 = mean of (theta*_{tau+r} -
+  theta*_{a+r})^2, d_delta^2 = mean of int_0^1 (delta*_{tau+r} - delta*_{a+r})^2 (midpoint rule, 400 points).
+  Formulas, weights, the window-end prior and the common-random-number analysis: workdoc section "v4o".
+- Code: calib/recall/oracle.py (new), driver.py (HeadSpec / PassConfig fields, validate_v4o, retrieval key,
+  _v4o_sources), theta_fuse_pf.py (search_build: separate discrepancy set, window-end prior), run_recall_multiregime.py
+  (profiles p4oS6, p4oS, p4oH, p4oHn; heads_v4o), summarize_v4o.py (new), test_recall_v4o.py (new).
+- Heads (all on the random positions of ":e0.45:tfp", 60/61, common random numbers): ":e0.45:tfp:oth",
+  ":e0.45:tfp:odl", ":e0.45:tfp:oth:odl", ":e0.45:tfp:oth:top1", ":e0.45:tfp:odl:top1" (oracles), ":e0.45:tfp:rnd"
+  (theta prior from k_t random candidates, a selection generator of its own), ":e0.45:tfp:hall" (from all
+  candidates), ":e0.45:tfp:wend" (window-end prior); each with ":M1"; plus ":off", ":e0.45:tfp[:M1]",
+  ":e0.45:tfpflat[:M1]" with the v4 specs. The hard ":odl" heads have the reference's theta in every row (theta
+  differences exactly 0; the theta of a hard particle head never reads the discrepancy).
+- Checks: earlier profiles byte-identical to 49547fa (p2tf*, yxc, p4*; 400-batch jobs; after the review fixes again
+  p4S6, p2tfS6 and the vague-pool profile p2w); the base heads of a p4o job equal those of the p4 job on the same
+  stream (four cells, 400 batches, and one whole stream of H). summarize_v4o stops on a missing or inconsistent o_same,
+  compares the hard oracle-dl theta estimates themselves, accepts streams without search steps and times only the
+  jobs it uses.
+- Tuned file: figs/recall/s02/v4o/tuned_v4o.json (= tuned_v4.json, no new tuned value; tf.v4o.groups selects the head
+  groups base, oracle, ctrl). Job field and raw column version = "v4o".
+- Results: figs/recall/s02/v4o/<cell> (cell = S6, S, H, Hn; seeds 10-14), tables by summarize_v4o.py (levels,
+  differences vs the reference and vs tfpflat, split by no recall / identical / different retrieval sets,
+  disagreement and distance statistics, the share of search steps with a candidate of the current regime (first
+  visits included: a spurious restart or a late detection can make the visit's own batches candidates), decision table
+  oracle - response / response - random / response - all-history, checks).
+- Not comparable / not readable elsewhere: summarize_v4 does not read v4o folders (the oracle heads would get the
+  label "both"); the v4o base heads equal the p4 heads of the same job, so v4o and v4 folders of a cell agree on those
+  heads only.

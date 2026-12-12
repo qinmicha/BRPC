@@ -271,26 +271,62 @@ def _diag(h, tr, t: int, kind: str, th: np.ndarray, w: np.ndarray, pg: Optional[
     tr.pf_seconds[h.spec.name]["diag"] += time.time() - s0
 
 
-def search_build(h, tr, t: int, cks, ents, qs, cal, emu, kw, pc, **fresh) -> None:
+def window_end_batches(tr, ents, n: int) -> Tuple[np.ndarray, int]:
+    """v4o window-end prior: the historical batch aligned with the current batch t = tau + n - 1 for every entrance a,
+    a + n - 1, or the last batch of a's segment when a + n - 1 runs past it (returns the batches and the number of such
+    clipped entrances; 0 under the entrance rule of Tracker.entrances, a + max(m, n) - 1 <= segment end, n <= m)."""
+    a = np.asarray(ents, int)
+    starts = np.array([s for s, _ in tr.completed])
+    ends = np.array([e for _, e in tr.completed])
+    e_of = ends[np.searchsorted(starts, a, side="right") - 1]
+    b = a + int(n) - 1
+    return np.minimum(b, e_of), int((b > e_of).sum())
+
+
+def search_build(h, tr, t: int, cks, ents, qs, cal, emu, kw, pc, dsel=None, **fresh) -> None:
     """Search step with a match (inside the head's torch stream, which the borrowed discrepancy uses): the particle
     posterior after the batches tau..t, resampled to M equally weighted particles, and the recalled learner built from
     them; sets h.learner, h.tf_p and the retrieval row's tf_err.  fresh (opt-in, HeadSpec.tf_delta = "fresh"): the
-    arguments delta, local_ck, seg of RecalledLearner.from_fused (no discrepancy borrowed); empty = the method."""
+    arguments delta, local_ck, seg of RecalledLearner.from_fused (no discrepancy borrowed); empty = the method.
+
+    Opt-in (v4o; calib/recall/oracle.py): dsel = (entrances, weights) of the borrowed discrepancy when they differ from
+    those of the theta prior (ents, qs; cks = the checkpoints of dsel's entrances); None = the same (the method).
+    HeadSpec.tf_prior = "end" (window-end prior control): the prior mixes the smoothed laws at the batches aligned with
+    t (window_end_batches) instead of tau, absorbs only batch t (no move) and skips the draws the filter over tau..t
+    makes (common random numbers: every later draw of the head is the reference's)."""
     from .learner import RecalledLearner
     sp = h.spec
     pfu = tr.pfusers[fuser_key(sp, pc.num_particles)]
     M, rng = pfu.M, h.pf_rng
     flat = sp.th_fuse == "flat"
-    th0, src = pfu.prior_sample(ents, qs, sp.tf_wflat, flat, M, rng)
-    th, w, d = pfu.filter_from(th0, tr.tau, t, rng)
+    wend = getattr(sp, "tf_prior", "start") == "end"
+    if wend:
+        n = t - tr.tau + 1
+        pe, nclip = window_end_batches(tr, ents, n)
+        th0, src = pfu.prior_sample(pe, qs, sp.tf_wflat, flat, M, rng)
+        if n > 1:
+            rng.random((n - 1) * (1 + 3 * M))      # the draws of filter_from over tau + 1..t (systematic 1, move 3 M)
+        th, w = th0, norm_w(pfu.loglik(t, th0))
+        d = dict(ess_min=ess(w), jump_frac_mean=float("nan"))
+        h.retrieval_rows[-1].update(wend_clip=nclip, wend_skip=n - 1)
+    else:
+        th0, src = pfu.prior_sample(ents, qs, sp.tf_wflat, flat, M, rng)
+        th, w, d = pfu.filter_from(th0, tr.tau, t, rng)
     mean = float(w @ th)
     idx = systematic(w, M, rng.random())
-    h.learner = RecalledLearner.from_fused(cks, [int(a) for a in ents], [float(v) for v in qs],
+    de, dq = (ents, qs) if dsel is None else dsel
+    h.learner = RecalledLearner.from_fused(cks, [int(a) for a in de], [float(v) for v in dq],
                                            torch.tensor(th[idx], dtype=torch.float64), cal.cfg.pf, emu, kw, **fresh)
     pg = None
     if (sp.tf_q, sp.tf_h) in tr.fusers:
         s0 = time.time()
-        pg = tr.fusers[(sp.tf_q, sp.tf_h)].posterior(tr.tau, t, ents, qs, flat_only=flat, w_flat=sp.tf_wflat)
+        fu = tr.fusers[(sp.tf_q, sp.tf_h)]
+        if wend:
+            from .theta_fuse import _norm
+            prior = (1.0 - sp.tf_wflat) * sum(float(v) * fu.smo[int(b)] for b, v in zip(pe, qs)) + sp.tf_wflat * fu.flat
+            pg = _norm(prior * fu.lik[t])
+        else:
+            pg = fu.posterior(tr.tau, t, ents, qs, flat_only=flat, w_flat=sp.tf_wflat)
         tr.pf_seconds[sp.name]["diag"] += time.time() - s0
     h.tf_p = dict(rep="particle", mean=mean, pg=pg, jump=None, th=th, w=w)    # th, w: the filtered posterior
     h.retrieval_rows[-1]["tf_err"] = float(abs(mean - tr.th_star[t]))

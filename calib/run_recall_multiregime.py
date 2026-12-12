@@ -29,6 +29,13 @@ profiles p2tf* add the heads ":e0.45:tfp[:M1]" and ":e0.45:tfpflat[:M1]" (HeadSp
 calib/recall/theta_fuse_pf.py) after the official ones, and the job writes pfdiag/<job>.csv.gz (diagnostics rows);
 tuned["tf"]["tags"] keeps only the listed official head pairs ("", ":tf", ":tfflat").
 
+Version v4o (retrieval diagnostics of the particle fused head; its oracle heads are diagnostic oracles that read the
+simulation's true regime quantities, calib/recall/oracle.py; docs/notes/recall_versions.md):
+
+    python -m calib.run_recall_multiregime --profile p4oS6 --workers 6        # also p4oS, p4oH, p4oHn
+    python -m calib.recall.summarize_v4o --cells S6=figs/recall/s02/v4o/S6 S=figs/recall/s02/v4o/S \
+        H=figs/recall/s02/v4o/H Hn=figs/recall/s02/v4o/Hn --out figs/recall/s02/v4o/summary
+
 Each job = one stream (seed, phase mode, design) x one local learner (repository method) x
 one tau source, with a list of SR heads sharing that local learner and its archive.
 Raw per-forecast rows go to figs/recall/<profile>/raw/<job>.csv.gz, retrieval diagnostics
@@ -166,6 +173,8 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
         return H
     if profile in P4_PROFILES:
         return heads_v4(profile, base, tuned, local)
+    if profile in P4O_PROFILES:
+        return heads_v4o(profile, base, tuned, local)
     if profile == "p2t":
         # theta pilot: strict threshold; borrow both (the method so far), delta only (theta = local particle filter),
         # fused theta with history (":tf") and its control with a flat prior (":tfflat"); hard decision and M1
@@ -458,6 +467,72 @@ def heads_v4(profile: str, base: str, tuned: Dict, local: str):
     return H
 
 
+# ---------------------------------------------------------------------------------------------------- version v4o
+# Version v4o (docs/notes/recall_versions.md): retrieval diagnostics of the particle fused head (calib/recall/oracle.py).
+# Profiles p4o<cell>, with the cells of the v4 profiles of the same name (P4_CELLS); every job with the oracle
+# diagnostics columns (PassConfig.oracle_diag).  Default output folder figs/recall/s02/v4o/<cell>, default tuned file
+# figs/recall/s02/v4o/tuned_v4o.json, default seeds P4_SEEDS.
+P4O_CELLS = ("S6", "S", "H", "Hn")
+P4O_PROFILES = {"p4o" + c: c for c in P4O_CELLS}
+P4O_OUT = "figs/recall/s02/v4o"
+P4O_TUNED = "figs/recall/s02/v4o/tuned_v4o.json"
+# head groups of a v4o job (tuned["tf"]["v4o"]["groups"] selects; all by default):
+#   base    :off, :e0.45:tfp[:M1] (the method: response retrieval; the reference), :e0.45:tfpflat[:M1] (flat theta prior)
+#   oracle  DIAGNOSTIC ORACLES (their retrieval reads the true regime quantities):  :e0.45:tfp:oth[:M1] (theta prior from
+#           the true-theta retrieval), :e0.45:tfp:odl[:M1] (discrepancy from the true-discrepancy retrieval),
+#           :e0.45:tfp:oth:odl[:M1] (both), :e0.45:tfp:oth:top1[:M1], :e0.45:tfp:odl:top1[:M1] (the nearest entrance alone)
+#   ctrl    controls without truth: :e0.45:tfp:rnd[:M1] (theta prior from k_t entrances drawn at random), :e0.45:tfp:hall[:M1]
+#           (theta prior from all candidate entrances), :e0.45:tfp:wend[:M1] (window-end prior)
+P4O_GROUPS = ("base", "oracle", "ctrl")
+
+
+def heads_v4o(profile: str, base: str, tuned: Dict, local: str):
+    """Heads of a v4o job (see P4O_GROUPS).  The base heads are those of the v4 job of the same cell on the same random
+    positions (:tfp 60/61, :tfpflat 62/63), so they reproduce its numbers.  Common random numbers: every oracle and
+    control head uses the positions of the reference :e0.45:tfp (60/61); its search, decisions and M1 start weight are
+    the reference's (response rule), only the entrance sets of the theta prior / discrepancy (or, :wend, the prior's
+    batches) differ, and its draws stay in step with the reference's (the random selection of :rnd has a generator of
+    its own, driver: Head.sel_rng)."""
+    from calib.recall.driver import HeadSpec
+    if local.endswith(GATE):
+        base = base + GATE
+    mk = dict(mix="M1", alpha=tuned.get("alpha", 0.05), pi_start=tuned.get("pi_start", "half"))
+    alt = [a for a in tuned.get("alt", []) if a["name"] == "e0.45"][0]
+    ks = dict(eps=alt["eps"], beta=alt["beta"], m=alt["m"])
+    tf = tuned["tf"]
+    tk = dict(tf_q=float(tf["q"]), tf_h=float(tf["h"]), tf_wflat=float(tf["wflat"]), tf_fc=str(tf.get("fc", "post")))
+    if tk["tf_fc"] != "pred":
+        raise ValueError("v4o profiles: tuned['tf']['fc'] must be 'pred'")
+    pf = tf.get("particle") if isinstance(tf.get("particle"), dict) else {}
+    kp = dict(tk, tf_rep="particle", tf_M=int(pf.get("M", 0)))
+    r0 = int(pf.get("rng_index", 60))
+    groups = tuple((tf.get("v4o") or {}).get("groups", P4O_GROUPS))
+    bad = [g for g in groups if g not in P4O_GROUPS]
+    if bad:
+        raise ValueError(f"tuned['tf']['v4o']['groups']: unknown {bad}")
+    H = [HeadSpec(f"{base}:off", disabled=True)]
+
+    def pair(name, ri, **kw):
+        H.append(HeadSpec(name, rng_index=ri, **kw))
+        H.append(HeadSpec(f"{name}:M1", rng_index=ri + 1, **kw, **mk))
+    ref = f"{base}:e0.45:tfp"
+    hk = dict(th_fuse="hist", **kp, **ks)
+    if "base" in groups:
+        pair(ref, r0, **hk)
+        pair(f"{base}:e0.45:tfpflat", r0 + 2, th_fuse="flat", **kp, **ks)
+    if "oracle" in groups:
+        pair(f"{ref}:oth", r0, oracle=True, ret_theta="otheta", **hk)
+        pair(f"{ref}:odl", r0, oracle=True, ret_delta="odelta", **hk)
+        pair(f"{ref}:oth:odl", r0, oracle=True, ret_theta="otheta", ret_delta="odelta", **hk)
+        pair(f"{ref}:oth:top1", r0, oracle=True, ret_theta="otheta", ret_sel="top1", **hk)
+        pair(f"{ref}:odl:top1", r0, oracle=True, ret_delta="odelta", ret_sel="top1", **hk)
+    if "ctrl" in groups:
+        pair(f"{ref}:rnd", r0, ret_theta="random", **hk)
+        pair(f"{ref}:hall", r0, ret_theta="all", **hk)
+        pair(f"{ref}:wend", r0, tf_prior="end", **hk)
+    return H
+
+
 def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
     jobs = []
     def add(seed, phase, design, sig, tau_src, local, heads, delay=0, rho_s=0.25, K=10, nseg=80, **extra):
@@ -548,6 +623,20 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
         design, g, bs, rec = P4_CELLS[P4_PROFILES[profile]]
         sig = tuned.get("sigma_eps", 0.05)
         ex = dict(version="v4", theta_ci=True, seg_diag=True)
+        if bs:
+            ex["sbs"] = bs
+        if rec is not None:
+            ex["recur"] = rec
+        for seed in (seeds_override or P4_SEEDS):
+            for phase in ("reset", "random"):
+                for ts in ("oracle", "wcusum", "bocpd"):
+                    add(seed, phase, design, sig, ts, PS_LOCAL[ts] + g, True, intervals=True, **ex)
+    elif profile in P4O_PROFILES:
+        # version v4o (retrieval diagnostics): the jobs of the v4 profile of the same cell, with the oracle diagnostics
+        # columns (oracle_diag)
+        design, g, bs, rec = P4_CELLS[P4O_PROFILES[profile]]
+        sig = tuned.get("sigma_eps", 0.05)
+        ex = dict(version="v4o", theta_ci=True, seg_diag=True, oracle_diag=True)
         if bs:
             ex["sbs"] = bs
         if rec is not None:
@@ -754,7 +843,8 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
             tau_src = j["tau_source"] if j["delay"] == 0 else f"delayed{j['delay']}"
             pc = PassConfig(local_method=j["local"], sigma_eps=j["sigma_eps"], tau_source=tau_src, delay=j["delay"],
                             share_learners=bool(j.get("share_learners", True)), intervals=bool(j.get("intervals", False)),
-                            theta_ci=bool(j.get("theta_ci", False)), seg_diag=bool(j.get("seg_diag", False)))
+                            theta_ci=bool(j.get("theta_ci", False)), seg_diag=bool(j.get("seg_diag", False)),
+                            oracle_diag=bool(j.get("oracle_diag", False)))
             rows, retr, labs, meta = run_pass(st, pc, heads, seed=j["seed"])
         finally:
             sys.stdout = old
@@ -816,7 +906,8 @@ _LATER_HEAD_FIELDS = [dict(cont="R1", spawn="label", k_e=3, ctrl="none"),      #
                       dict(th_fuse="none", tf_q=0.02, tf_wflat=0.1),
                       dict(tf_h=0.1), dict(tf_fc="post"),          # theta pilot: fused theta
                       dict(tf_rep="grid", tf_M=0, tf_pseed=0),     # particle side experiment
-                      dict(dist="grid", qw="softmax", tf_delta="borrow", tf_on="match")]   # v4: Phase 1 diagnostics
+                      dict(dist="grid", qw="softmax", tf_delta="borrow", tf_on="match"),   # v4: Phase 1 diagnostics
+                      dict(oracle=False, ret_theta="resp", ret_delta="resp", ret_sel="match", tf_prior="start")]   # v4o
 
 
 def _head_sig(h) -> Dict:
@@ -876,8 +967,11 @@ def main(argv=None):
         os.environ.setdefault(k, "1")
     if a.profile in P4_PROFILES and not a.tuned:
         a.tuned = P4_TUNED                        # v4 profiles: the v4 tuned file unless another is given
+    if a.profile in P4O_PROFILES and not a.tuned:
+        a.tuned = P4O_TUNED                       # v4o profiles: the v4o tuned file unless another is given
     tuned = json.loads(Path(a.tuned).read_text()) if a.tuned else {}
-    out_dir = a.out_dir or (f"{P4_OUT}/{P4_PROFILES[a.profile]}" if a.profile in P4_PROFILES else f"figs/recall/{a.profile}")
+    out_dir = a.out_dir or (f"{P4_OUT}/{P4_PROFILES[a.profile]}" if a.profile in P4_PROFILES else
+                            f"{P4O_OUT}/{P4O_PROFILES[a.profile]}" if a.profile in P4O_PROFILES else f"figs/recall/{a.profile}")
     jobs = build_jobs(a.profile, tuned, a.seeds)
     for j in jobs:
         j["fast_fit"] = not a.no_fast_fit
