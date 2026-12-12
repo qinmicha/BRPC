@@ -1,0 +1,12 @@
+S6|--design S --batch_size 6
+Hg|--design H --gate on
+Hn|--design H --gate off
+lam0_Hg|--design H --gate on --cfg lam=0.0
+lam0_S6|--design S --batch_size 6 --cfg lam=0.0
+lam50_S6|--design S --batch_size 6 --cfg lam=0.5
+sep50_S6|--design S --batch_size 6 --cfg min_sep=0.5
+sepnc_S6|--design S --batch_size 6 --cfg n_confusable=0 min_sep=0.46
+sepnc_Hg|--design H --gate on --cfg n_confusable=0 min_sep=0.46
+wide_S6|--design S --batch_size 6 --cfg b0_lo=3.5 b0_hi=11.5
+wide_Hg|--design H --gate on --cfg b0_lo=3.5 b0_hi=11.5
+c75_Hn|--design H --gate off --cfg partial_width=0.75

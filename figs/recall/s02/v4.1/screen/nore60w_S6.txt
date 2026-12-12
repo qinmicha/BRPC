@@ -1,0 +1,42 @@
+quick theta screen: figs/recall/s02/v4o/tuned_v4o.json (e0.45: eps=0.45, beta=1.0, m=6; q=0.05, h=0.02, w_flat=0.02), seeds [1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009], phases ['reset', 'random'], MRConfig {'design': 'S', 'batch_size': 6, 'no_reuse': 0.6, 'n_segments': 10, 'b0_lo': 3.5, 'b0_hi': 11.5}
+seed=1000 phase=reset design=S gate=off M=1024: T=122, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.185), 17.6 s
+seed=1000 phase=random design=S gate=off M=1024: T=122, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.111), 16.0 s
+seed=1001 phase=reset design=S gate=off M=1024: T=148, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.148), 14.2 s
+seed=1001 phase=random design=S gate=off M=1024: T=148, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.222), 15.4 s
+seed=1002 phase=reset design=S gate=off M=1024: T=118, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.259), 12.6 s
+seed=1002 phase=random design=S gate=off M=1024: T=118, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.037), 11.2 s
+seed=1003 phase=reset design=S gate=off M=1024: T=149, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.148), 12.8 s
+seed=1003 phase=random design=S gate=off M=1024: T=149, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.111), 11.6 s
+seed=1004 phase=reset design=S gate=off M=1024: T=136, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.370), 9.3 s
+seed=1004 phase=random design=S gate=off M=1024: T=136, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.148), 9.4 s
+seed=1005 phase=reset design=S gate=off M=1024: T=136, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.222), 9.1 s
+seed=1005 phase=random design=S gate=off M=1024: T=136, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.148), 8.7 s
+seed=1006 phase=reset design=S gate=off M=1024: T=134, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.185), 9.6 s
+seed=1006 phase=random design=S gate=off M=1024: T=134, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.148), 9.1 s
+seed=1007 phase=reset design=S gate=off M=1024: T=133, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.259), 8.5 s
+seed=1007 phase=random design=S gate=off M=1024: T=133, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.222), 9.0 s
+seed=1008 phase=reset design=S gate=off M=1024: T=152, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.296), 9.3 s
+seed=1008 phase=random design=S gate=off M=1024: T=152, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.185), 9.5 s
+seed=1009 phase=reset design=S gate=off M=1024: T=136, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.111), 8.5 s
+seed=1009 phase=random design=S gate=off M=1024: T=136, 10 segments, revisit queries 0 (grid match -), first-visit queries 27 (grid match 0.074), 8.3 s
+
+revisits (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]: 0 queries, 0 without a theta update yet; grid rule match rate     -
+
+first visits (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]: 540 queries, 0 without a theta update yet; grid rule match rate 0.180
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.180    2.8  0.0961       -  0.0961  0.1246  0.000  0.00   0.0000 [+0.0000, +0.0000]   0.0069 [+0.0020, +0.0117]
+  top1                 grid    0.180    1.0  0.0972       -  0.0972  0.1246  0.000  0.00  -0.0002 [-0.0008, +0.0004]   0.0067 [+0.0020, +0.0114]
+  random-k             grid    0.180    2.8  0.1942       -  0.1942  0.5414  0.000  0.00  -0.0191 [-0.0309, -0.0073]  -0.0122 [-0.0212, -0.0033]
+  random-1             grid    0.180    1.0  0.2333       -  0.2333  0.5869  0.000  0.00  -0.0250 [-0.0395, -0.0105]  -0.0181 [-0.0301, -0.0061]
+  all                  grid    0.180   58.4  0.1341       -  0.1341  0.5671  0.000  0.00  -0.0069 [-0.0117, -0.0020]   0.0000 [+0.0000, +0.0000]
+  all-always           always  1.000   43.1  0.1433       -  0.1433  0.6400  0.000  0.00  -0.0400 [-0.0682, -0.0118]  -0.0331 [-0.0592, -0.0070]
+  oracle-k      oracle grid    0.180    2.8  0.0896       -  0.0896  0.0948  0.000  0.00   0.0011 [-0.0009, +0.0031]   0.0079 [+0.0030, +0.0129]
+  ind-all              grid    0.180   90.6  0.1156       -  0.1156  0.5825      -     -  -0.0041 [-0.0114, +0.0033]   0.0028 [-0.0053, +0.0109]
+  flat                 grid    0.180      -  0.2083       -  0.2083       -      -     -  -0.0202 [-0.0386, -0.0018]  -0.0133 [-0.0292, +0.0026]
+  flat-informed        grid    0.180      -  0.0824       -  0.0824       -      -     -   0.0013 [-0.0078, +0.0105]   0.0082 [-0.0026, +0.0190]
+  obs                  obs     0.180    2.8  0.0961       -  0.0961  0.1246  0.000  0.00   0.0000 [+0.0000, +0.0000]   0.0069 [+0.0020, +0.0117]
+  flat-informed: mean range width 1.555, share of queries with theta* inside 0.781
+
+  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.
+
+wrote C:/Users/qin79/Desktop/Online_Bayesian_Experiment/BRPC/figs/recall/s02/v4.1/screen/nore60w_S6.json

@@ -1,0 +1,19 @@
+# Version v4.1a (controls that replace more than the theta prior's source; no head reads the truth)
+
+Runs: S6: figs\recall\s02\v4.1\a\S6 (profile p41aS6, version v4.1a, code 6e359f2, 18 of 18 jobs); H: figs\recall\s02\v4.1\a\H (profile p41aH, version v4.1a, code 6e359f2, 18 of 18 jobs).
+Seeds: 10, 11, 12 (mean [95% t interval over the seeds]).
+Seeds per cell: S6: 10, 11, 12; H: 10, 11, 12.  Pooled lines: the seeds of every cell, 10, 11, 12.
+Discrepancy cap (dl_cap) of hall2 / hallA: hall2: 32, hall2:M1: 32, hallA: 32, hallA:M1: 32 (0 = every candidate; n = a uniform random subset of n candidates when there are more).
+
+Every job of every folder is finished, of version v4.1a with oracle_diag, every job of a cell has the same heads, its raw rows cover every head and the local learner at every batch, and every stream has the columns the tables read.
+
+Heads in each cell: S6: PS, flat, flat:M1, hall, hall2, hall2:M1, hall:M1, hallA, hallA:M1, loc, loc:M1, off, ref, ref:M1, rnd, rnd2, rnd2:M1, rnd:M1, top1th, top1th:M1; H: PS, flat, flat:M1, hall, hall2, hall2:M1, hall:M1, hallA, hallA:M1, loc, loc:M1, off, ref, ref:M1, rnd, rnd2, rnd2:M1, rnd:M1, top1th, top1th:M1.
+
+Heads are named from their HeadSpec fields in the meta files, never from their names: PS the restart baseline of the cell (the local learner); off the disabled head; ref particle fused head, theta prior and discrepancy from the response retrieval (":e0.45:tfp", the method); flat flat theta prior, discrepancy from the response retrieval (":e0.45:tfpflat"); rnd v4o theta-only control: theta prior from k_t candidates drawn at random, discrepancy from the response set; hall v4o theta-only control: theta prior from all candidates, discrepancy from the response set; loc improved local (":tfploc": flat theta prior, fresh discrepancy, at every batch; nothing from history); rnd2 theta prior AND discrepancy from the same k_t random candidates (the entrances of rnd), equal weights; hall2 theta prior from all candidates, discrepancy from all candidates (at most dl_cap of them, a uniform random subset; the cap is printed in the header), equal weights; hallA as hall2 at every search step with candidates: no response distance anywhere (its sets in the order of the entrance index; M1 start weight 1/2); top1th theta prior from the response-nearest entrance alone (weight 1), discrepancy from the response set; ":M1" mixture with the local learner (else hard decision). rnd2, hall2 and top1th search as ref (same trigger, k_t and M1 start weight) on ref's random positions (common random numbers); hallA recalls also where ref does not and draws on random positions of its own (independent). The theta of a hard particle head never reads its discrepancy: rnd2 has rnd's theta and hall2 hall's theta in every row (checked), so rnd2 - rnd and hall2 - hall are 0 in theta for the hard heads and show the discrepancy source in the forecast metrics.
+
+## Runtime per stream (seconds, mean over the streams of the cell that the tables use): wall, local learner, and per head head_step + head_forecast
+
+| cell | streams | wall | local | off | ref | ref:M1 | flat | flat:M1 | rnd | rnd:M1 | hall | hall:M1 | loc | loc:M1 | rnd2 | rnd2:M1 | hall2 | hall2:M1 | hallA | hallA:M1 | top1th | top1th:M1 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| S6 | 18 | 341 | 11 | 0.1 | 35.3 | 1.1 | 31.4 | 1.1 | 31.9 | 1.1 | 36.0 | 1.1 | 4.5 | 1.2 | 34.6 | 1.1 | 44.7 | 1.1 | 46.7 | 1.2 | 31.6 | 1.1 |
+| H | 18 | 429 | 18 | 0.2 | 39.3 | 1.3 | 31.6 | 1.2 | 32.1 | 1.2 | 37.4 | 1.2 | 10.5 | 1.4 | 34.1 | 1.2 | 58.8 | 1.3 | 66.2 | 1.6 | 32.5 | 1.3 |

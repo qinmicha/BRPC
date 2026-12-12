@@ -1,0 +1,62 @@
+quick theta screen: figs/recall/s02/v4o/tuned_v4o.json (e0.45: eps=0.45, beta=1.0, m=6; q=0.05, h=0.02, w_flat=0.02), seeds [1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009], phases ['reset', 'random'], MRConfig {'design': 'H', 'partial_width': 0.75}
+sources: distance, top1, random-k, random-1, random-k-x, all, all-always, oracle-k, ind-all, flat, flat-informed, obs, obs-rank, grid-rank; obs sources: as listed (11116 of 22508 batches miss a quarter of [0, 1])
+seed=1000 phase=reset design=H gate=off M=1024: T=1133, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.630), 74.1 s
+seed=1000 phase=random design=H gate=off M=1024: T=1133, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), 70.0 s
+seed=1001 phase=reset design=H gate=off M=1024: T=1108, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.630), 71.8 s
+seed=1001 phase=random design=H gate=off M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.556), 67.4 s
+seed=1002 phase=reset design=H gate=off M=1024: T=1197, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.704), 66.5 s
+seed=1002 phase=random design=H gate=off M=1024: T=1197, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.778), 75.7 s
+seed=1003 phase=reset design=H gate=off M=1024: T=1111, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.815), 102.9 s
+seed=1003 phase=random design=H gate=off M=1024: T=1111, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.889), 91.7 s
+seed=1004 phase=reset design=H gate=off M=1024: T=1087, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.704), 91.9 s
+seed=1004 phase=random design=H gate=off M=1024: T=1087, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.704), 90.7 s
+seed=1005 phase=reset design=H gate=off M=1024: T=1113, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.630), 89.1 s
+seed=1005 phase=random design=H gate=off M=1024: T=1113, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.630), 90.9 s
+seed=1006 phase=reset design=H gate=off M=1024: T=1165, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.519), 96.3 s
+seed=1006 phase=random design=H gate=off M=1024: T=1165, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.778), 94.0 s
+seed=1007 phase=reset design=H gate=off M=1024: T=1106, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.704), 99.8 s
+seed=1007 phase=random design=H gate=off M=1024: T=1106, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.778), 96.8 s
+seed=1008 phase=reset design=H gate=off M=1024: T=1112, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.630), 101.8 s
+seed=1008 phase=random design=H gate=off M=1024: T=1112, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.815), 98.5 s
+seed=1009 phase=reset design=H gate=off M=1024: T=1122, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.630), 89.2 s
+seed=1009 phase=random design=H gate=off M=1024: T=1122, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.630), 43.8 s
+
+wrote figs/recall/s02/v4.1/screen10/c75_Hn.json
+
+revisits (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]: 4200 queries, 0 without a theta update yet; grid rule match rate 1.000
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    1.000   29.2  0.0386       -  0.0386  0.0353  0.640  0.99   0.0000 [+0.0000, +0.0000]   0.0055 [+0.0038, +0.0073]
+  top1                 grid    1.000    1.0  0.0384       -  0.0384  0.0196  0.829  0.83   0.0002 [-0.0023, +0.0027]   0.0057 [+0.0024, +0.0091]
+  random-k             grid    1.000   29.2  0.0457       -  0.0457  0.2826  0.112  0.89  -0.0071 [-0.0092, -0.0051]  -0.0016 [-0.0024, -0.0008]
+  random-1             grid    1.000    1.0  0.0715       -  0.0715  0.2836  0.111  0.11  -0.0329 [-0.0417, -0.0241]  -0.0274 [-0.0363, -0.0185]
+  random-k-x    oracle grid    1.000   29.2  0.0535       -  0.0535  0.3179  0.000  0.00  -0.0149 [-0.0192, -0.0106]  -0.0094 [-0.0123, -0.0065]
+  all                  grid    1.000  400.9  0.0441       -  0.0441  0.2827  0.113  1.00  -0.0055 [-0.0073, -0.0038]   0.0000 [+0.0000, +0.0000]
+  all-always           always  1.000  400.7  0.0441       -  0.0441  0.2827  0.113  1.00  -0.0055 [-0.0073, -0.0038]   0.0000 [-0.0000, +0.0000]
+  oracle-k      oracle grid    1.000   29.2  0.0356       -  0.0356  0.0159  0.721  0.99   0.0030 [+0.0015, +0.0045]   0.0085 [+0.0058, +0.0113]
+  ind-all              grid    1.000  712.9  0.0509       -  0.0509  0.3259      -     -  -0.0123 [-0.0177, -0.0069]  -0.0067 [-0.0116, -0.0019]
+  flat                 grid    1.000      -  0.0711       -  0.0711       -      -     -  -0.0325 [-0.0464, -0.0187]  -0.0270 [-0.0412, -0.0128]
+  flat-informed        grid    1.000      -  0.0492       -  0.0492       -      -     -  -0.0106 [-0.0180, -0.0031]  -0.0050 [-0.0129, +0.0029]
+  obs                  obs     1.000   29.8  0.0370       -  0.0370  0.0315  0.682  1.00   0.0016 [+0.0011, +0.0020]   0.0071 [+0.0051, +0.0091]
+  obs-rank             grid    1.000   29.2  0.0368       -  0.0368  0.0308  0.689  1.00   0.0018 [+0.0012, +0.0023]   0.0073 [+0.0052, +0.0094]
+  grid-rank            obs     1.000   29.8  0.0385       -  0.0385  0.0362  0.635  1.00   0.0001 [-0.0001, +0.0003]   0.0056 [+0.0039, +0.0074]
+  flat-informed: mean range width 1.362, share of queries with theta* inside 0.989
+
+first visits (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]: 540 queries, 0 without a theta update yet; grid rule match rate 0.687
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.687   12.9  0.0619       -  0.0619  0.0850  0.000  0.00   0.0000 [+0.0000, +0.0000]   0.0031 [+0.0002, +0.0060]
+  top1                 grid    0.687    1.0  0.0590       -  0.0590  0.0730  0.000  0.00   0.0021 [-0.0013, +0.0055]   0.0052 [+0.0000, +0.0103]
+  random-k             grid    0.687   12.9  0.0741       -  0.0741  0.2779  0.000  0.00  -0.0083 [-0.0134, -0.0032]  -0.0052 [-0.0110, +0.0005]
+  random-1             grid    0.687    1.0  0.0968       -  0.0968  0.2973  0.000  0.00  -0.0243 [-0.0351, -0.0134]  -0.0212 [-0.0307, -0.0117]
+  random-k-x    oracle grid    0.687   12.9  0.0686       -  0.0686  0.2778  0.000  0.00  -0.0047 [-0.0087, -0.0007]  -0.0017 [-0.0047, +0.0014]
+  all                  grid    0.687   98.5  0.0661       -  0.0661  0.2828  0.000  0.00  -0.0031 [-0.0060, -0.0002]   0.0000 [+0.0000, +0.0000]
+  all-always           always  1.000   77.9  0.0850       -  0.0850  0.3229  0.000  0.00  -0.0072 [-0.0215, +0.0072]  -0.0041 [-0.0177, +0.0096]
+  oracle-k      oracle grid    0.687   12.9  0.0607       -  0.0607  0.0663  0.000  0.00   0.0004 [-0.0076, +0.0083]   0.0034 [-0.0028, +0.0097]
+  ind-all              grid    0.687  712.9  0.0620       -  0.0620  0.3184      -     -  -0.0004 [-0.0043, +0.0035]   0.0027 [-0.0004, +0.0058]
+  flat                 grid    0.687      -  0.0946       -  0.0946       -      -     -  -0.0220 [-0.0331, -0.0109]  -0.0189 [-0.0312, -0.0066]
+  flat-informed        grid    0.687      -  0.0596       -  0.0596       -      -     -   0.0014 [-0.0019, +0.0048]   0.0045 [+0.0009, +0.0082]
+  obs                  obs     0.717   15.0  0.0651       -  0.0651  0.0882  0.000  0.00   0.0041 [-0.0008, +0.0090]   0.0072 [+0.0034, +0.0109]
+  obs-rank             grid    0.687   12.9  0.0603       -  0.0603  0.0827  0.000  0.00   0.0010 [-0.0002, +0.0023]   0.0041 [+0.0010, +0.0073]
+  grid-rank            obs     0.717   15.0  0.0686       -  0.0686  0.0924  0.000  0.00   0.0013 [-0.0082, +0.0109]   0.0044 [-0.0045, +0.0133]
+  flat-informed: mean range width 0.969, share of queries with theta* inside 0.884
+
+  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.
