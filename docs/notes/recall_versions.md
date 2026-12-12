@@ -165,3 +165,24 @@ seeds 1000-1009; settings tuned on validation seeds only (figs/recall/s02/v3/tun
 - Not comparable / not readable elsewhere: summarize_v4 does not read v4o folders (the oracle heads would get the
   label "both"); the v4o base heads equal the p4 heads of the same job, so v4o and v4 folders of a cell agree on those
   heads only.
+
+## Results on record (2026-12-12)
+
+Summary tables are committed; the per-stream raw files stay local (about 3 GB). theta_err = |E[theta | batches up
+to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
+
+- v3p (code f07f782, seeds 0-29, cells S6, S10, S, H+gate, Hn): figs/recall/s02/v3p/summary (overview.md first),
+  summary/gate_pf (prior-only split of the gated cell), summary_yxc (cyclic sudden variant, seeds 0-4, code 49547fa).
+  Particle fused - grid fused, pooled: -0.003 [-0.004, -0.002], almost all from Hn (-0.015); particle fused - PS,
+  pooled: -0.051 [-0.057, -0.044]. The heads shared with the grid run v3 are identical row by row.
+- v4 (code 49547fa, seeds 10-14, ten cells): figs/recall/s02/v4/summary (series.md first). Improved local - fused:
+  S6 +0.031 [+0.016, +0.046], S -0.003 [-0.011, +0.005], H+gate +0.037 [+0.025, +0.049], Hn -0.002 [-0.008, +0.003].
+  Observed-input distance - grid distance: H+gate -0.004 [-0.008, -0.001], Hn -0.009 [-0.013, -0.005]. Uniform
+  weights = softmax weights in theta_err (0.000); top 1 equal in theta_err, worse in rmse_f (+0.013 to +0.024). 0%
+  recurrence: fused - PS -0.087 (S6r0), -0.045 (Hr0); 92% of the new regimes there have an earlier regime within
+  the threshold, so this is not a no-information control. Coverage of the 90% theta interval: 0.96-0.99 in all
+  cells except Hn (0.73, the same for PS).
+- v4o (code 466af41, seeds 10-14, cells S6, S, H+gate, Hn): figs/recall/s02/v4o/summary (decision.md first). Pooled:
+  response - flat prior -0.023 [-0.028, -0.017]; random entrances - flat prior -0.017 [-0.023, -0.012]; random -
+  response +0.006 [+0.004, +0.007] (H+gate +0.018 [+0.014, +0.022]); oracle theta - response -0.003 [-0.004, -0.002];
+  oracle discrepancy - response in rmse_f -0.007 [-0.008, -0.006]; window-end prior - response +0.002 [+0.001, +0.002].
