@@ -17,8 +17,12 @@ docs/notes/recall_versions.md, workdoc section "v4.1a").
    - common random numbers: rnd2, hall2, top1th end in ref's generator states; hard rnd2 theta = rnd theta, hard hall2
      theta = hall theta, hard top1th theta = the theta of a qw="top1" head (v4) in every row; M1 start weights (ref's rule;
      1/2 for hallA); k_t = ref's at every search step;
+   - hallA reads no response distance: its sets in the order of the entrance index, and every hallA output unchanged
+     when the window distances of every search are reversed over the candidates or multiplied by 100 (hall2 and ref
+     change);
 3. summarize_v41a on synthetic folders with 1 seed and with 3 seeds (levels, differences per tau source and pooled,
-   answers, checks, escaped markdown, single-seed marking), and its refusals (missing file, another version).
+   answers, checks, escaped markdown, single-seed marking), and its refusals (missing file, another version, raw rows
+   that miss a head or batches of the meta file, cells without a common seed, a hallA written before the fix).
 """
 from __future__ import annotations
 
@@ -52,12 +56,20 @@ def test_options_and_runner():
            dict(ret_theta="all", ret_delta="same", dl_cap=8.0), dict(ret_theta="all", ret_on="cand"),
            dict(ret_theta="random", ret_delta="same", ret_on="cand"), dict(ret_theta="all", ret_delta="same", ret_on="cand", **MK),
            dict(ret_theta="all", ret_delta="same", ret_on="x"), dict(ret_on="cand"), dict(dl_cap=4),
-           dict(ret_theta="top1", ret_sel="top1"), dict(ret_theta="top1", tf_prior="end")]
+           dict(ret_theta="top1", ret_sel="top1"), dict(ret_theta="top1", tf_prior="end"),
+           dict(dl_cap=0.5), dict(dl_cap=0.0), dict(dl_cap=True), dict(dl_cap="1"), dict(dl_cap=-1),
+           dict(ret_theta="all", ret_delta="same", dl_cap=32.0)]          # dl_cap: a non-negative int (0.5 is not 0)
     for kw in ok:
         validate_v4o(HeadSpec("h", **dict(TK, **kw)))
     for kw in bad:
         try:
             validate_v4o(HeadSpec("h", **dict(TK, **kw)))
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {kw}")
+    for kw in (dict(dl_cap=0.5), dict(dl_cap=False)):
+        try:
+            validate_v4o(HeadSpec("x", **kw))                       # a head without any other option
         except ValueError:
             continue
         raise AssertionError(f"accepted {kw}")
@@ -104,11 +116,16 @@ def test_options_and_runner():
                     da, db = asdict(h), asdict(refs[h.mix])
                     for k in ("name", "ret_theta", "ret_delta", "ret_on", "dl_cap", "pi_start"):
                         da.pop(k), db.pop(k)
-                    assert da == db, h.name                       # the reference's settings and random positions
+                    if ":hallA" in h.name:                        # hallA: random positions of its own (64 / 65)
+                        assert da.pop("rng_index") == db.pop("rng_index") + R.P41A_HALLA_RI, h.name
+                    assert da == db, h.name                       # the reference's settings (and random positions)
                     want_ps = "half" if (":hallA" in h.name or h.mix == "M0") else refs["M1"].pi_start
                     assert h.pi_start == want_ps, h.name
                     keys.setdefault(retrieval_key(h), []).append(h.mix)
             assert len(keys) == 4 and all(sorted(v) == ["M0", "M1"] for v in keys.values())
+            ra = sorted(h.rng_index for h in HA if ":hallA" in h.name)
+            assert ra == [refs["M0"].rng_index + 4, refs["M0"].rng_index + 5] == [64, 65], ra
+            assert not set(ra) & {h.rng_index for h in HA if ":hallA" not in h.name}
         JO, JA = R.build_jobs("p4o" + c, TUNED), R.build_jobs("p41a" + c, TUNED)
         assert [R.job_key(j) for j in JO] == [R.job_key(j) for j in JA]
         for a, b in zip(JO, JA):
@@ -136,9 +153,9 @@ def _new_heads():
     H, pair, tk = _base_heads()
     pair("rnd2", 60, ret_theta="random", ret_delta="same", **tk)
     pair("hall2", 60, ret_theta="all", ret_delta="same", dl_cap=CAP, **tk)
-    H.append(HeadSpec("hallA", rng_index=60, ret_theta="all", ret_delta="same", dl_cap=CAP, ret_on="cand", **tk))
-    H.append(HeadSpec("hallA:M1", rng_index=61, ret_theta="all", ret_delta="same", dl_cap=CAP, ret_on="cand", **tk,
-                      **dict(MK, pi_start="half")))
+    H.append(HeadSpec("hallA", rng_index=64, ret_theta="all", ret_delta="same", dl_cap=CAP, ret_on="cand", **tk))
+    H.append(HeadSpec("hallA:M1", rng_index=65, ret_theta="all", ret_delta="same", dl_cap=CAP, ret_on="cand", **tk,
+                      **dict(MK, pi_start="half")))         # positions of its own, as in the runner
     pair("top1th", 60, ret_theta="top1", **tk)
     pair("qtop1", 60, qw="top1", **tk)                       # v4: top 1 for theta and discrepancy (theta check)
     return H
@@ -257,6 +274,9 @@ def test_sets_and_crn():
     for nm in ("hall2", "hallA"):
         nc = [len(x.cand) for _, x in by[nm].iterrows()]
         assert min(nc) <= CAP < max(nc), (nm, "both sides of the cap", sorted(set(nc)))
+    for t, x in by["hallA"].iterrows():                      # no response distance: the order of the entrance index
+        assert np.array_equal(x.th, np.sort(x.th)) and np.array_equal(x.dl, np.sort(x.dl)), t
+    assert any(not np.array_equal(x.th, np.sort(x.th)) for _, x in by["hall2"].iterrows())    # hall2: the response order
     out["capped_steps"] = n_sub
     h2 = _rows_of(q, "head", "hall2").set_index("t")
     m = h2.n_sel > 0
@@ -308,6 +328,67 @@ def test_sets_and_crn():
     rA, rR = _rows_of(r, "method", "hallA").set_index("t"), _rows_of(r, "method", "tfp").set_index("t")
     out["hallA_rows_ref_off"] = int(((rA.recall_on == 1) & (rR.recall_on != 1)).sum())
     assert out["hallA_rows_ref_off"] > 0 and not ((rA.recall_on != 1) & (rR.recall_on == 1)).any()
+    return out
+
+
+# response-rule columns of a retrieval row (the step's search and its evaluation; not a head's estimate)
+RESP_COLS = ("Qsize", "qmax", "auc", "top1_", "corr_label_w", "sel_", "n_sel", "th_sel", "o_th_same", "o_dl_same", "o_resp1",
+             "o_th1", "o_dl1", "o_ne_", "o_dth_", "o_ddl_")
+
+
+def _inv_heads():
+    from calib.recall.driver import HeadSpec
+    H, pair, tk = _heads(skip=("flat",))
+    pair("hall2", 60, ret_theta="all", ret_delta="same", dl_cap=CAP, **tk)
+    H.append(HeadSpec("hallA", rng_index=64, ret_theta="all", ret_delta="same", dl_cap=CAP, ret_on="cand", **tk))
+    H.append(HeadSpec("hallA:M1", rng_index=65, ret_theta="all", ret_delta="same", dl_cap=CAP, ret_on="cand", **tk,
+                      **dict(MK, pi_start="half")))
+    return H
+
+
+def _distances(kind: str):
+    """Patch of the window distance of every search (driver.pair_e): "rev" reverses the distances over the candidates
+    (a permutation), "far" multiplies them by 100 (no candidate within eps: the response rule retains none)."""
+    from calib.recall import driver as D
+
+    def patch():
+        orig = D.pair_e
+
+        def pe(sp, tr, mu, ia, ic):
+            E = np.asarray(orig(sp, tr, mu, ia, ic), float).reshape(-1, len(np.unique(ic)))   # candidates x offsets
+            return (E[::-1] if kind == "rev" else 100.0 * E).reshape(-1)
+        D.pair_e = pe
+        return lambda: setattr(D, "pair_e", orig)
+    return patch
+
+
+def test_cand_distance_invariance():
+    """hallA (ret_on="cand") reads no response distance: with the window distances of every search reversed over the
+    candidates, or multiplied by 100, every output of hallA and hallA:M1 is unchanged (raw rows but o_same, which compares
+    its sets with the response rule's; its retrieval rows but the response rule's columns; labels; particle
+    diagnostics), while hall2 (its sets in the response order) and ref change."""
+    base = _run("v41a_inv_base", _inv_heads(), True)
+    out = {}
+    for kind in ("rev", "far"):
+        x = _run(f"v41a_inv_{kind}", _inv_heads(), True, patch=_distances(kind))
+        for nm in ("hallA", "hallA:M1"):
+            a, b = _rows_of(base[0], "method", nm), _rows_of(x[0], "method", nm)
+            assert len(a) and (a.recall_on == 1).any() and _same(a, b, [c for c in base[0].columns if c != "o_same"]), (kind, nm)
+        qa, qb = _rows_of(base[1], "head", "hallA"), _rows_of(x[1], "head", "hallA")
+        assert len(qa) and len(qa) == len(qb) and qa.tf_err.notna().any(), kind
+        own = [c for c in qa.columns if not c.startswith(RESP_COLS)]
+        assert {"tf_err", "o_th_n", "o_dl_n", "o_th_dq", "o_dl_dq", "o_dl_dth"} <= set(own)
+        bad = [c for c in own if not _same(qa, qb, [c])]
+        assert not bad, (kind, bad)
+        if len(base[2]) and "head" in base[2].columns:
+            assert _same(_rows_of(base[2], "head", "hallA"), _rows_of(x[2], "head", "hallA"), base[2].columns), kind
+        pa = _rows_of(base[3], "head", "hallA")
+        assert len(pa) and _same(pa, _rows_of(x[3], "head", "hallA"), base[3].columns), kind
+        # the patch does change what reads the response distance
+        assert not _same(_rows_of(base[1], "head", "tfp"), _rows_of(x[1], "head", "tfp"), ["Qsize", "top1_Dtrue"]), kind
+        for nm in ("hall2", "tfp"):
+            assert not _same(_rows_of(base[0], "method", nm), _rows_of(x[0], "method", nm), ["theta_filt"]), (kind, nm)
+        out[f"hallA_rows_{kind}"] = int(len(qa))
     return out
 
 
@@ -381,7 +462,8 @@ def _write_cell(d: Path, seeds, version="v4.1a", T=40):
             pd.DataFrame(q).to_csv(d / "retr" / f"{key}.csv.gz", index=False)
             (d / "meta").mkdir(exist_ok=True)
             (d / "meta" / f"{key}.json").write_text(json.dumps(dict(
-                job=dict(version=version, oracle_diag=True, seed=seed, tau_source=ts), heads=[asdict(h) for h in H], wall=10.0,
+                job=dict(version=version, oracle_diag=True, seed=seed, tau_source=ts, local=R.PS_LOCAL[ts]),
+                heads=[asdict(h) for h in H], T=T + 1, wall=10.0,          # raw rows: batches t = 1..T (= 1..meta T - 1)
                 timing=dict(local=5.0), timing_heads={h.name: [0.1, 0.1] for h in H}), default=str))
     (d / "profile.json").write_text(json.dumps(dict(profile="p41aS6", job_keys=keys, launches=[])))
 
@@ -478,12 +560,72 @@ def test_summary():
             assert "version" in str(e)
         else:
             raise AssertionError("a v4o folder accepted")
+        # raw rows against the meta file: a head without rows, or a head with missing batches, stops the script;
+        # --allow_incomplete leaves that stream out of every table (listed under NOTES)
+        for nm, cut in (("Cov1", lambda df: df.method.str.endswith(":top1th")),
+                        ("Cov2", lambda df: df.method.str.endswith(":hallA") & df.t.isin([5, 6]))):
+            _write_cell(tmp / nm, (10, 11))
+            f = tmp / nm / "raw" / "s10_reset_S_x_oracle.csv.gz"
+            df = pd.read_csv(f)
+            df[~cut(df)].to_csv(f, index=False)
+            want = ":top1th: no row" if nm == "Cov1" else ":hallA: 38 of 40 batches"
+            try:
+                SA.main(["--cells", f"A={tmp / nm}", "--out", str(tmp / f"o_{nm}"), "--workers", "1"])
+            except SystemExit as e:
+                assert "do not cover" in str(e) and want in str(e), str(e)
+            else:
+                raise AssertionError(f"{nm}: raw rows without {want!r} accepted")
+            SA.main(["--cells", f"A={tmp / nm}", "--out", str(tmp / f"o_{nm}b"), "--workers", "1", "--allow_incomplete"])
+            assert want in (tmp / f"o_{nm}b" / "levels.md").read_text(encoding="utf-8")
+            keys = set(pd.read_csv(tmp / f"o_{nm}b" / "v41a_streams.csv.gz").key)
+            assert "s10_reset_S_x_oracle" not in keys and {"s10_reset_S_x_bocpd", "s11_reset_S_x_oracle"} <= keys, nm
+        # pooled lines need seeds common to every cell: none stops the script; --allow_incomplete says so on every line
+        _write_cell(tmp / "SA", (10,))
+        _write_cell(tmp / "SB", (11,))
+        try:
+            SA.main(["--cells", f"A={tmp / 'SA'}", f"B={tmp / 'SB'}", "--out", str(tmp / "o9"), "--workers", "1"])
+        except SystemExit as e:
+            assert "no common seeds" in str(e), str(e)
+        else:
+            raise AssertionError("cells without a common seed accepted")
+        SA.main(["--cells", f"A={tmp / 'SA'}", f"B={tmp / 'SB'}", "--out", str(tmp / "o9b"), "--workers", "1", "--allow_incomplete"])
+        A9 = pd.read_csv(tmp / "o9b" / "v41a_tables.csv")
+        P9 = A9[A9.cell == "pooled(A+B)"]
+        assert len(P9) and (P9.n_seeds == 0).all() and (A9[A9.cell != "pooled(A+B)"].n_seeds == 1).all()
+        Ans9 = pd.read_csv(tmp / "o9b" / "answers.csv")
+        assert len(Ans9) and (Ans9.cell == "pooled(A+B)").all() and (Ans9.call == "no common seeds").all() and \
+            (Ans9.value == "no common seeds").all()
+        assert "no common seeds" in (tmp / "o9b" / "differences.md").read_text(encoding="utf-8")
+        _md_ok(tmp / "o9b")
+        # a hallA on the reference's random positions was written before the v4.1a fix: it stops the script;
+        # --allow_incomplete leaves hallA out of those jobs (here seed 10), never mixing the two definitions
+        _write_cell(tmp / "Old", (10, 11))
+        for f in sorted((tmp / "Old" / "meta").glob("s10_*.json")):
+            m = json.loads(f.read_text())
+            ri = {SA.head_label(h): h["rng_index"] for h in m["heads"]}
+            for h in m["heads"]:
+                if SA.head_label(h) in ("hallA", "hallA:M1"):
+                    h["rng_index"] = ri[SA.head_label(h).replace("hallA", "ref")]
+            f.write_text(json.dumps(m))
+        try:
+            SA.main(["--cells", f"A={tmp / 'Old'}", "--out", str(tmp / "o10"), "--workers", "1"])
+        except SystemExit as e:
+            assert "before the v4.1a fix" in str(e), str(e)
+        else:
+            raise AssertionError("a hallA written before the fix accepted")
+        SA.main(["--cells", f"A={tmp / 'Old'}", "--out", str(tmp / "o10b"), "--workers", "1", "--allow_incomplete"])
+        assert "before the v4.1a fix" in (tmp / "o10b" / "levels.md").read_text(encoding="utf-8")
+        A10 = pd.read_csv(tmp / "o10b" / "v41a_tables.csv")
+        lv = A10[(A10.kind == "level") & (A10.tau == "all") & (A10.metric == "theta_err") & (A10.subset == "all")]
+        assert set(lv[lv.name.isin(["hallA", "hallA:M1"])].n_seeds) == {1} and set(lv[lv.name == "ref"].n_seeds) == {2}, lv
+        _md_ok(tmp / "o10b")
     return out
 
 
 if __name__ == "__main__":
     import time
-    for f in (test_options_and_runner, test_off_unchanged_and_truth, test_sets_and_crn, test_summary):
+    for f in (test_options_and_runner, test_off_unchanged_and_truth, test_sets_and_crn, test_cand_distance_invariance,
+              test_summary):
         t0 = time.time()
         r = f()
         print(f"{f.__name__}: ok ({time.time() - t0:.0f}s)", r if r else "")

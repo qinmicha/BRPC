@@ -264,13 +264,13 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
     (the same entrances and weights).
   - HeadSpec.ret_on = "match" | "cand": "cand" recalls at every search step with candidates (also where the response
     rule retains none); needs ret_theta "all", ret_delta "same" and pi_start "half" (no response distance read for
-    any decision).
-  - HeadSpec.dl_cap (int, 0 = none; with ret_theta "all" and ret_delta "same"): at a step with more than dl_cap
-    candidates the discrepancy comes from a uniform random subset of dl_cap of them (Head.sub_rng, equal weights);
-    the theta prior keeps every candidate.
+    any decision, nor for the order of its sets: entrance index ascending, oracle.canonical_rank).
+  - HeadSpec.dl_cap (an int >= 0, its type checked first; 0 = none; with ret_theta "all" and ret_delta "same"): at a
+    step with more than dl_cap candidates the discrepancy comes from a uniform random subset of dl_cap of them
+    (Head.sub_rng, equal weights); the theta prior keeps every candidate.
   - Retrieval column o_dl_dth (evaluation only, v4.1a heads only): the weighted true-theta distance of the
     discrepancy set, next to the v4o columns o_th_dq, o_th_ddl, o_dl_dq, o_th_same, o_dl_same.
-- Heads (all on the reference's random positions 60/61; each with ":M1"; trigger, k_t and M1 start weight of rnd2,
+- Heads (random positions 60/61 = the reference's, hallA 64/65; each with ":M1"; trigger, k_t, M1 start weight of rnd2,
   hall2, top1th = the reference's): ":e0.45:tfp:rnd2" (theta prior and discrepancy from the same k_t random candidates,
   the entrances of ":rnd"), ":e0.45:tfp:hall2" (from all candidates; discrepancy capped at 32), ":e0.45:tfp:hallA"
   (as hall2 at every search step with candidates; M1 start weight 1/2), ":e0.45:tfp:top1th" (theta prior from the
@@ -283,7 +283,7 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   hallA borrow it from at most 32 candidates (the method's top-k cap max_ent), a uniform random subset when there are
   more (most search steps); their theta prior keeps every candidate.
 - Code: driver.py (HeadSpec fields ret_on, dl_cap and the new values; validate_v4o, retrieval_key, src_default;
-  _v4o_sources; the "cand" trigger in head_step), oracle.py (select_resp_top1, select_subset, SUB_TAG),
+  _v4o_sources; the "cand" trigger in head_step), oracle.py (select_resp_top1, select_subset, canonical_rank, SUB_TAG),
   run_recall_multiregime.py (profiles p41aS6, p41aS, p41aH, p41aHn; heads_v41a; job signature defaults),
   summarize_v41a.py (new), test_recall_v41a.py (new).
 - Checks: the base heads of a p41a job equal those of the p4o job and ":tfploc[:M1]" those of the p4 job on the same
@@ -291,9 +291,21 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   and the code before v4.1a (job key, signature, every column; 400 batches); the hard rnd2 / hall2 theta equals the hard
   rnd / hall theta in every row (tests and the truncated jobs); test_recall_v41a and test_recall_v4o pass. Smoke: one
   full job of p41aH and of p41aS6 (668 s and 702 s on a fully loaded machine; workdoc section v4.1a, item 10).
+- Fix after review (2026-12-12; workdoc section v4.1a, item 8b): hallA's sets follow the entrance index instead of the
+  response rank (the order fixed its subset draw and particle allocation: a dependence on the response distance), and
+  hallA draws on random positions of its own (64/65; on 60/61 its extra builds shifted the reference's random
+  streams); hall2 keeps the response order (marginally uniform draw, order-dependent realisation; numbers unchanged).
+  summarize_v41a checks that the raw rows cover every head and batch of the meta files and that the cells share a seed
+  for the pooled lines ("no common seeds" with --allow_incomplete), and stops at a hallA written before the fix (on the
+  reference's random positions; --allow_incomplete leaves it out); validate_v4o checks the type of dl_cap first. Meta
+  files of fresh runs of earlier profiles list ret_on = "match" and dl_cap = 0 (signatures and resume unchanged).
+  Checks: every head but hallA[:M1] identical to the code before the fix (400 batches of p41aH and p41aS6, every file);
+  hallA unchanged by reversed or scaled response distances (test). hallA results written before the fix must be rerun
+  (its random positions changed the job signature: the runner redoes the finished p41a jobs).
 - Tuned file: figs/recall/s02/v4.1/tuned_v41a.json (= tuned_v4o.json, no new tuned value; dl_cap 32 is a code
   constant, P41A_DL_CAP). Job field and raw column version = "v4.1a". Output: figs/recall/s02/v4.1/a/<cell>.
 - Not comparable / not readable elsewhere: summarize_v4o refuses v4.1a folders (version) and would label ":top1th"
   "ref"; summarize_v41a reads v4.1a folders only. The base heads of a p41a job equal those of the p4o job (and
   ":tfploc" those of the p4 job) on the same stream, so v4.1a, v4o and v4 folders of a cell agree on those heads only.
+  hallA draws on random positions of its own (64/65). Before the fix after review (above; jobs with hallA on 60/61):
   hallA leaves the reference's random numbers after its first step without a response match.

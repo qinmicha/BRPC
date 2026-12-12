@@ -4836,26 +4836,35 @@ fused head, th_fuse "hist", tf_fc "pred", grid distance, softmax weights, R1, M0
   "random" or "all";
 - `ret_on = "match" | "cand"` (default "match"): "cand" builds at every search step with N_t >= 1, also where k_t = 0;
   needs ret_theta "all", ret_delta "same" and pi_start "half": the response distance enters no decision (trigger, sets,
-  weights, M1 start weight). The response rule is still evaluated at those steps for the retrieval row's evaluation
+  weights, M1 start weight) nor the order of its sets, which is the entrance index ascending (`oracle.canonical_rank`;
+  the order fixes which subset is drawn and how the fuser allocates its particles, item 3; the other heads keep the
+  response order). The response rule is still evaluated at those steps for the retrieval row's evaluation
   columns (Qsize, n_sel, qmax, auc and the others describe the response rule at that step; no decision reads them);
   the head's raw columns Qsize / qmax and its segment label describe its own pool C_t;
-- `dl_cap` (int >= 0, default 0; with ret_theta "all" and ret_delta "same"): N_t > dl_cap: B = a uniform random subset
+- `dl_cap` (an int >= 0, default 0, its type checked first: 0.5, 0.0 or True are refused; with ret_theta "all" and
+  ret_delta "same"): N_t > dl_cap: B = a uniform random subset
   of dl_cap candidates (without replacement), v = 1 / dl_cap (`oracle.select_subset`, generator `Head.sub_rng =
   default_rng([seed * 1000 + 17 + i, SUB_TAG = 0x535542, stream_id])`, i = the head's random position, used for
   nothing else); N_t <= dl_cap: B = C_t with 1 / N_t; the theta prior keeps all of C_t.
 Share key (`retrieval_key`) and `src_default` include ret_on and dl_cap when they are not the defaults; the job
 signature leaves them out at their defaults (`_LATER_HEAD_FIELDS`), so finished folders of earlier profiles stay
-finished.
+finished. The meta file of a job lists every head's HeadSpec fields, so fresh runs of the earlier profiles now write
+ret_on = "match" and dl_cap = 0 there (their signatures and resume are unchanged).
 
-**3. Heads** (all at the reference's random positions 60/61, each with ":M1"; trigger, k_t and M1 start weight of
+**3. Heads** (random positions 60/61 = the reference's, hallA 64/65; each with ":M1"; trigger, k_t, M1 start weight of
 rnd2, hall2 and top1th are the reference's: recall iff k_t >= 1, pi_start "dist" = clip(1 - D_min / eps, 0.05, 0.95)):
 - ":e0.45:tfp:rnd2": A = B = R_t, w = v = 1 / k_t (ret_theta "random", ret_delta "same"). sel_rng has the seed of
   ":rnd" and the same calls (one draw of k_t of N_t per matched step), so R_t is ":rnd"'s set at every step;
 - ":e0.45:tfp:hall2": A = C_t with 1 / N_t; B = C_t with 1 / N_t, or 32 random candidates with 1 / 32 when N_t > 32
-  (ret_theta "all", ret_delta "same", dl_cap 32 = P41A_DL_CAP = HeadSpec.max_ent, item 5);
-- ":e0.45:tfp:hallA" ("always, no distance"): as hall2 at every search step with N_t >= 1 (ret_on "cand"); M1 start
-  weight 1/2 (as ":tfploc:M1"). Unlike the improved local ":tfploc" (flat prior, fresh discrepancy, no history) it
-  uses history at every search step, with no distance;
+  (ret_theta "all", ret_delta "same", dl_cap 32 = P41A_DL_CAP = HeadSpec.max_ent, item 5). Its sets are in the response
+  order, as ":hall"'s theta set: the subset is drawn from the candidates in that order and the fuser allocates its
+  particles to the entrances in that order (systematic), so every candidate has the same chance to be drawn (marginally
+  uniform) and the prior is the same mixture, but the realised subset and allocation depend on the response distances,
+  a Monte Carlo dependence (kept: hall2's numbers do not change and its hard theta stays ":hall"'s; hallA has none);
+- ":e0.45:tfp:hallA" ("always, no distance"): as hall2 at every search step with N_t >= 1 (ret_on "cand"), its sets in
+  the order of the entrance index (item 2); M1 start weight 1/2 (as ":tfploc:M1"); random positions of its own, 64/65
+  (item 4). Unlike the improved local ":tfploc" (flat prior, fresh discrepancy, no history) it uses history at every
+  search step, with no distance;
 - ":e0.45:tfp:top1th": A = {a_1}, the response-nearest retained entrance, weight 1; B = K_t with q.
 Pairs and what they isolate: rnd2 - ref (theta prior and discrepancy from k_t random candidates against the response
 set), rnd2 - rnd (the discrepancy source alone, random set against response set, the same random theta prior),
@@ -4864,18 +4873,22 @@ prior), hallA - hall2 (recall at every search step against the response trigger,
 unconditional historical prior against the method), top1th - ref (theta prior from one entrance against the
 retained set), ref - loc (the method against the improved local), each also against ":tfpflat" and with ":M1".
 
-**4. Common random numbers.** Draw counts of a particle fused leader do not depend on its sets (v4o item 6: pf_rng
-1 + (n - 1)(1 + 3 M) + 1 per build, torch 1 + randperm(P) for the discrepancy labels, after the search phase 1 + 3 M per
-batch); the selections draw from sel_rng / sub_rng only. rnd2, hall2 and top1th build exactly where the reference
-builds, so their generators stay in step with the reference's in every row (test: their generators end the pass in
-the reference's state). The theta of a hard particle head never reads its discrepancy (v4o item 6), hence:
+**4. Common random numbers.** Draw counts of a particle fused leader do not depend on its sets (v4o item 6): pf_rng
+1 + (n - 1)(1 + 3 M) + 1 per build (prior, filter over tau + 1..t, resampling) and 3 M for the forecast move after the
+learner step of that batch (`forecast_move`), so 1 + (n - 1)(1 + 3 M) + 1 + 3 M at a search step with a build; torch
+1 + randperm(P) per build for the discrepancy labels; after the search phase 1 + 3 M per batch; the selections draw
+from sel_rng / sub_rng only. rnd2, hall2 and top1th build exactly where the reference builds, so their generators stay
+in step with the reference's in every row (test: their generators end the pass in the reference's state). The theta of
+a hard particle head never reads its discrepancy (v4o item 6), hence:
 - hard rnd2 has the theta of hard ":rnd", hard hall2 that of hard ":hall", hard top1th that of a v4 qw = "top1" head
   (theta_filt, theta_hat, th_lo90, th_hi90 equal in every row: test; summarize_v41a checks.md on the runs): rnd2 -
   rnd and hall2 - hall are exactly 0 in theta_err and th_cov90 and show the discrepancy source in rmse_f, ls_joint,
   cov90; not for M1 heads (the mixture weight follows the forecasts);
-- hallA builds also at the steps with N_t >= 1 and k_t = 0, so its draws leave the reference's after its first such
-  step: hallA - ref and hallA - hall2 pair heads with different random numbers (independent Monte Carlo noise in the
-  differences, no bias).
+- hallA builds also at the steps with N_t >= 1 and k_t = 0 (the pf_rng and torch draws of a build more than the
+  reference at each): on the reference's positions its later draws would be the reference's streams shifted (the same
+  numbers used at other steps; neither common nor independent). So hallA and hallA:M1 draw on random positions of their
+  own, 64/65 (r0 + P41A_HALLA_RI; no other head of a p41a job uses them): hallA - ref and hallA - hall2 pair heads with
+  independent random numbers (independent Monte Carlo noise in the differences, no bias).
 
 **5. Deviation: the discrepancy cap.** Requested: hall2 / hallA borrow the discrepancy from all candidates, capped at
 the method's top-k cap (32) by a uniform random subset if that is computationally heavy. The recalled learner's
@@ -4900,7 +4913,8 @@ default 10-14 x phase reset, random x tau source oracle, wcusum, bocpd; interval
 version "v4.1a", default `--tuned figs/recall/s02/v4.1/tuned_v41a.json`, default `--out_dir
 figs/recall/s02/v4.1/a/<cell>`. Heads (`heads_v41a`): ":off"; ":e0.45:tfp[:M1]" (60/61, the reference),
 ":e0.45:tfpflat[:M1]" (62/63), ":e0.45:tfp:rnd[:M1]", ":e0.45:tfp:hall[:M1]" (60/61) with the specs of the p4o job;
-":tfploc[:M1]" (84/85) with the spec of the p4 job; ":e0.45:tfp:rnd2", ":hall2", ":hallA", ":top1th" with ":M1" (60/61):
+":tfploc[:M1]" (84/85) with the spec of the p4 job; ":e0.45:tfp:rnd2", ":hall2", ":top1th" (60/61) and ":hallA"
+(64/65), each with ":M1":
 19 heads, 8 of them searching (and ":tfploc", which builds at every segment start). `calib/recall/summarize_v41a.py`
 (one folder per cell; summarize_v4o.one_stream per stream; heads labelled from their HeadSpec fields: PS, off, ref,
 flat, rnd, hall, loc, rnd2, hall2, hallA, top1th, with ":M1"): levels and paired differences of theta_err, th_cov90,
@@ -4915,9 +4929,14 @@ interval ("A better" / "B better" / "too wide" / "identical" / "1 seed, no inter
 (tf_err written) exactly at its trigger steps, entrance counts (rnd2 k_t and k_t; hall2 / hallA N_t and min(N_t, cap);
 top1th 1 and k_t), rnd2's theta set = rnd's (o_th_dq, o_th_ddl, o_th_corr_w), hard rnd2 theta = rnd theta and hard hall2
 theta = hall theta (the four theta columns compared themselves; 0 expected). Strict as summarize_v4o (every job
-finished, version v4.1a with oracle_diag, the same heads in every job, one dl_cap per head; otherwise it stops unless
---allow_incomplete, which lists the gaps under NOTES); Markdown cells escape "|"; v41a_tables.csv, v41a_streams.csv.gz,
-answers.csv, checks.csv, runtime.md.
+finished, version v4.1a with oracle_diag, the same heads in every job, one dl_cap per head), and before any table: the
+raw rows of every job cover every head of its meta file and the local learner at every batch t = 1..T-1, once; with
+several cells, at least one seed is common to every cell (the pooled lines are per-seed means over the cells); no hallA
+is on the reference's random positions (written before the fix, item 8b). Any gap stops it unless --allow_incomplete,
+which lists the gaps under NOTES, leaves a stream with incomplete raw rows out of every table, writes "no common seeds"
+on the pooled lines without a common seed (answers.md included) and leaves a hallA written before the fix out of its
+job. The header lists the seeds per cell and those of the pooled lines; Markdown cells escape "|"; v41a_tables.csv,
+v41a_streams.csv.gz, answers.csv, checks.csv, runtime.md.
 
 **8. Checks (2026-12-12, CPU, thread variables exported).** The base heads of a p41a job equal the same heads of the p4o
 job on the same stream, and ":tfploc[:M1]" those of the p4 job: every column of the p4o / p4 run's raw, retr, labels and
@@ -4931,14 +4950,36 @@ Earlier code: the p4oH job above (400 batches) under this code and under the cod
 job key and signature, every column of raw, retr, labels and pfdiag identical. `python -m calib.recall.test_recall_v4o`
 passes with this code.
 
-**9. Tests**, `python -m calib.recall.test_recall_v41a` (all pass, about 3 min with one thread; the pass tests run the
+**8b. Fix after review (2026-12-12).** (1) hallA read the response distance through the order of its sets: its
+candidates were in the response rank, and the subset draw (positions in that order) and the fuser's systematic particle
+allocation follow the order (reversing the distances of a step with 33 candidates and no match changed the omitted
+donor and the sampled theta mean). hallA now orders its sets by the entrance index (`oracle.canonical_rank`, item 2)
+and draws on random positions of its own (item 4); hall2 keeps the response order (item 3). (2) summarize_v41a checked
+the jobs against their meta files only: raw rows that lacked a head passed with no warning, no check violation and no
+line of that head; it now checks the raw coverage before any table (item 7). (3) Pooled lines of cells without a common
+seed read n_seeds 0, nan and "1 seed, no interval"; now the script stops, or writes "no common seeds" (item 7). (4)
+validate_v4o took dl_cap = 0.5 for the default (int(0.5) = 0); the type is now checked first (item 2). (5)
+summarize_v41a stops at a hallA on the reference's random positions, the mark of a job written before the fix
+(--allow_incomplete leaves hallA out of such a job; its other heads are what this code writes). Checks of the fix
+(this code against the v4.1a code before it, seed 10, 400 batches of p41aH, phase random, tau source oracle, and of
+p41aS6, phase reset, tau source bocpd): every head but hallA and hallA:M1 identical in raw, retr, labels and pfdiag
+(44 (file, head) blocks per stream), hallA and hallA:M1 changed; the new tests fail on the code before the fix
+(hallA's outputs move with the distances; raw rows without a head, cells without a common seed and dl_cap = 0.5 pass
+there); on the smoke folders of item 10 (code before the fix) summarize_v41a stops, and with --allow_incomplete writes
+every table without hallA (checks 0). hallA results written before this fix are not those of this definition and must
+be rerun: hallA's random positions changed, hence the job signature of every p41a job, so the runner redoes the
+finished p41a jobs of a folder (the other heads come out identical).
+
+**9. Tests**, `python -m calib.recall.test_recall_v41a` (all pass, about 4 min with one thread; the pass tests run the
 v4o test stream: design S, batch size 6, seed 5, phase reset, 120 batches, 64 particles, local learner
 PS-Oracle-BRPC-F; the discrepancy cap there is 24, so that steps with more and with fewer candidates occur):
 - test_options_and_runner: allowed and refused combinations of the new values and fields; every head of the p4 and p4o
   profiles keeps ret_on / dl_cap at the defaults, its share key and its job signature; the base heads of a p41a job
   equal the p4o heads (":tfploc" the p4 heads), every field; each new head is the reference but for its v4.1a fields
-  and pi_start (1/2 for hallA:M1), leading its share key with its M1 twin following; the p41a jobs are the p4o jobs
-  (keys and fields) but for profile and version; P41A_DL_CAP = HeadSpec.max_ent;
+  and pi_start (1/2 for hallA:M1) and, for hallA, its random positions (64/65, no other head's), leading its share key
+  with its M1 twin following; the p41a jobs are the p4o jobs (keys and fields) but for profile and version;
+  P41A_DL_CAP = HeadSpec.max_ent; a dl_cap that is not a non-negative int (0.5, 0.0, True, "1") is refused, also on a
+  head with no other option;
 - test_off_unchanged_and_truth: adding the new heads leaves the local learner and every base head unchanged (raw, retr,
   labels, pfdiag; the new retrieval column o_dl_dth empty for them); without oracle_diag the truth is never built with
   the new heads in the pass; perturbing the truth (theta* and delta*) changes no head's rows;
@@ -4953,12 +4994,19 @@ PS-Oracle-BRPC-F; the discrepancy cap there is 24, so that steps with more and w
   generators of rnd2, hall2, top1th end in the reference's state, rnd2's selection generator in ":rnd"'s; hard rnd2
   theta = ":rnd" theta, hard hall2 theta = ":hall" theta, hard top1th theta = the qw = "top1" head's theta (four theta
   columns, every row), while rnd2's forecasts differ from ":rnd"'s; M1 start weights = the reference's for rnd2, hall2,
-  top1th and 1/2 for hallA;
+  top1th and 1/2 for hallA; hallA's sets in the order of the entrance index (hall2's in the response order);
+- test_cand_distance_invariance: the window distances of every search reversed over the candidates (a permutation),
+  or multiplied by 100 (the response rule retains none): every hallA and hallA:M1 output unchanged (raw rows but
+  o_same, which compares its sets with the response rule's; retrieval rows but the response rule's columns; labels;
+  pfdiag), while hall2's and ref's theta change (the test fails on the code before the fix);
 - test_summary: labels of the p41a heads (and the v4o labels unchanged for the p4o heads); summarize_v41a on synthetic
   folders with known effects, three seeds and two cells (levels and differences pooled and per tau source, identical
   pairs exactly 0, answers calls, checks 0, Markdown tables with escaped pipes) and one seed (means only, marked "1
   seed, no interval" in levels, differences and answers); a hard rnd2 theta moved off ":rnd"'s is caught; a missing retr
-  file and a v4o folder stop the script, --allow_incomplete lists the gap.
+  file and a v4o folder stop the script, --allow_incomplete lists the gap; raw rows without a head (or without two
+  batches of one head) stop it, and --allow_incomplete leaves that stream out; two cells without a common seed stop it,
+  and --allow_incomplete writes "no common seeds" on every pooled line; a hallA on the reference's random positions
+  stops it, and --allow_incomplete leaves hallA out of those jobs.
 
 **10. Smoke run and time.** One full job per cell with this code (seed 10, phase reset, tau source bocpd, the first job
 of `--limit 1`; 1134 batches), one job at a time next to one other process of this work, on a machine fully loaded by
@@ -4989,7 +5037,8 @@ job time per cell. summarize_v41a on the two smoke folders writes every table (o
         H=figs/recall/s02/v4.1/a/H Hn=figs/recall/s02/v4.1/a/Hn --out figs/recall/s02/v4.1/a/summary
 
 **Limits.** The cap (item 5) makes hall2 / hallA's discrepancy a 32-candidate random draw at most steps, not the whole
-history. hallA's raw Qsize / qmax and its segment label describe its pool (all candidates); its retrieval rows keep
+history; hall2's subset draw and particle allocation follow the response order (item 3). hallA's raw Qsize / qmax
+and its segment label describe its pool (all candidates); its retrieval rows keep
 the response rule's evaluation columns. top1th's entrance is the first of the retained set in select_q's order (the
 largest q; with the label prior off, as in these heads, the smallest D_n^2). Without oracle_diag the d_theta /
 d_delta columns are nan (the truth is then not built). Tested with the window W0 of the v4 heads.

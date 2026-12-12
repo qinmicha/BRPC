@@ -186,6 +186,7 @@ class HeadSpec:
                                 # retains k_t >= 1 entrances (every earlier head).  cand ("always, no distance"; needs
                                 # ret_theta="all", ret_delta="same", pi_start="half"): at every search step with candidate
                                 # entrances; the response distance is read for no decision (trigger, sets, weights, M1 start)
+                                # and not for the order of its sets (entrance index ascending: oracle.canonical_rank)
     dl_cap: int = 0             # ret_theta="all" with ret_delta="same": 0 = every candidate lends its discrepancy; n > 0 = when
                                 # a step has more than n candidates, the discrepancy from a uniform random subset of n of them
                                 # (without replacement, a generator of the head's own: Head.sub_rng), equal weights 1 / n; the
@@ -273,6 +274,9 @@ def reads_truth(sp: HeadSpec) -> bool:
 def validate_v4o(sp: HeadSpec) -> None:
     """The v4o options of a head (ret_theta, ret_delta, ret_sel, oracle, tf_prior) and the v4.1a options (ret_theta "top1",
     ret_delta "same", ret_on, dl_cap): allowed values and combinations."""
+    if not isinstance(sp.dl_cap, int) or isinstance(sp.dl_cap, bool) or sp.dl_cap < 0:
+        # checked before the default test below, which reads int(dl_cap) (0.5 would pass as the default 0)
+        raise ValueError(f"head {sp.name!r}: dl_cap={sp.dl_cap!r} (a non-negative int)")
     if src_default(sp):
         return
     if sp.ret_theta not in ("resp", "otheta", "random", "all", "top1") or sp.ret_delta not in ("resp", "odelta", "same") or \
@@ -1033,7 +1037,9 @@ def _v4o_sources(h: Head, tr: Tracker, t: int, ents, R, D2, inQ, q, sel_pos, qse
     v4.1a (opt-in): ret_theta "top1" = the response rule's nearest retained entrance, weight 1; ret_delta "same" = the
     discrepancy from the theta-prior set (with dl_cap > 0 and more candidates than dl_cap: a uniform subset of dl_cap of
     them from Head.sub_rng, equal weights); ret_on "cand" = sets at every step with candidates, also without a response
-    match (k_t = 0); the column o_dl_dth (evaluation only) = the weighted true-theta distance of the discrepancy set."""
+    match (k_t = 0), its sets in the canonical order (entrance index ascending) instead of the response rank, so that no
+    response distance enters its subset draw or the fuser's particle allocation; the column o_dl_dth (evaluation only) =
+    the weighted true-theta distance of the discrepancy set."""
     from . import oracle as O
     sp = h.spec
     rank = O.response_rank(D2, inQ, q)
@@ -1044,12 +1050,15 @@ def _v4o_sources(h: Head, tr: Tracker, t: int, ents, R, D2, inQ, q, sel_pos, qse
     if not has_src(sp) or not (len(qsel) or sp.ret_on == "cand"):
         return None
     resp = (np.asarray(sel_pos, int), np.asarray(qsel, float))
+    # order of the sets (it decides the subset draw and the particle allocation): the response rank; ret_on="cand" (no
+    # distance, v4.1a): the entrance index; the response rank stays for the evaluation columns
+    rk = O.canonical_rank(ents) if sp.ret_on == "cand" else rank
     if sp.ret_theta == "otheta":
         th = O.select_oracle(dist[0], rank, qsel, sp.ret_sel)
     elif sp.ret_theta == "random":
         th = O.select_random(h.sel_rng, len(ents), len(qsel), rank)
     elif sp.ret_theta == "all":
-        th = O.select_all(len(ents), rank)
+        th = O.select_all(len(ents), rk)
     elif sp.ret_theta == "top1":
         th = O.select_resp_top1(resp[0])
     else:
@@ -1057,7 +1066,7 @@ def _v4o_sources(h: Head, tr: Tracker, t: int, ents, R, D2, inQ, q, sel_pos, qse
     if sp.ret_delta == "odelta":
         dl = O.select_oracle(dist[1], rank, qsel, sp.ret_sel)
     elif sp.ret_delta == "same":
-        dl = O.select_subset(h.sub_rng, th[0], sp.dl_cap, rank) if sp.dl_cap and len(th[0]) > sp.dl_cap else th
+        dl = O.select_subset(h.sub_rng, th[0], sp.dl_cap, rk) if sp.dl_cap and len(th[0]) > sp.dl_cap else th
     else:
         dl = resp
 

@@ -547,19 +547,23 @@ P41A_OUT = "figs/recall/s02/v4.1/a"
 P41A_TUNED = "figs/recall/s02/v4.1/tuned_v41a.json"
 P41A_DL_CAP = 32        # discrepancy donors of :hall2 / :hallA: at most this many (a uniform random subset of all candidates;
                         # = HeadSpec.max_ent, the method's top-k cap); their theta prior keeps every candidate
+P41A_HALLA_RI = 4       # :hallA / :hallA:M1 on the random positions r0 + 4 / r0 + 5 (64/65), their own (no other head of a
+                        # p41a job uses them; the other heads keep the positions of the p4o / p4 jobs)
 
 
 def heads_v41a(profile: str, base: str, tuned: Dict, local: str):
     """Heads of a v4.1a job.  Base heads with the specs and random positions of the p4o job of the same cell (:off,
     :e0.45:tfp[:M1] = ref at 60/61, :e0.45:tfpflat[:M1] at 62/63, the theta-only controls :e0.45:tfp:rnd[:M1] and
     :e0.45:tfp:hall[:M1] at 60/61) and of the p4 job (:tfploc[:M1], improved local, 84/85), so they reproduce those
-    jobs' numbers.  New heads (each with its :M1 twin; all at 60/61, common random numbers with ref):
+    jobs' numbers.  New heads (each with its :M1 twin; at 60/61, common random numbers with ref, but hallA):
       :e0.45:tfp:rnd2    theta prior AND discrepancy from the same k_t entrances drawn uniformly without replacement among
                          all candidates (equal weights; the selection generator of :rnd, so the same entrances as :rnd);
       :e0.45:tfp:hall2   theta prior from all candidates, discrepancy from all candidates (at most P41A_DL_CAP, a uniform
                          random subset), equal weights;
-      :e0.45:tfp:hallA   as :hall2 at every search step with candidates (ret_on="cand"): no response distance anywhere,
-                         M1 start weight 1/2 (as :tfploc:M1);
+      :e0.45:tfp:hallA   as :hall2 at every search step with candidates (ret_on="cand"): no response distance anywhere
+                         (its sets in the order of the entrance index), M1 start weight 1/2 (as :tfploc:M1); random
+                         positions of its own, r0 + P41A_HALLA_RI and the next (64/65: it draws at more steps than ref,
+                         so on ref's positions its draws would be ref's, shifted);
       :e0.45:tfp:top1th  theta prior from the response-nearest entrance alone (weight 1), discrepancy from the response
                          rule's retained set with its weights.
     Trigger and k_t of rnd2, hall2, top1th: the response rule's; M1 start weight: the reference's rule."""
@@ -591,7 +595,10 @@ def heads_v41a(profile: str, base: str, tuned: Dict, local: str):
     pair(f"{base}:tfploc", 84, m1=mh, th_fuse="flat", tf_delta="fresh", tf_on="always", **kp, **ks)   # improved local (p4)
     pair(f"{ref}:rnd2", r0, ret_theta="random", ret_delta="same", **hk)
     pair(f"{ref}:hall2", r0, ret_theta="all", ret_delta="same", dl_cap=P41A_DL_CAP, **hk)
-    pair(f"{ref}:hallA", r0, m1=mh, ret_theta="all", ret_delta="same", dl_cap=P41A_DL_CAP, ret_on="cand", **hk)
+    ra = r0 + P41A_HALLA_RI                                                   # hallA: random positions of its own
+    if {ra, ra + 1} & {r0, r0 + 1, r0 + 2, r0 + 3, 84, 85}:
+        raise ValueError(f"v4.1a profiles: hallA's random positions {ra}, {ra + 1} are taken by another head")
+    pair(f"{ref}:hallA", ra, m1=mh, ret_theta="all", ret_delta="same", dl_cap=P41A_DL_CAP, ret_on="cand", **hk)
     pair(f"{ref}:top1th", r0, ret_theta="top1", **hk)
     return H
 # ---------------------------------------------------------------------------------------------------- end of v4.1a block

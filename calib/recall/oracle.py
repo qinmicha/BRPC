@@ -35,7 +35,9 @@ Selections (positions into the candidate list; every set is listed in the respon
   all             every candidate, equal weights.
 Version v4.1a (opt-in, no truth): response top 1 (``select_resp_top1``: the first retained entrance of the response rule,
 weight 1); discrepancy subset (``select_subset``: dl_cap of the theta-prior set's candidates uniformly without
-replacement, a generator of the head's own seeded with ``SUB_TAG``, equal weights).
+replacement, a generator of the head's own seeded with ``SUB_TAG``, equal weights).  A head with ret_on = "cand" (no
+response distance) orders its candidates by ``canonical_rank`` (entrance index ascending) instead of the response rank:
+the order decides the subset draw and the particle allocation of the fuser, so that no distance enters its estimate.
 """
 from __future__ import annotations
 
@@ -141,6 +143,15 @@ def select_resp_top1(sel_pos: np.ndarray):
     """v4.1a: the response rule's nearest retained entrance (the first of its retained set, in select_q's order: the
     largest q, i.e. the smallest window distance), weight 1."""
     return np.asarray(sel_pos, int)[:1], np.ones(1)
+
+
+def canonical_rank(ents: np.ndarray) -> np.ndarray:
+    """v4.1a ret_on = "cand": rank of every candidate by its entrance index (ascending), used in place of the response
+    rank for the order of the sets (no response distance read)."""
+    order = np.argsort(np.asarray(ents, int), kind="stable")
+    rank = np.empty(len(order), int)
+    rank[order] = np.arange(len(order))
+    return rank
 
 
 def select_subset(rng: np.random.Generator, pos: np.ndarray, k: int, rank: np.ndarray):

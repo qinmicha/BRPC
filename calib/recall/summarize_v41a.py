@@ -5,9 +5,14 @@ profiles p41a<cell>, docs/notes/recall_versions.md, workdoc section "v4.1a").
         H=figs/recall/s02/v4.1/a/H Hn=figs/recall/s02/v4.1/a/Hn --out figs/recall/s02/v4.1/a/summary
 
 One folder per cell; every job of its job list (profile.json) finished (meta, raw and retr files), of version v4.1a with
-oracle_diag, with the same heads; anything else stops the script unless --allow_incomplete (then listed under NOTES).
-The per-stream work is summarize_v4o.one_stream (levels, paired differences, its checks and retrieval statistics), plus
-the checks of the new heads below.
+oracle_diag, with the same heads; the raw rows of every job cover every head of its meta file and the local learner at
+every batch t = 1..T-1, once (checked before any table); with several cells, at least one seed common to every cell (the
+pooled lines are per-seed means over the cells); hallA not on the reference's random positions (there it was written by
+the code before the v4.1a fix, its sets in the response order: rerun such jobs); anything else stops the script unless
+--allow_incomplete (then listed under NOTES: a stream with incomplete raw rows is left out of every table, pooled lines
+without a common seed read "no common seeds", a hallA written before the fix is left out of its job).  The per-stream
+work is summarize_v4o.one_stream (levels, paired differences, its checks and retrieval statistics), plus the checks of
+the new heads below.
 
 Heads are named from their HeadSpec fields in the meta files, never from their names:
   PS      the restart baseline of the cell (the local learner);  off  the disabled head;
@@ -19,11 +24,12 @@ Heads are named from their HeadSpec fields in the meta files, never from their n
   rnd2    theta prior AND discrepancy from the same k_t random candidates (the entrances of rnd), equal weights;
   hall2   theta prior from all candidates, discrepancy from all candidates (at most dl_cap of them, a uniform random
           subset; the cap is printed in the header), equal weights;
-  hallA   as hall2 at every search step with candidates: no response distance anywhere (M1 start weight 1/2);
+  hallA   as hall2 at every search step with candidates: no response distance anywhere (its sets in the order of the
+          entrance index; M1 start weight 1/2);
   top1th  theta prior from the response-nearest entrance alone (weight 1), discrepancy from the response set;
   ":M1"   mixture with the local learner (else hard decision).
 rnd2, hall2 and top1th search as ref (same trigger, k_t and M1 start weight) on ref's random positions (common random
-numbers); hallA recalls also where ref does not, so its draws leave ref's after its first such step.  The theta of a
+numbers); hallA recalls also where ref does not and draws on random positions of its own (independent).  The theta of a
 hard particle head never reads its discrepancy: rnd2 has rnd's theta and hall2 hall's theta in every row (checked), so
 rnd2 - rnd and hall2 - hall are 0 in theta for the hard heads and show the discrepancy source in the forecast metrics.
 Metrics (row of batch t = the state after batch t - 1): theta_err, th_cov90, rmse_f, ls_joint, cov90; subsets all | rev |
@@ -168,10 +174,34 @@ def new_checks(f: str, labmap: dict, caps: dict) -> list:
     return out
 
 
+def coverage(f: str, methods, T) -> list:
+    """The raw rows of a job against its meta file: every method (each head of the meta file and the local learner) with
+    exactly one row per batch t = 1..T-1 (T: the meta file's batch count; without it, the batches the file has).
+    Returns the problems (empty: complete)."""
+    r = pd.read_csv(f, usecols=["method", "t"])
+    want = set(range(1, int(T))) if T is not None else set(r.t.astype(int))
+    out = []
+    for m_ in methods:
+        t = r.t[r.method == m_].astype(int)
+        if not len(t):
+            out.append(f"{m_}: no row")
+        elif t.duplicated().any() or set(t) != want:
+            out.append(f"{m_}: {t.nunique()} of {len(want)} batches" + (", duplicated rows" if t.duplicated().any() else ""))
+    return out
+
+
 def one_stream(arg):
-    """summarize_v4o.one_stream (levels, differences, its checks and retrieval statistics) plus the checks of the new
-    heads."""
-    f, cell, key, seed, labmap, pairs, eps, allow, caps = arg
+    """The raw coverage of the stream (coverage; a gap stops the script, or with --allow_incomplete leaves the stream
+    out: returns None tables), then summarize_v4o.one_stream (levels, differences, its checks and retrieval statistics)
+    plus the checks of the new heads."""
+    f, cell, key, seed, labmap, pairs, eps, allow, caps, cover = arg
+    prob = coverage(f, *cover)
+    if prob:
+        msg = (f"{f}: the raw rows do not cover the heads and batches of the meta file ({len(prob)} method(s): "
+               f"{'; '.join(prob[:4])}{'; ...' if len(prob) > 4 else ''}).")
+        if not allow:
+            raise SystemExit(msg + "  Stopped; --allow_incomplete leaves this stream out (listed under NOTES).")
+        return None, None, None, [msg + "  This stream is left out of every table."]
     R, C, facts, notes = SO.one_stream((f, cell, key, seed, labmap, pairs, eps, allow))
     X = pd.DataFrame(new_checks(f, labmap, caps))
     if len(X):
@@ -181,15 +211,15 @@ def one_stream(arg):
 
 
 def load_cell(cell: str, d: str, allow_incomplete: bool, notes: list):
-    """Job list, label map, files, tau source of every job and the discrepancy caps of a cell (one folder); strict: every
-    job finished (meta, raw and retr files), of version v4.1a with oracle_diag, with the same heads (else SystemExit
-    unless allow_incomplete)."""
+    """Job list, label map, files, tau source of every job, the discrepancy caps of a cell (one folder) and the methods and
+    batch count the raw file of every job must cover (one_stream checks them); strict: every job finished (meta, raw and
+    retr files), of version v4.1a with oracle_diag, with the same heads (else SystemExit unless allow_incomplete)."""
     d = Path(d)
     if not (d / "profile.json").exists():
         raise SystemExit(f"{cell} ({d}): no profile.json (not a run folder)")
     man = json.loads((d / "profile.json").read_text())
     keys = list(man["job_keys"])
-    labmaps, files, taus, caps, vers, miss = {}, {}, {}, {}, set(), []
+    labmaps, files, taus, caps, vers, miss, cover = {}, {}, {}, {}, set(), [], {}
 
     def bad(msg):
         if not allow_incomplete:
@@ -207,10 +237,19 @@ def load_cell(cell: str, d: str, allow_incomplete: bool, notes: list):
             bad(f"{cell} ({d}), job {x}: version {v!r}, oracle_diag {m['job'].get('oracle_diag')!r} (a v4.1a table needs "
                 f"version {VERSION!r} with oracle_diag).")
             continue
+        lab_of = {h["name"]: head_label(h) for h in m["heads"]}
+        rix = {lab_of[h["name"]]: h.get("rng_index") for h in m["heads"] if lab_of[h["name"]] in ("ref", "hallA")}
+        # the v4.1a fix moved hallA off the reference's random positions (and ordered its sets by the entrance index):
+        # a hallA on them was written before the fix
+        pre_fix = rix.get("hallA") is not None and rix.get("hallA") == rix.get("ref")
+        if pre_fix:
+            bad(f"{cell} ({d}), job {x}: hallA on the reference's random positions ({rix['ref']}): written before the "
+                f"v4.1a fix (its sets in the response order); rerun the job with this code (the runner redoes it); "
+                f"--allow_incomplete leaves hallA out of this job.")
         lm = {}
         for h in m["heads"]:
-            lab = head_label(h)
-            if lab is None:
+            lab = lab_of[h["name"]]
+            if lab is None or (pre_fix and lab.replace(":M1", "") == "hallA"):
                 continue
             if lab in lm.values():
                 raise SystemExit(f"{mf}: two heads have the label {lab!r}")
@@ -220,6 +259,8 @@ def load_cell(cell: str, d: str, allow_incomplete: bool, notes: list):
         labmaps[x] = lm
         files[x] = str(d / "raw" / f"{x}.csv.gz")
         taus[x] = str(m["job"].get("tau_source"))
+        # every head of the meta file and the local learner (the restart baseline PS), at every batch of the pass
+        cover[x] = ([str(m["job"]["local"])] if m["job"].get("local") else []) + [h["name"] for h in m["heads"]], m.get("T")
     if miss:
         bad(f"{cell} ({d}): {len(miss)} of {len(keys)} jobs not finished (meta, raw or retr file missing), e.g. {', '.join(miss[:3])}.")
     allhead = sorted(set(l for lm in labmaps.values() for l in lm.values()))
@@ -237,11 +278,14 @@ def load_cell(cell: str, d: str, allow_incomplete: bool, notes: list):
             raise SystemExit(f"{cell} ({d}): head {lab} with several dl_cap values {sorted(s)}")
     info = dict(cell=cell, dir=str(d), profile=man.get("profile"), code=code_version(str(d)), version=", ".join(sorted(vers)) or "unknown",
                 jobs=len(keys), missing=len(miss), caps={k: min(v) for k, v in caps.items()})
-    return keys, labmaps, files, taus, info, allhead
+    return keys, labmaps, files, taus, info, allhead, cover
 
 
 def val(r) -> str:
-    """mean [95% CI] (>= 2 seeds) or the mean alone marked as one seed."""
+    """mean [95% CI] (>= 2 seeds), the mean alone marked as one seed, or "no common seeds" (a pooled line without a seed
+    in every cell)."""
+    if int(r.n_seeds) == 0:
+        return "no common seeds"
     if int(r.n_seeds) == 1:
         return f"{S4.fmt(r['mean'])} (1 seed, no interval)"
     return f"{S4.fmt(r['mean'])} [{S4.fmt(r.lo)}, {S4.fmt(r.hi)}]"
@@ -254,7 +298,9 @@ def identical(r) -> bool:
 
 def sym(r) -> str:
     """Call of a difference by its interval: = identical (0 in every seed), < / > (interval below / above 0), ~ (contains
-    0), "1 seed" (no interval)."""
+    0), "1 seed" (no interval); empty without a common seed (val says so)."""
+    if int(r.n_seeds) == 0:
+        return ""
     if identical(r):
         return "="
     if int(r.n_seeds) == 1 or not np.isfinite(r.lo):
@@ -264,6 +310,8 @@ def sym(r) -> str:
 
 def call(r) -> str:
     """Call of an answer line A - B (lower is better for theta_err and rmse_f)."""
+    if int(r.n_seeds) == 0:
+        return "no common seeds"
     if identical(r):
         return "identical (0 in every seed)"
     if int(r.n_seeds) == 1 or not np.isfinite(r.lo):
@@ -294,7 +342,7 @@ def main(argv=None):
     od.mkdir(parents=True, exist_ok=True)
     notes, infos, tasks, expected, used, tau_of = [], [], [], {}, {}, {}
     for cell, d in cells.items():
-        keys, labmaps, files, taus, info, allhead = load_cell(cell, d, a.allow_incomplete, notes)
+        keys, labmaps, files, taus, info, allhead, cover = load_cell(cell, d, a.allow_incomplete, notes)
         infos.append(info)
         expected[cell] = allhead
         used[cell] = [k for k in keys if k in labmaps]
@@ -302,7 +350,7 @@ def main(argv=None):
             seed = int(k.split("_", 1)[0][1:])
             labs = ["PS"] + sorted(set(labmaps[k].values()))
             tau_of[(cell, k)] = taus[k]
-            tasks.append((files[k], cell, k, seed, labmaps[k], pairs_for(labs), a.eps, a.allow_incomplete, info["caps"]))
+            tasks.append((files[k], cell, k, seed, labmaps[k], pairs_for(labs), a.eps, a.allow_incomplete, info["caps"], cover[k]))
     if not tasks:
         raise SystemExit("no finished job")
     if a.workers > 1:
@@ -312,11 +360,27 @@ def main(argv=None):
         parts = [one_stream(t) for t in tasks]
     for p in parts:
         notes += p[3]
+    out_ = {(t[1], t[2]) for t, p in zip(tasks, parts) if p[0] is None}     # streams left out (incomplete raw rows)
+    for cell in used:
+        used[cell] = [k for k in used[cell] if (cell, k) not in out_]
+    parts = [p for p in parts if p[0] is not None]
+    if not parts:
+        raise SystemExit("no stream with complete raw rows")
     R = pd.concat([p[0] for p in parts], ignore_index=True)
     R["tau"] = [tau_of[(c, k)] for c, k in zip(R.cell, R.key)]
     C = pd.concat([p[1] for p in parts if len(p[1])], ignore_index=True) if any(len(p[1]) for p in parts) else pd.DataFrame()
     facts = pd.DataFrame([p[2] for p in parts])
     cl = list(cells)
+    # pooled lines (several cells): per seed the mean over the cells, so only the seeds present in every cell enter them
+    seeds_of = {c: sorted({int(s) for s in R.seed[R.cell == c]}) for c in cl}
+    common = sorted(set.intersection(*(set(v) for v in seeds_of.values()))) if len(cl) > 1 else seeds_of[cl[0]]
+    if len(cl) > 1 and not common:
+        msg = ("no common seeds: " + "; ".join(f"{c}: {', '.join(map(str, v)) or 'none'}" for c, v in seeds_of.items()) +
+               " (a pooled line is the per-seed mean over the cells: it needs seeds present in every cell).")
+        if not a.allow_incomplete:
+            raise SystemExit(msg + "  Stopped; --allow_incomplete makes the tables of the cells (pooled lines read "
+                                   "\"no common seeds\").")
+        notes.append(msg + "  The pooled lines read \"no common seeds\".")
     A = []
     for tau in TAUS:
         X = R if tau == "all" else R[R.tau == tau]
@@ -336,6 +400,9 @@ def main(argv=None):
                                  f"{i['jobs'] - i['missing']} of {i['jobs']} jobs)" for i in infos) + ".",
             f"Seeds: {', '.join(map(str, seeds))}" + ("  (1 seed: means only, no interval)." if one else
                                                       " (mean [95% t interval over the seeds])."),
+            *([("Seeds per cell: " + "; ".join(f"{c}: {', '.join(map(str, v))}" for c, v in seeds_of.items()) +
+                ".  Pooled lines: the seeds of every cell, " + (", ".join(map(str, common)) if common else "none (no common seeds)") +
+                ".")] if len(cl) > 1 else []),
             "Discrepancy cap (dl_cap) of hall2 / hallA: " + (", ".join(caps) if caps else "none") +
             " (0 = every candidate; n = a uniform random subset of n candidates when there are more).", ""]
     if notes:
@@ -343,7 +410,8 @@ def main(argv=None):
                 [f"- {n}" for n in notes] + [""]
     else:
         head += ["Every job of every folder is finished, of version v4.1a with oracle_diag, every job of a cell has the same "
-                 "heads, and every stream has the columns the tables read.", ""]
+                 "heads, its raw rows cover every head and the local learner at every batch, and every stream has the "
+                 "columns the tables read.", ""]
     head += ["Heads in each cell: " + "; ".join(f"{c}: {', '.join(['PS'] + v)}" for c, v in expected.items()) + ".", ""]
     head += ["Heads are named " + " ".join(__doc__.split("Heads are named", 1)[1].split("Metrics (row", 1)[0].split()), ""]
 
