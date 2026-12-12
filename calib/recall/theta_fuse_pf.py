@@ -45,6 +45,20 @@ Random numbers: numpy generators of their own, seeded from (pass seed, tag, stre
 for a fuser and from (head seed, tag, stream, tf_pseed) for a head (driver; stream = ``stream_id``, so the streams of
 one seed get different draws); the entrance labels of the borrowed discrepancy use the head's torch stream as for the
 grid head (seeded by pass seed and head position, the repository's rule).  No other stream is touched.
+
+Version "v4.2 screen" (opt-in, ``ParticleThetaFuser(kappa=...)``; default None = the gate argument decides, as above):
+tempered coverage gate.  Batch t enters theta with the tempered likelihood
+    L_t(theta)^alpha_t,   alpha_t = c_t ** kappa,   c_t = (number of quarters of [0, 1] its inputs reach) / 4,
+c_t in {0.25, 0.5, 0.75, 1} (the gate's rule, ``quarters``), so a batch that reaches all four quarters always has
+alpha_t = 1; kappa = 0 gives alpha_t = 1 for every batch (gate off), kappa = inf gives alpha_t = 0 for every batch that
+misses a quarter (the binary gate).  alpha_t depends on the batch's inputs only.  kappa = "given": alpha_t comes with the
+batch (``add_batch(x, y, alpha)``; the screen's alpha-oracle).  Storage: a batch with alpha_t = 0 is stored as None,
+exactly as a gated batch (log L_t = 0); every other batch as (x, y, s_t^2) as without the gate, with alpha_t in
+``self.alpha`` when 0 < alpha_t < 1; ``loglik`` returns alpha_t log L_t.  Every place where a batch's theta likelihood
+enters reads ``loglik``: the forward filter of ``close_segment`` and hence its FFBSm smoother (which reweights the
+filter particles through the transition only), ``filter_from``, and on the head side ``search_build`` / ``step_update``;
+the move (transition T) reads no likelihood.  So kappa = 0 reproduces gate=False and kappa = inf reproduces gate=True
+bit for bit (same data, histories, smoothed laws and filters).  The driver does not expose kappa (no head uses it).
 """
 from __future__ import annotations
 
@@ -87,6 +101,36 @@ def systematic(w: np.ndarray, M: int, u0: float) -> np.ndarray:
     return np.minimum(np.searchsorted(c, u, side="right"), len(w) - 1)
 
 
+def quarters(x) -> int:
+    """Number of quarters of [0, 1] that the inputs x reach: the rule of the gate (add_batch) and of the v4.2 tempering."""
+    return int(len(np.unique(np.clip(np.floor(4.0 * np.asarray(x, float).reshape(-1)).astype(int), 0, 3))))
+
+
+def parse_kappa(kappa):
+    """v4.2: the tempering exponent of ParticleThetaFuser: None (off), a number >= 0 or inf (also the strings "inf",
+    "0.5", ...), or "given" (alpha_t supplied with every batch).  Anything else is refused."""
+    if kappa is None or (isinstance(kappa, str) and kappa.strip().lower() == "given"):
+        return None if kappa is None else "given"
+    if isinstance(kappa, (bool, np.bool_)):
+        raise ValueError(f"kappa={kappa!r}: a number >= 0, inf or 'given'")
+    try:
+        k = float(kappa)
+    except (TypeError, ValueError):
+        raise ValueError(f"kappa={kappa!r}: a number >= 0, inf or 'given'") from None
+    if math.isnan(k) or k < 0.0:
+        raise ValueError(f"kappa={kappa!r}: a number >= 0, inf or 'given'")
+    return k
+
+
+def coverage_alpha(x, kappa: float) -> float:
+    """v4.2: alpha_t = c_t ** kappa with c_t = quarters(x) / 4; 1 for a batch that reaches all four quarters (any kappa),
+    0 for every other batch when kappa = inf, 1 for every batch when kappa = 0."""
+    c = quarters(x) / 4.0
+    if c >= 1.0:
+        return 1.0
+    return float(c ** float(kappa))
+
+
 def moments(th: np.ndarray, w: np.ndarray) -> Tuple[float, float]:
     m = float(w @ th)
     return m, float(math.sqrt(max(float(w @ (th - m) ** 2), 0.0)))
@@ -103,10 +147,14 @@ def w1(xa: np.ndarray, wa: np.ndarray, xb: np.ndarray, wb: np.ndarray) -> float:
 
 
 class ParticleThetaFuser:
-    """Particle version of ThetaFuser (same arguments, plus the particle count M and the seed of its own stream)."""
+    """Particle version of ThetaFuser (same arguments, plus the particle count M and the seed of its own stream).
+
+    kappa (opt-in, v4.2; None = off, the gate argument decides as before): tempered coverage gate, alpha_t = c_t ** kappa
+    (module text); a number >= 0, inf ("inf") or "given" (alpha_t passed to add_batch).  Needs gate=False: kappa = inf
+    is the binary gate."""
 
     def __init__(self, sigma_eps: float, q: float = 0.02, gate: bool = False, hazard: float = 0.1, M: int = 1024,
-                 seed: Sequence[int] = (0,), lo: float = 0.0, hi: float = 3.0, G: int = 1201):
+                 seed: Sequence[int] = (0,), lo: float = 0.0, hi: float = 3.0, G: int = 1201, kappa=None):
         self.h = float(hazard)
         self.q = float(q)
         self.s2 = float(sigma_eps) ** 2
@@ -118,13 +166,25 @@ class ParticleThetaFuser:
         self.data: list = []                        # per batch: (x, y, s_t^2), or None for a gated batch (L_t = 1)
         self.smo: Dict[int, Tuple[np.ndarray, np.ndarray]] = {}    # batch -> (particles, smoothed weights)
         self.seconds = 0.0                          # time spent in add_batch and close_segment
+        # v4.2 (opt-in): tempered coverage gate; None = off (nothing below reads it, the earlier arithmetic exactly)
+        self.kappa = parse_kappa(kappa)
+        if self.kappa is not None and self.gate:
+            raise ValueError("kappa replaces the binary gate (kappa = inf is the gate): use gate=False with kappa")
+        self.alpha: Dict[int, float] = {}           # v4.2: batch -> alpha_t of the batches with 0 < alpha_t < 1
+        self.alphas: list = []                      # v4.2: alpha_t of every batch (tempered fusers only)
 
     # ------------------------------------------------------------------ model
-    def add_batch(self, x, y) -> None:
+    def add_batch(self, x, y, alpha=None) -> None:
+        """Stores batch t = len(data).  alpha (v4.2, a tempered fuser only): its alpha_t in [0, 1] instead of
+        c_t ** kappa (required with kappa = "given")."""
         s0 = time.time()
         x = np.asarray(x, float).reshape(-1)
         y = np.asarray(y, float).reshape(-1)
-        if self.gate and len(np.unique(np.clip(np.floor(4.0 * x).astype(int), 0, 3))) < 4:
+        if self.kappa is not None:                  # v4.2 (opt-in): tempered coverage gate
+            self._add_tempered(x, y, alpha)
+        elif alpha is not None:
+            raise ValueError("add_batch(alpha=...) needs a tempered fuser (kappa)")
+        elif self.gate and len(np.unique(np.clip(np.floor(4.0 * x).astype(int), 0, 3))) < 4:
             self.data.append(None)
         else:
             ys = np.sin(5.0 * self.grid[:, None] * x[None, :]) + 5.0 * x[None, :]
@@ -132,13 +192,41 @@ class ParticleThetaFuser:
             self.data.append((x, y, max(self.s2, float(sse.min()) / len(x))))
         self.seconds += time.time() - s0
 
+    def _add_tempered(self, x: np.ndarray, y: np.ndarray, alpha) -> None:
+        """v4.2: alpha_t = 0 -> None (the gated batch exactly); else (x, y, s_t^2) as without the gate, alpha_t in
+        self.alpha when it is not 1."""
+        if alpha is None:
+            if self.kappa == "given":
+                raise ValueError("kappa='given': add_batch needs alpha")
+            a = coverage_alpha(x, self.kappa)
+        else:
+            a = float(alpha)
+            if not 0.0 <= a <= 1.0:                 # also refuses nan
+                raise ValueError(f"alpha={alpha!r}: a number in [0, 1]")
+        t = len(self.data)
+        self.alphas.append(a)
+        if a == 0.0:
+            self.data.append(None)
+            return
+        ys = np.sin(5.0 * self.grid[:, None] * x[None, :]) + 5.0 * x[None, :]      # the arithmetic of the ungated branch
+        sse = ((y[None, :] - ys) ** 2).sum(1)
+        self.data.append((x, y, max(self.s2, float(sse.min()) / len(x))))
+        if a != 1.0:
+            self.alpha[t] = a
+
+    def alpha_of(self, t: int) -> float:
+        """Weight of batch t's log likelihood in theta: 0 for a gated batch (data None), alpha_t for a tempered one, else 1."""
+        return 0.0 if self.data[t] is None else float(self.alpha.get(t, 1.0))
+
     def loglik(self, t: int, th: np.ndarray) -> np.ndarray:
-        """log L_t at the particles th (0 for a gated batch)."""
+        """log L_t at the particles th (0 for a gated batch; alpha_t log L_t for a tempered batch, v4.2)."""
         d = self.data[t]
         if d is None:
             return np.zeros(len(th))
         x, y, s2 = d
         r = y[None, :] - (np.sin(5.0 * th[:, None] * x[None, :]) + 5.0 * x[None, :])
+        if t in self.alpha:                         # v4.2 tempered batch (empty unless kappa is set)
+            return self.alpha[t] * (-0.5 * (r * r).sum(1) / s2)
         return -0.5 * (r * r).sum(1) / s2
 
     def move(self, th: np.ndarray, rng: np.random.Generator) -> Tuple[np.ndarray, np.ndarray]:

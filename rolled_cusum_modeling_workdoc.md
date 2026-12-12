@@ -5042,3 +5042,271 @@ and its segment label describe its pool (all candidates); its retrieval rows kee
 the response rule's evaluation columns. top1th's entrance is the first of the retained set in select_q's order (the
 largest q; with the label prior off, as in these heads, the smallest D_n^2). Without oracle_diag the d_theta /
 d_delta columns are nan (the truth is then not built). Tested with the window W0 of the v4 heads.
+
+### v4.2 screen (2026-12-12): tempered coverage gate and three-layer theta priors in the fast screen
+
+Two opt-in questions about the theta side of the particle fused head, asked through the fast screen (section "v4.1
+fast screen"): (A) instead of dropping a batch whose inputs miss a quarter of [0, 1] (the binary gate) or using it in
+full (gate off), give its theta likelihood a weight that grows with its input coverage; (B) a theta prior with three
+layers, the recalled laws, a population layer over the whole history and the flat part, so that a query without a
+response match gets the population prior instead of the flat one and a matched query can keep some population mass.
+Not a new method: no head, profile or full run uses either option. Code: `calib/recall/theta_fuse_pf.py` (the fuser
+option), `calib/recall/quick_theta_screen.py` (options, sources, reports), checks `calib/recall/test_theta_gate_v42.py`
+(new). Everything is opt-in: the fuser without kappa, every head and profile, and a screen run without --kappa and
+without a v4.2 source compute, print and write exactly what they did before (item 6).
+
+**1. Tempered coverage gate** (`ParticleThetaFuser(..., kappa=K)`; default None = the gate argument decides, the earlier
+code path). Batch t enters theta with the tempered likelihood
+
+    L_t(theta)^alpha_t,   alpha_t = c_t ** K,   c_t = q_t / 4,   q_t = number of quarters of [0, 1] its inputs reach
+
+(q_t: the gate's rule, floor(4 x) clipped to 0..3, `theta_fuse_pf.quarters`), i.e. the log weight
+alpha_t log L_t(theta) = -alpha_t SSE_t(theta) / (2 s_t^2) with the batch scale s_t^2 = max(sigma_eps^2, min_g SSE_t(g)
+/ N_t) of the untempered batch (unchanged). A batch that reaches all four quarters has alpha_t = 1 for every K;
+K = 0 gives alpha_t = 1 for every batch (the gate off), K = inf gives alpha_t = 0 for every batch that misses a quarter
+(the gate on). With c_t = 1/4, 1/2, 3/4: K = 0.5 gives 0.5, 0.707, 0.866; K = 1 gives 0.25, 0.5, 0.75; K = 2 gives
+0.0625, 0.25, 0.5625; K = 4 gives 0.0039, 0.0625, 0.316. alpha_t depends on the batch's inputs only.
+- Storage (`add_batch`): a batch with alpha_t = 0 is stored as None, exactly as a gated batch (log L_t = 0; the screen
+  counts it as "no theta update"); every other batch as (x, y, s_t^2) with the arithmetic of the ungated branch, and
+  alpha_t in `self.alpha` when 0 < alpha_t < 1. `loglik(t, theta)` returns alpha_t times the ungated log likelihood for
+  those batches, the ungated one otherwise. `alpha_of(t)` gives the weight used (0 for a batch stored as None).
+- Where it enters: every place that weights particles by a batch reads `loglik`. (i) The forward filter of
+  `close_segment` (history): after the systematic resampling and the move by T, w_i^b is proportional to
+  L_b(theta_i^b)^alpha_b. (ii) The FFBSm smoother of `close_segment`: w_i^{b|e} = w_i^b sum_j w_j^{b+1|e}
+  T(theta_i^b, theta_j^{b+1}) / sum_k w_k^b T(theta_k^b, theta_j^{b+1}) reads only the (tempered) forward weights and T,
+  so every smoothed law s_a of the history (the pi_a of a recalled prior) is the law of the tempered model. (iii)
+  `filter_from` (the query's filter over tau..t): the same reweighting at every batch. (iv) Head side (`search_build`,
+  `step_update`): also through `loglik`, but no head passes kappa. The transition T (`move`, `trans_pdf`) reads no
+  likelihood and there is no other move step (no jitter or MCMC step weighted by a likelihood), so nothing else is
+  tempered. The multiplication is exact (log weights times alpha_t, no approximation).
+- K = 0 and K = inf reproduce gate=False and gate=True bit for bit (stored batches, smoothed laws, search-step priors
+  and filters), because alpha_t = 1 stores the ungated batch with no entry in `self.alpha` and alpha_t = 0 stores None.
+- K = "given": alpha_t comes with every batch (`add_batch(x, y, alpha)`, alpha in [0, 1]); used by the screen's
+  alpha-oracle. kappa needs gate=False (K = inf is the gate); invalid values (negative, nan, a bool, text other than
+  "inf" / "given") are refused, and so is an alpha passed to a fuser without kappa.
+
+**2. Screen option --kappa.** `--kappa K` (a number >= 0, inf, or alpha-oracle[:thr]) replaces --gate: leave --gate at
+auto (an explicit --gate on / off with --kappa is refused). The stream number (and so the fuser seed and every
+per-query generator) is the gated oracle job's (PS-Oracle-BRPC-F-Gate) for K = inf and the ungated job's otherwise, so
+K = 0 and K = inf reproduce --gate off and --gate on exactly (every query, every number), and every finite K runs on
+the random numbers of the gate off (the tempering is the only difference at the start of each draw; the trajectories
+then diverge with the weights). `--grid kappa=0,0.5,1,2,4,inf,alpha-oracle` sweeps it (the values are written as
+exact labels: the %g form when it reads back as the same number, as 0, 0.5, inf, alpha-oracle:0.05, else Python's
+repr, as 1.000001, so every check and every run uses the full value; a value given twice is refused; the same rule
+writes the numbers of the three-layer names). The stream line reports kappa, the share of batches that miss a
+quarter, their mean alpha_t and the share of them with alpha_t = 0; the JSON stream entry "alpha" holds these and the
+smallest alpha_t of the batches that reach all quarters (always 1 for K).
+- alpha-oracle[:thr] (ORACLE, evaluation only, default thr = 0.05): alpha_t = 1 if the partial-projection bias
+  b_I(t) = |theta*_I - theta*| (`multiregime.projection_bias`: theta*_I the projection of the batch's true curve on
+  its input interval, theta* the full-interval one) is below thr, else 0, for every batch whose input interval is not
+  [0, 1], whatever its quarters; 1 for batches on [0, 1] (b_I = 0 there), also when their few inputs miss a quarter
+  (design S with small batches). In design H the batches whose interval is not [0, 1] are exactly those that miss a
+  quarter (interval starts and widths are multiples of 1/4, at most 3/4 wide; batches of 6 or more stratified inputs on
+  [0, 1] reach every quarter). It reads the truth, so it is flagged wherever its numbers appear: every source row of
+  its run ("oracle"), the titles and block headers of its tables ("ORACLE gate"), its row in every --grid series table
+  ("[ORACLE]", with a note in the table's title) and the grid JSON ("oracle": one flag per value, next to each run's
+  config oracle_gate). An oracle diagnostic, not a bound: its fixed bias threshold does not minimise the posterior
+  error (on first visits in design H, K = 2 beats it for distance, all and flat, item 7). Stream number: the ungated
+  job's.
+
+**3. Three-layer prior sources.** The prior of a query at batch t is
+
+    pi_t = w_rec sum_{a in R_t} q_a s_a + w_pop pi_pop + w_0 U[0, 3],      w_rec + w_pop + w_0 = 1,
+
+with w_0 = w_flat of the tuned file (0.02), s_a the smoothed law of batch a (history), R_t and q_a the grid rule's
+retained set and weights (the set and weights of distance; R_t is empty when Q_t is empty, "no match"), and
+
+    pi_pop = (1 / N_t) sum_{a in C_t} s_a,      C_t = every candidate entrance of the query,
+
+the batches a of the closed segments with a + m - 1 <= segment end (N_t of them): exactly the set and weights of the
+sources all / all-always (`oracle.select_all` over the candidates, in the grid rule's response-rank order; the same
+smoothed laws). Sources (trigger "always": every query has candidates, so they fire at every query):
+
+| source | match (R_t not empty) | no match |
+|---|---|---|
+| pop-fallback | (w_rec, w_pop) = (1 - w_0, 0): the distance prior | (0, 1 - w_0): the all-always prior |
+| three-layer:<w> | (1 - w_0 - w, w) | (0, 1 - w_0) |
+| three-layer-vh[:<v0>[:<w>]] (control) | w_rec = (1 - w_0 - w) / (1 + V_t / v0), w_pop = 1 - w_0 - w_rec | (0, 1 - w_0) |
+| pop-only | (0, 1 - w_0) | (0, 1 - w_0) |
+
+- three-layer:<w>: predefined w = 0.1 and 0.3 (rows three-layer:0.1, three-layer:0.3), any 0 <= w <= 1 - w_0 on the
+  command line (written exactly, as the kappa labels; a larger w is refused); three-layer:0 is pop-fallback.
+- Weights checked before anything runs: every three-layer source of a run (listed, the reference pop-fallback, the
+  default list, --grid_cols) against the w_flat of the tuned file, 0 <= w_0 <= 1 and 0 <= w <= 1 - w_0 compared at
+  full precision, so that w_rec and w_pop are >= 0 at every query (prior_sample drops a component of negative weight
+  and renormalises, so a negative layer weight would sample another prior than the one reported); otherwise the run is
+  refused (with w_flat = 0.8, for example, the default list's three-layer:0.3 would have w_rec = -0.1).
+  `layer_weights` also refuses a negative weight, for callers that skip the check.
+- three-layer-vh: V_t = sum_{a in R_t} q_a (m_a - sum_b q_b m_b)^2, m_a = the mean of s_a (sum_i w_i theta_i over its
+  particles): the q-weighted variance of the retained laws' means, the disagreement among the recalled entrances; the
+  mass it removes from w_rec goes to pi_pop. Default v0 = 0.01 (a spread of 0.1 in the means halves w_rec) and w = 0,
+  so with V_t = 0 (one retained entrance, or equal means) it is pop-fallback; "three-layer-vh" alone means
+  three-layer-vh:0.01, three-layer-vh:<v0>:<w> starts from three-layer:<w> instead. A control, not a proposal.
+- pop-only: w_rec = 0 at every query, so pi_t = (1 - w_0) pi_pop + w_0 U[0, 3], which IS the all-always prior: pop-only
+  is an alias of all-always (the same code branch, identical numbers), kept as a row of its own for the tables.
+- Sampling: the layers are stacked into one mixture for `prior_sample`: the components a in R_t with weight
+  w_rec q_a / (w_rec + w_pop), then the components a in C_t with w_pop / N_t / (w_rec + w_pop) (an entrance in both
+  layers appears twice), all times 1 - w_0, then the flat part w_0; one systematic draw over the stacked components
+  with the query's common generator, as for the flat part of every prior. Each layer is a contiguous block of the
+  cumulative weights, so it gets floor or ceil of M w_layer particles (and each component floor or ceil of M times
+  its weight): the counts are fixed by the weights up to the draw's single offset, no multinomial noise. A layer of
+  weight 0 is left out (no component of weight 0), so pop-fallback is the distance prior or the all-always prior to
+  the last digit. The filter over tau..t then uses the same generator: common filtering draws across all sources at a
+  query, as in v4.1. The sources make no random selection, so they need no generator tag (711-716 unchanged).
+- Every source can be run under the gate off, the gate on, any K or the alpha-oracle (the history is the tempered
+  fuser's).
+
+**4. Reports** of a v4.2 run (one with --kappa or with a v4.2 source listed; the v4.1 run is unchanged):
+- per source, next to the v4.1 columns: MAE over all queries (local estimate where the source does not fire), the
+  coverage of the central 90% interval and its mean width, over all queries (the local interval where the source does
+  not fire; cov90, width) and over the queries where it fires (cov90 m, width m), the mean layer weights w_rec, w_pop
+  (three-layer sources), and popfb - P = mean over all queries of (error of pop-fallback - error of P), paired, next to
+  dist - P (negative: pop-fallback has the smaller error); with >= 3 seeds the paired 95% t intervals over seeds of
+  popfb - P too (as for dist - P);
+- the interval after batch t: [Q(0.05), Q(0.95)] of the filtered particles (theta_i, w_i) of the query (the weights
+  before any resampling), Q(p) = the smallest particle whose cumulative weight (particles sorted) reaches p
+  (`predictive.wquantile`, the rule of a full run's th_lo90 / th_hi90); covered when theta*_t is inside, ends
+  included;
+- an "all queries" block (every query pooled) after the revisit and first-visit blocks;
+- --by_n: MAE over all queries, cov90 and popfb - P by n (with intervals); --horizon up to m = 6;
+- --grid: after the v4.1 series table, per visit block a series of popfb - P and one of MAE / cov90 / width, with
+  distance and the run's v4.2 sources as columns by default (--grid_cols chooses); the row of a run with the
+  alpha-oracle gate is marked [ORACLE] in every series table, and every table with such a row says so in its title;
+- JSON: version "v4.2 screen", config kappa (label), v42 = true, oracle_gate; every query's lo, hi per source and
+  lo_local, hi_local; w_rec, w_pop, V of the three-layer sources; each stream's alpha entry; a --grid file also
+  grid.oracle (one flag per value).
+- Sources: pop-fallback joins the references (always computed in a v4.2 run); the default list (no --priors) adds the
+  five v4.2 rows pop-fallback, three-layer:0.1, three-layer:0.3, pop-only, three-layer-vh:0.01.
+
+**5. Checks** (`python -m calib.recall.test_theta_gate_v42`, about 35 s; test_quick_theta_screen, test_theta_fuse_pf
+and test_theta_fuse pass unchanged):
+- defaults unchanged: sha256 digests pinned with the code before v4.2 (numpy 2.4.6, scipy 1.17.1; skipped with a note
+  under other versions): the fuser without kappa, gate on and off (stored batches, smoothed laws, four search-step
+  priors and filters of a synthetic stream with partial batches), the screen's JSON (short design H stream: gate auto,
+  gate off, horizon 6) and its printed tables (one seed; three seeds with --by_n --per_seed and obs sources; a --grid
+  with t intervals);
+- alpha_t on inputs reaching 1, 2, 3, 4 quarters for K = 0, 0.5, 1, 2, 4, inf; the stored batch equals the ungated one
+  and loglik equals alpha_t times the ungated loglik to the last digit; alpha_t = 0 stored as None; invalid kappa and
+  alpha values refused;
+- K = 0 equals gate off and K = inf equals gate on, bit for bit (fuser: also alpha passed with every batch; screen:
+  every query of a stream with every v4.1 and v4.2 source, the independent stream included, and the stream numbers);
+- exactness: a fuser whose loglik multiplies the ungated one by alpha_t (another route) gives the tempered fuser's
+  smoothed laws, priors and filters to the last digit (K = 0.5, 1, 3); a one-batch filter has the weights of
+  L_t^alpha_t;
+- layer weights (sum 1 with w_0, match / no match, the vh formula, V = 0 and V = v0), mix_layers, and the particle
+  count of every layer within floor / ceil of M w_layer over 360 draws (M = 37, 64, 1000);
+- a real stream with K = 1: pop-fallback equals distance on every matched query and all-always on every unmatched one
+  (estimate, interval, set size); three-layer:0 = pop-fallback; three-layer:<w> weights and set sizes; vh weights and
+  V >= 0, V = 0 with one retained entrance and then vh = pop-fallback; pop-only = all-always at every query;
+- truth isolation: another truth (theta*, regime labels, true curves, phi, phases, regimes of the segments; data and
+  segment boundaries unchanged) changes no estimate, interval or layer weight of any non-oracle source (K = 1 and
+  inf; the oracle sources change), and the alpha-oracle's weights are 1{b_I < 0.05} on the partial batches, 1
+  elsewhere, and change with the truth;
+- the coverage statistic on synthetic particles and queries (wquantile on exact weights and on a normal law; cov90,
+  width, matched versions, MAE over all queries, popfb - P, by n) and the t interval of popfb - P over seeds (also
+  printed);
+- command line: --kappa values and refusals (negative, nan, "given", --gate with --kappa, also in --grid; unknown or
+  out-of-range three-layer names), --grid kappa=0,inf equals --gate off / on in every v4.1 number (2600 numbers) and
+  stream number, --kappa 1 with --horizon 6 and --by_n, the "all queries" block, JSON version and configuration, the
+  alpha-oracle flags every source;
+- exact labels: the documented labels unchanged; 614 values (random, subnormal, repr-only) read back exactly from
+  their labels; --grid kappa=1.000001,1.000002 gives two runs at those values, kappa 1.000001 runs apart from 1 (fuser
+  and command line), three-layer:0.9800001 is refused against 1 - w_flat = 0.98 while three-layer:0.98 is accepted
+  with w_rec = 0, a value given twice in --grid kappa is refused;
+- the alpha-oracle in --grid (--kappa alpha-oracle --grid horizon=1,2; --grid kappa=1,alpha-oracle): the note in the
+  title of all 9 series tables, every oracle row marked and only those, the titles, block headers and rows of its
+  per-run tables flagged, grid.oracle per value in the JSON (none in a v4.1 grid);
+- weight checks (tuned files with w_flat = 0.8 and 1.2): the default list, listed sources and --grid_cols refused
+  before the first stream, valid sources and v4.1 runs accepted, layer_weights refuses negative weights.
+  Before / after these fixes, small runs (three seeds; every K value and three-layer source, the default list with
+  K = 1, the gate on with v4.2 sources, the alpha-oracle with --grid horizon) give identical JSON numbers, and their
+  printed output differs only by the oracle flags; the seed-1000 design H grid of item 7 (seven K values, eight
+  sources, 1024 particles) reproduces all 23462 numbers of its earlier JSON (only grid.oracle is new).
+
+**6. Real streams, identity.** Seed 1000, both phases, 1024 particles, design H and design H with partial_width =
+0.75, `--grid kappa=0,0.5,1,2,4,inf,alpha-oracle` with the sources distance, all, flat, pop-fallback, three-layer:0.1,
+three-layer:0.3, pop-only, three-layer-vh. Every seed-1000 number of the v4.1 screen10 outputs (folder
+figs/recall/s02/v4.1/screen10, both visit types; distance, all, flat, and all-always against pop-only) is reproduced
+exactly: K = inf against Hg (gate on), K = 0 against Hn (gate off), partial_width 0.75 with K = 0 against c75_Hn; and
+partial_width 0.75 with K = inf against a run of the code before v4.2 with --gate on (no screen10 output exists for it):
+118 numbers each, 0 differences, equal stream numbers. With horizon 6 and --by_n a design H stream (seed 1000, 256
+particles, K = 1) runs in 9 s.
+
+**7. Seed 1000** (one seed, both phases pooled: 420 revisit and 54 first-visit queries; one seed gives no interval,
+so these are indications, not results). Cells: MAE on revisits / MAE on first visits (all queries; the local estimate
+where a source does not fire) / coverage of the 90% interval over all queries.
+
+Design H:
+
+| source | gate off (K = 0) | K = 0.5 | K = 1 | K = 2 | K = 4 | gate on (K = inf) | alpha-oracle (ORACLE) |
+|---|---|---|---|---|---|---|---|
+| distance | 0.1920 / 0.1728 / 0.766 | 0.1592 / 0.1507 / 0.812 | 0.1266 / 0.1143 / 0.852 | 0.0656 / 0.0797 / 0.930 | 0.0374 / 0.1066 / 0.977 | 0.0558 / 0.1312 / 0.979 | 0.0313 / 0.0964 / 0.964 |
+| all | 0.1937 / 0.1747 / 0.768 | 0.1561 / 0.1547 / 0.806 | 0.1227 / 0.1076 / 0.846 | 0.0618 / 0.0818 / 0.928 | 0.0513 / 0.1001 / 0.983 | 0.0811 / 0.1259 / 0.989 | 0.0476 / 0.0971 / 0.975 |
+| flat | 0.2273 / 0.1852 / 0.755 | 0.2144 / 0.1743 / 0.795 | 0.2008 / 0.1618 / 0.835 | 0.1645 / 0.1293 / 0.920 | 0.1531 / 0.1373 / 0.992 | 0.2064 / 0.1930 / 0.992 | 0.1523 / 0.1569 / 0.975 |
+| pop-fallback | 0.1920 / 0.1789 / 0.766 | 0.1592 / 0.1597 / 0.812 | 0.1266 / 0.1309 / 0.850 | 0.0656 / 0.1099 / 0.926 | 0.0374 / 0.1185 / 0.973 | 0.0558 / 0.1548 / 0.973 | 0.0313 / 0.0991 / 0.968 |
+| three-layer:0.1 | 0.1896 / 0.1793 / 0.774 | 0.1592 / 0.1599 / 0.810 | 0.1268 / 0.1224 / 0.848 | 0.0655 / 0.1101 / 0.926 | 0.0377 / 0.1158 / 0.975 | 0.0575 / 0.1535 / 0.977 | 0.0324 / 0.0979 / 0.970 |
+| three-layer:0.3 | 0.1897 / 0.1793 / 0.768 | 0.1580 / 0.1592 / 0.812 | 0.1264 / 0.1260 / 0.848 | 0.0625 / 0.1111 / 0.926 | 0.0399 / 0.1110 / 0.979 | 0.0628 / 0.1534 / 0.981 | 0.0346 / 0.0979 / 0.975 |
+| pop-only | 0.1937 / 0.1808 / 0.768 | 0.1561 / 0.1637 / 0.806 | 0.1227 / 0.1243 / 0.844 | 0.0618 / 0.1120 / 0.924 | 0.0513 / 0.1120 / 0.979 | 0.0811 / 0.1496 / 0.983 | 0.0476 / 0.0997 / 0.979 |
+| three-layer-vh:0.01 | 0.1854 / 0.1805 / 0.772 | 0.1531 / 0.1602 / 0.814 | 0.1165 / 0.1323 / 0.859 | 0.0577 / 0.1109 / 0.924 | 0.0386 / 0.1178 / 0.973 | 0.0544 / 0.1541 / 0.979 | 0.0351 / 0.0974 / 0.973 |
+
+Design H, partial_width = 0.75:
+
+| source | gate off (K = 0) | K = 0.5 | K = 1 | K = 2 | K = 4 | gate on (K = inf) | alpha-oracle (ORACLE) |
+|---|---|---|---|---|---|---|---|
+| distance | 0.0658 / 0.1032 / 0.920 | 0.0587 / 0.0987 / 0.928 | 0.0520 / 0.0902 / 0.937 | 0.0411 / 0.0812 / 0.958 | 0.0282 / 0.0829 / 0.981 | 0.0497 / 0.1416 / 0.989 | 0.0167 / 0.0457 / 0.992 |
+| all | 0.0706 / 0.1032 / 0.918 | 0.0651 / 0.1006 / 0.928 | 0.0566 / 0.0939 / 0.945 | 0.0462 / 0.0859 / 0.960 | 0.0360 / 0.0878 / 0.985 | 0.0813 / 0.1480 / 0.992 | 0.0386 / 0.0521 / 0.992 |
+| flat | 0.1385 / 0.1264 / 0.907 | 0.1367 / 0.1228 / 0.918 | 0.1343 / 0.1183 / 0.932 | 0.1293 / 0.1197 / 0.947 | 0.1224 / 0.1216 / 0.983 | 0.2063 / 0.1927 / 0.992 | 0.1291 / 0.0702 / 0.996 |
+| pop-fallback | 0.0658 / 0.0769 / 0.916 | 0.0587 / 0.0801 / 0.924 | 0.0520 / 0.0728 / 0.932 | 0.0411 / 0.0642 / 0.951 | 0.0282 / 0.0604 / 0.973 | 0.0497 / 0.1231 / 0.979 | 0.0167 / 0.0404 / 0.987 |
+| three-layer:0.1 | 0.0666 / 0.0767 / 0.914 | 0.0610 / 0.0803 / 0.928 | 0.0536 / 0.0725 / 0.937 | 0.0413 / 0.0649 / 0.949 | 0.0289 / 0.0608 / 0.970 | 0.0513 / 0.1211 / 0.981 | 0.0178 / 0.0391 / 0.989 |
+| three-layer:0.3 | 0.0672 / 0.0770 / 0.916 | 0.0596 / 0.0804 / 0.926 | 0.0535 / 0.0738 / 0.937 | 0.0414 / 0.0653 / 0.954 | 0.0295 / 0.0602 / 0.975 | 0.0579 / 0.1222 / 0.981 | 0.0206 / 0.0400 / 0.987 |
+| pop-only | 0.0706 / 0.0769 / 0.914 | 0.0651 / 0.0819 / 0.924 | 0.0566 / 0.0766 / 0.941 | 0.0462 / 0.0689 / 0.954 | 0.0360 / 0.0653 / 0.977 | 0.0813 / 0.1295 / 0.981 | 0.0386 / 0.0468 / 0.987 |
+| three-layer-vh:0.01 | 0.0632 / 0.0770 / 0.914 | 0.0570 / 0.0803 / 0.932 | 0.0523 / 0.0729 / 0.939 | 0.0394 / 0.0640 / 0.956 | 0.0275 / 0.0604 / 0.977 | 0.0459 / 0.1205 / 0.981 | 0.0196 / 0.0397 / 0.987 |
+
+Readings (one seed): on revisits (the grid rule matches every revisit query here, so pop-fallback = distance there)
+the error of distance falls monotonically from the gate off to K = 4 and is lower at K = 4 than with the gate on
+(design H 0.037 against 0.056; partial_width 0.75 0.028 against 0.050), with the alpha-oracle lower still (0.031,
+0.017); on first visits K = 2 is best (0.080 and 0.081 against 0.131 and 0.142 with the gate on, 0.173 and 0.103
+with the gate off). Coverage rises with K (design H 0.77 at the gate off, 0.93 at K = 2,
+0.98 with the gate on); the mean width of distance's interval is 0.33 / 0.29 / 0.27 / 0.41 at K = 0 / 1 / 4 / inf
+(design H), so the gate on covers with wide intervals. pop-fallback against distance (first visits, where they
+differ): worse in design H (e.g. 0.155 against 0.131 with the gate on), better with partial_width 0.75 (0.123
+against 0.142); three-layer:0.1 / 0.3 stay within 0.007 of pop-fallback over all queries; pop-only = all-always.
+Per stream (T = 1133, 237 queries, 8 sources, 1024 particles, two or three processes at a time): 23-25 s (gate on
+about 23.5 s, alpha-oracle about 25.6 s with its projection), plus about 1.2 s to build the stream and 5 s of imports
+per command; with 256 particles and horizon 6, 9 s.
+
+**8. Commands** (repository root, bash; at most three processes at a time):
+
+    export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=""
+    python -m calib.recall.test_theta_gate_v42                                          # checks, about 35 s
+    python -m calib.recall.quick_theta_screen --seeds 1000 --particles 1024 --kappa 2 --by_n
+    python -m calib.recall.quick_theta_screen --seeds 1000 --particles 1024 --grid kappa=0,0.5,1,2,4,inf,alpha-oracle \
+        --priors distance all flat pop-fallback three-layer:0.1 three-layer:0.3 pop-only three-layer-vh --by_n --json k.json
+    # sweep over stream conditions (3 seeds; for 10 seeds SEEDS="1000 1001 1002 1003 1004 1005 1006 1007 1008 1009"
+    # and OUT=figs/recall/s02/v4.2/screen10)
+    export PY=python SRC="distance all flat pop-fallback three-layer:0.1 three-layer:0.3 pop-only three-layer-vh"
+    export SEEDS="1000 1001 1002" OUT=figs/recall/s02/v4.2/screen3
+    mkdir -p $OUT
+    printf '%s\n' "H|" "pw25|--cfg partial_width=0.25" "pw75|--cfg partial_width=0.75" "pw100|--cfg partial_width=1.0" \
+        "lam0|--cfg lam=0.0" "lam50|--cfg lam=0.5" "wide|--cfg b0_lo=3.5 b0_hi=11.5" \
+        "nr60w|--cfg no_reuse=0.6 n_segments=10 b0_lo=3.5 b0_hi=11.5" "ps100|--cfg partial_share=1.0" > $OUT/jobs.txt
+    xargs -P 3 -I{} bash -c 'n="${1%%|*}"; o="${1#*|}"; $PY -m calib.recall.quick_theta_screen --design H $o \
+        --seeds $SEEDS --particles 1024 --grid kappa=0,0.5,1,2,4,inf,alpha-oracle --priors $SRC --by_n \
+        --json $OUT/$n.json > $OUT/$n.txt 2>&1' _ {} < $OUT/jobs.txt
+
+no_reuse = 0.6 with the wide b0 range places at most 12 new regimes on seed 1000, so that condition uses 10 segments
+(feasible on seeds 1000-1009, section "v4.1 stream options"; no revisits). partial_width = 1 makes every batch full
+(K has no effect; K = inf differs from the other values only through the gated stream number, a pure random-number
+contrast); partial_share = 1 makes every batch partial (with the gate on no batch updates theta). Expected time with
+three processes: about 25 s per stream and K value (nr60w streams are about 8 times shorter), so about 18 min per
+condition with 3 seeds and 1 h with 10 seeds; about 1 h for the 3-seed sweep, 3 h for the 10-seed sweep.
+
+**Limits.** Screen only: no head uses kappa or the three-layer priors (no discrepancy, forecast, M1 or change
+detection with them). The tempering is the per-batch power of the likelihood, not a model of the partial-projection
+bias; alpha_t uses the quarter count only (not where the inputs lie or how many there are). The alpha-oracle reads the
+truth (b_I): an oracle diagnostic, never a method, and not a bound (its fixed bias threshold does not minimise the
+posterior error; on first visits in design H, K = 2 beats it for distance, all and flat, item 7). pop-only is
+all-always (same prior); three-layer-vh is a control. One
+seed in item 7: no interval; the sweeps of item 8 are the evidence. The pinned digests of the checks depend on the
+numpy / scipy versions (and the platform's floating point); under other versions only the version-independent
+identities run.

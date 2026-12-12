@@ -309,3 +309,53 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   ":tfploc" those of the p4 job) on the same stream, so v4.1a, v4o and v4 folders of a cell agree on those heads only.
   hallA draws on random positions of its own (64/65). Before the fix after review (above; jobs with hallA on 60/61):
   hallA leaves the reference's random numbers after its first step without a response match.
+## v4.2 screen: tempered coverage gate and three-layer theta priors in the fast screen (2026-12-12; on top of v4.1a)
+
+- Purpose: two screen-only questions on the theta side of the particle fused head (no head, profile or full run uses
+  them): (A) a coverage-tempered theta likelihood instead of the binary gate; (B) a three-layer theta prior (recalled
+  laws, a population layer over all history, the flat part). Workdoc section "v4.2 screen".
+- Fuser option (opt-in; None = the earlier code path): `ParticleThetaFuser(kappa=K)`: batch t enters theta with
+  L_t^alpha_t, alpha_t = (q_t / 4) ** K, q_t = the quarters of [0, 1] its inputs reach (a full batch: 1 for every K).
+  A batch with alpha_t = 0 is stored as a gated one (None); otherwise the ungated batch, alpha_t kept and applied in
+  `loglik` (log weights times alpha_t, exact), so the forward filter and FFBSm smoother of the history and the query
+  filter (`filter_from`) are all tempered; the transition reads no likelihood. K = 0 is gate=False and K = inf is
+  gate=True bit for bit. K = "given": alpha_t passed with every batch. Needs gate=False.
+- Screen options (opt-in): `--kappa K` (a number >= 0 or inf; replaces --gate, which must stay auto; stream number the
+  gated job's for K = inf, the ungated job's otherwise, so K = 0 / inf reproduce --gate off / on exactly), also as
+  `--grid kappa=...`; `--kappa alpha-oracle[:thr]` (ORACLE, an evaluation-only diagnostic, not a bound: alpha_t =
+  1{b_I < thr}, b_I = multiregime.projection_bias, thr 0.05, on the batches whose interval is not [0, 1]; flagged in
+  every table of its run, in its row of every --grid series table ([ORACLE]) and in the grid JSON). The numbers of
+  the labels (kappa, threshold, three-layer w and v0) are written exactly (the %g form only when it reads back as the
+  same number, else repr), so checks and runs use the full value; a value given twice in --grid kappa is refused.
+  Sources, pi_t = w_rec sum_{a in R_t} q_a s_a + w_pop pi_pop + w_0 U[0, 3] with R_t, q_a the grid rule's retained set
+  and weights, pi_pop the equal-weight mixture of every candidate entrance (the set of all / all-always), w_0 = w_flat
+  = 0.02, trigger "always": pop-fallback (match (1 - w_0, 0) = distance, no match (0, 1 - w_0) = all-always),
+  three-layer:<w> (match (1 - w_0 - w, w); w = 0.1, 0.3 predefined), three-layer-vh[:<v0>[:<w>]] (control: w_rec
+  divided by 1 + V_t / v0, V_t the q-weighted variance of the retained laws' means, the rest to pi_pop; v0 = 0.01,
+  w = 0), pop-only (w_rec = 0 always: an alias of all-always, same code and numbers). The layers are one stacked
+  mixture for prior_sample (one systematic draw: every layer gets floor or ceil of M times its weight), with the
+  query's common generator; no new generator tag (no random selection). Every three-layer source of a run (listed,
+  the reference, the default list, --grid_cols) is checked against the tuned w_flat before anything runs (0 <= w_0
+  <= 1, 0 <= w <= 1 - w_0, full precision; refused otherwise), so no layer weight is ever negative.
+- Reports (a v4.2 run: --kappa or a v4.2 source listed): MAE over all queries, coverage and mean width of the central
+  90% interval [Q(0.05), Q(0.95)] of the filtered particles after batch t (lower weighted quantiles, the rule of
+  th_lo90 / th_hi90) over all queries (local interval where a source does not fire) and where it fires, mean layer
+  weights, pop-fallback - P with paired t intervals over seeds next to distance - P, an "all queries" block, by n with
+  --by_n (horizon up to m = 6), series of these with --grid; JSON version "v4.2 screen". pop-fallback is always
+  computed in a v4.2 run; the default source list adds the five v4.2 rows.
+- Code: calib/recall/theta_fuse_pf.py (quarters, parse_kappa, coverage_alpha; ParticleThetaFuser kappa, add_batch
+  alpha, alpha_of, loglik), calib/recall/quick_theta_screen.py, calib/recall/test_theta_gate_v42.py (new).
+- Unchanged: without --kappa and without a v4.2 source the screen computes, prints and writes exactly the v4.1 output
+  (version "v4.1 fast screen"); the fuser without kappa, every head and profile as before.
+- Checks: test_theta_gate_v42 (digests of the fuser, the screen's JSON and printed tables pinned before v4.2; K = 0 /
+  inf = gate off / on bit for bit in the fuser and every screen query; tempering exact against an independent route;
+  layer weights and per-layer particle counts; pop-fallback = distance where matched and all-always where not;
+  pop-only = all-always; truth isolation of every non-oracle source; the coverage statistic; the command line; exact
+  labels; the oracle flags of --grid; the weight checks against the tuned w_flat).
+  Real streams (seed 1000, both phases, 1024 particles): every seed-1000 number of the v4.1 screen10 outputs Hg, Hn
+  and c75_Hn is reproduced by K = inf / 0 (pop-only for all-always), and partial_width 0.75 with K = inf equals a run
+  of the code before v4.2 with the gate on.
+- Seed 1000 (workdoc section "v4.2 screen", item 7; one seed, no interval): on revisits distance's error falls from
+  the gate off to K = 4 and is below the gate on's (design H 0.192 / 0.127 / 0.037 / 0.056 at K = 0 / 1 / 4 / inf;
+  partial_width 0.75 0.066 / 0.052 / 0.028 / 0.050; alpha-oracle 0.031 / 0.017); first visits best at K = 2; 90%
+  coverage rises with K (0.77 to 0.98 in design H). About 25 s per stream and K value (8 sources, 1024 particles).

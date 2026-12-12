@@ -83,7 +83,50 @@ candidate exists; no query-by-query match with a full run (other draws, above). 
 (h = 0.02: about 5 of 256 particles per batch), which matters most where a few partial batches leave theta poorly
 identified (the mixed-coverage cell without the gate); confirm a trend with --particles 1024 before a full run.
 
-Checks: python -m calib.recall.test_quick_theta_screen
+Version "v4.2 screen" (opt-in; a run without --kappa and without a v4.2 source computes, prints and writes exactly what
+the v4.1 screen did, version field "v4.1 fast screen"; workdoc section "v4.2 screen"):
+  --kappa K       tempered coverage gate of the fuser (theta_fuse_pf, ParticleThetaFuser(kappa)): batch t enters theta
+                  with alpha_t log L_t, alpha_t = c_t ** K, c_t = (quarters of [0, 1] its inputs reach) / 4; K = 0 is the
+                  gate off and K = inf the gate on, bit for bit (K replaces --gate: leave --gate at auto, an explicit
+                  --gate on / off with K is refused; the stream number is the gated job's for K = inf and the ungated
+                  job's otherwise, so K = 0 / inf reproduce --gate off / on exactly and every finite K shares the random
+                  numbers of the gate off).  K = alpha-oracle[:thr] (ORACLE, evaluation only): alpha_t = 1 if the
+                  batch's partial-projection bias b_I = |theta*_I - theta*| (multiregime.projection_bias) is below thr
+                  (default 0.05) else 0, for every batch whose input interval is not [0, 1] (whatever its quarters);
+                  batches on [0, 1] 1; an oracle diagnostic, not a bound (its fixed threshold does not minimise the
+                  error).  Also --grid kappa=0,0.5,inf,... (a value given twice is refused).
+  numbers of the v4.2 labels (kappa, the alpha-oracle threshold, three-layer w and v0) are written exactly: the %g form
+  only when it reads back as the same number (0.5, 0.01, inf), else repr (1.000001); checks and runs use the full value.
+  three-layer prior sources (trigger "always": every query, all of them have candidates):
+      pi_t = w_rec sum_{a in R_t} q_a s_a + w_pop pi_pop + w_0 U[0, 3],   w_0 = w_flat (0.02),
+      R_t, q_a = the retained set and weights of the grid rule (as distance), pi_pop = (1 / N_t) sum_{a in C_t} s_a over
+      every candidate entrance C_t (the set of all / all-always, in their order);
+    pop-fallback       match: (w_rec, w_pop) = (1 - w_0, 0) = distance; no match: (0, 1 - w_0) = all-always
+    three-layer:<w>    match: (1 - w_0 - w, w); no match: (0, 1 - w_0)  (w = 0.1, 0.3 predefined; any 0 <= w <= 1 - w_0)
+    three-layer-vh[:<v0>[:<w>]]  match: w_rec = (1 - w_0 - w) / (1 + V / v0), w_pop = 1 - w_0 - w_rec, V = sum_a q_a
+                       (m_a - sum_b q_b m_b)^2, m_a = mean of s_a (between-entrance disagreement); no match: (0, 1 - w_0);
+                       default v0 = 0.01, w = 0 (a control)
+    pop-only           w_rec = 0 at every query: (1 - w_0) pi_pop + w_0 U[0, 3] IS all-always (same prior, same code;
+                       identical numbers): an alias kept for the tables
+    The mixture goes through prior_sample: the components of the two layers (weights w_rec q_a and w_pop / N_t, divided by
+    1 - w_0) and the flat part w_0 in one systematic draw from the query's common generator, so every layer and the flat
+    part get floor or ceil of M times their weight in particles; a layer of weight 0 is left out, so pop-fallback is
+    distance / all-always to the last digit.  No new random selection (no new generator tag).
+    Weights: every three-layer source of a run (listed, the reference pop-fallback, the default list, --grid_cols) is
+    checked against the w_flat of the tuned file before anything runs: 0 <= w_0 <= 1 and 0 <= w <= 1 - w_0 (then
+    w_rec, w_pop >= 0 at every query, so the sampled prior has the reported weights); otherwise the run is refused.
+  reports (v4.2 runs): per source MAE over all queries (local where P does not fire), the central 90% interval of theta
+  after batch t ([Q(0.05), Q(0.95)], lower weighted quantiles of the filtered particles, predictive.wquantile: the rule of
+  th_lo90 / th_hi90 of a full run): coverage of theta*_t and mean width over all queries (local interval where P does
+  not fire) and over the queries where P fires; the paired differences pop-fallback - P next to distance - P (t intervals
+  over seeds with >= 3 seeds); an "all queries" block next to revisits and first visits; --by_n also MAE, coverage and
+  pop-fallback - P by n (--horizon up to m = 6); --grid adds series tables of pop-fallback - P and of MAE / coverage /
+  width.  pop-fallback is a reference (always computed) in a v4.2 run; the default source list adds the v4.2 sources.
+  The alpha-oracle (ORACLE) is flagged everywhere: the titles and block headers of its run's tables, every row
+  ("oracle"), its row in every --grid series table ("[ORACLE]", with a note in the title) and the grid JSON ("oracle":
+  one flag per value, next to the config's oracle_gate).
+
+Checks: python -m calib.recall.test_quick_theta_screen; python -m calib.recall.test_theta_gate_v42
 """
 from __future__ import annotations
 
@@ -101,9 +144,10 @@ import numpy as np
 
 from .driver import HeadSpec, ObsDist, pair_e, quarter_mask, select_q
 from .fingerprint import FPConfig, fingerprints, fingerprints_and_states
-from .multiregime import MRConfig, make_stream
+from .multiregime import MRConfig, make_stream, projection_bias
 from .oracle import response_rank, select_all, select_oracle, select_random
-from .theta_fuse_pf import TAG, ParticleThetaFuser, stream_id
+from .predictive import wquantile
+from .theta_fuse_pf import TAG, ParticleThetaFuser, parse_kappa, quarters, stream_id
 
 ROOT = Path(__file__).resolve().parents[2]
 TUNED = "figs/recall/s02/v4o/tuned_v4o.json"
@@ -119,11 +163,20 @@ PRIORS: Dict[str, tuple] = {
     "oracle-k": ("grid", True), "oracle-1": ("grid", True), "ind-all": ("grid", False), "ind-random-k": ("grid", False),
     "flat": ("grid", False), "flat-informed": ("grid", False),
     "obs": ("obs", False), "obs-rank": ("grid", False), "grid-rank": ("obs", False),
-    "random-1-of-k": ("grid", False)}
+    "random-1-of-k": ("grid", False),
+    # v4.2 (computed only in a v4.2 run): three-layer priors and the alias pop-only (= all-always); other values of the
+    # parametrised names (three-layer:<w>, three-layer-vh:<v0>[:<w>]) are accepted too (src_info)
+    "pop-fallback": ("always", False), "three-layer:0.1": ("always", False), "three-layer:0.3": ("always", False),
+    "pop-only": ("always", False), "three-layer-vh:0.01": ("always", False)}
 OBS_PRIORS = ("obs", "obs-rank", "grid-rank")
 EXTRA = ("random-1-of-k",)     # computed only when listed in --priors
 REFS = ("distance", "all", "flat")          # always computed (references of the differences; flat = local)
 GRID_COLS = ("top1", "random-k", "random-1", "all", "flat", "oracle-k", "obs")
+# ---- v4.2 screen (opt-in)
+V42_SOURCES = ("pop-fallback", "three-layer:0.1", "three-layer:0.3", "pop-only", "three-layer-vh:0.01")
+REF42 = "pop-fallback"         # reference of the v4.2 differences (computed in every v4.2 run)
+VH_V0 = 0.01                   # three-layer-vh: default v0
+ORACLE_THR = 0.05              # alpha-oracle: default threshold of the partial-projection bias b_I
 
 
 # ------------------------------------------------------------------------------------------------ settings and streams
@@ -166,8 +219,176 @@ def make_cfg(kw: dict) -> MRConfig:
     return MRConfig(**out)
 
 
-def _fuser(seed: int, sid: int, S: dict, M: int, gate: bool) -> ParticleThetaFuser:
-    """The particle fuser with the seed of a full run's fuser of the same stream (tf_pseed 0)."""
+# ------------------------------------------------------------------------------------------------ v4.2 (opt-in)
+def num_label(v) -> str:
+    """A number of a v4.2 label (kappa, the alpha-oracle threshold, three-layer w and v0) written exactly: the %g form
+    when it reads back as the same float (0, 0.5, 0.01, inf: the documented labels), else repr (1.000001, 0.9800001).
+    Distinct values never share a label and every label parses back to the value that runs (no rounding anywhere)."""
+    v = float(v) + 0.0                  # -0.0 -> 0.0
+    s = f"{v:g}"
+    return s if float(s) == v else repr(v)
+
+
+def canon_source(p: str) -> str:
+    """A source name as listed (fixed names), or the canonical form of a parametrised v4.2 name: "three-layer:<w>",
+    "three-layer-vh[:<v0>[:<w>]]" (numbers written exactly, num_label; vh without numbers: v0 = 0.01, w = 0).  ValueError
+    for an unknown or malformed name (the range w <= 1 - w_flat of the tuned w_flat: layer_check)."""
+    if p in PRIORS:
+        return p
+    for base in ("three-layer-vh", "three-layer"):
+        if p != base and not p.startswith(base + ":"):
+            continue
+        try:
+            nums = [float(v) for v in p[len(base) + 1:].split(":")] if p != base else []
+        except ValueError:
+            raise ValueError(f"source {p!r}: {base}{':<w>' if base == 'three-layer' else '[:<v0>[:<w>]]'}") from None
+        if base == "three-layer":
+            if len(nums) != 1 or not (math.isfinite(nums[0]) and 0.0 <= nums[0] <= 1.0):
+                raise ValueError(f"source {p!r}: three-layer:<w> with 0 <= w <= 1 - w_flat")
+            return f"three-layer:{num_label(nums[0])}"
+        if len(nums) > 2:
+            raise ValueError(f"source {p!r}: three-layer-vh[:<v0>[:<w>]]")
+        v0 = nums[0] if nums else VH_V0
+        w = nums[1] if len(nums) > 1 else 0.0
+        if not (math.isfinite(v0) and v0 > 0.0 and math.isfinite(w) and 0.0 <= w <= 1.0):
+            raise ValueError(f"source {p!r}: v0 > 0 and 0 <= w <= 1 - w_flat")
+        return f"three-layer-vh:{num_label(v0)}" + (f":{num_label(w)}" if w else "")
+    raise ValueError(f"unknown source {p!r}")
+
+
+def layer_params(p: str):
+    """(kind, w, v0) of a canonical three-layer name ("tl": three-layer / pop-fallback = three-layer:0, "vh"), else None."""
+    if p == "pop-fallback":
+        return ("tl", 0.0, None)
+    if p.startswith("three-layer-vh:"):
+        v = p.split(":")[1:]
+        return ("vh", float(v[1]) if len(v) > 1 else 0.0, float(v[0]))
+    if p.startswith("three-layer:"):
+        return ("tl", float(p.split(":")[1]), None)
+    return None
+
+
+def src_info(p: str) -> tuple:
+    """(trigger, oracle?) of a source (PRIORS, or a parametrised v4.2 name: trigger "always", no oracle)."""
+    if p in PRIORS:
+        return PRIORS[p]
+    if layer_params(p) is not None:
+        return ("always", False)
+    raise KeyError(p)
+
+
+def is_v42_source(p: str) -> bool:
+    return p in V42_SOURCES or layer_params(p) is not None
+
+
+def layer_check(sources, S: dict) -> List[str]:
+    """v4.2: a message for every three-layer source among sources (canonical names) whose layer weights would leave
+    [0, 1] with the tuned w_flat = w_0; valid: 0 <= w_0 <= 1 and 0 <= w <= 1 - w_0, compared at full precision (then
+    w_rec = 1 - w_0 - w, divided by 1 + V / v0 for vh, and w_pop are >= 0 at every query, so the sampled prior has the
+    reported weights).  Empty: every source valid."""
+    w0 = float(S["wflat"])
+    bad = []
+    for p in sources:
+        lp = layer_params(p)
+        if lp is None:
+            continue
+        if not (0.0 <= w0 <= 1.0):
+            bad.append(f"source {p!r}: w_flat = {num_label(w0)} of the tuned file is not in [0, 1]")
+        elif not (0.0 <= lp[1] <= 1.0 - w0):
+            bad.append(f"source {p!r}: w = {num_label(lp[1])} is not in [0, 1 - w_flat] = [0, {num_label(1.0 - w0)}] "
+                       f"(w_flat = {num_label(w0)} of the tuned file)")
+    return bad
+
+
+def kappa_value(v):
+    """--kappa / --grid kappa: None (off), a number >= 0 or inf (tempered gate), "alpha-oracle[:thr]" (ORACLE) ->
+    None | float | ("alpha-oracle", thr)."""
+    if v is None:
+        return None
+    if isinstance(v, str) and v.strip().lower().startswith("alpha-oracle"):
+        s = v.strip().lower()
+        if s == "alpha-oracle":
+            return ("alpha-oracle", ORACLE_THR)
+        try:
+            thr = float(s.split(":", 1)[1]) if s.startswith("alpha-oracle:") else float("nan")
+        except ValueError:
+            thr = float("nan")
+        if not (math.isfinite(thr) and thr > 0.0):
+            raise SystemExit(f"kappa {v!r}: alpha-oracle or alpha-oracle:<threshold > 0>")
+        return ("alpha-oracle", thr)
+    if isinstance(v, str) and v.strip().lower() == "given":
+        raise SystemExit("kappa 'given' is internal to the fuser; use alpha-oracle")
+    try:
+        return parse_kappa(v)
+    except ValueError:
+        raise SystemExit(f"kappa {v!r}: a number >= 0, inf or alpha-oracle[:threshold]") from None
+
+
+def kappa_label(k) -> Optional[str]:
+    """The label of a kappa_value: the number ("inf" included) or "alpha-oracle:<thr>", written exactly (num_label), so
+    that kappa_value(label) is the value itself."""
+    if k is None:
+        return None
+    if isinstance(k, tuple):
+        return f"alpha-oracle:{num_label(k[1])}"
+    return num_label(k)
+
+
+def kappa_gate(k) -> bool:
+    """With --kappa: the gate flag of the stream number (the gated job's for kappa = inf, else the ungated job's)."""
+    return (not isinstance(k, tuple)) and math.isinf(k)
+
+
+def oracle_alphas(st, thr: float) -> np.ndarray:
+    """alpha-oracle (ORACLE, evaluation only): alpha_t = 1 if b_I(t) < thr else 0 for every batch whose input interval is
+    not [0, 1] (multiregime.projection_bias: b_I = |theta*_I - theta*|; reads the truth), 1 for every other batch
+    (theta*_[0,1] = theta*)."""
+    a = np.ones(len(st.batches))
+    pb = projection_bias(st)
+    if len(pb["t"]):
+        a[pb["t"]] = (pb["b_I"] < float(thr)).astype(float)
+    return a
+
+
+def layer_weights(kind: str, w: float, v0, matched: bool, w0: float, V: float = float("nan")) -> tuple:
+    """(w_rec, w_pop) of the three-layer prior pi_t = w_rec sum_{a in R_t} q_a s_a + w_pop pi_pop + w_0 U[0, 3]: no match
+    (0, 1 - w_0); match (1 - w_0 - w, w); kind "vh": w_rec = (1 - w_0 - w) / (1 + V / v0), w_pop = 1 - w_0 - w_rec.
+    A negative weight (w > 1 - w_0, refused before any run by layer_check) raises ValueError: prior_sample would drop
+    the component and renormalise, so the sampled prior would not have the reported weights."""
+    if not matched:
+        out = (0.0, 1.0 - w0)
+    elif kind == "vh":
+        w_rec = (1.0 - w0 - w) / (1.0 + V / v0)
+        out = (w_rec, 1.0 - w0 - w_rec)
+    else:
+        out = (1.0 - w0 - w, w)
+    if not (out[0] >= 0.0 and out[1] >= 0.0):
+        raise ValueError(f"three-layer weights (w_rec, w_pop) = {out} with w_0 = {w0}, w = {w}: negative")
+    return out
+
+
+def mix_layers(rec: tuple, pop: tuple, w_rec: float, w_pop: float) -> tuple:
+    """(positions, weights) of the three-layer prior for prior_sample(..., w_flat = w_0): the retained set with
+    w_rec q_a and every candidate with w_pop / N_t, both divided by w_rec + w_pop (= 1 - w_0), so that prior_sample's
+    factor 1 - w_0 gives every component its layer weight; one layer alone is returned unchanged (exactly the
+    distance or the all prior)."""
+    if w_pop == 0.0:
+        return rec
+    if w_rec == 0.0:
+        return pop
+    s = w_rec + w_pop
+    return (np.concatenate([np.asarray(rec[0], int), np.asarray(pop[0], int)]),
+            np.concatenate([(w_rec / s) * np.asarray(rec[1], float), (w_pop / s) * np.asarray(pop[1], float)]))
+
+
+def _fuser(seed: int, sid: int, S: dict, M: int, gate: bool, kappa=None) -> ParticleThetaFuser:
+    """The particle fuser with the seed of a full run's fuser of the same stream (tf_pseed 0).  kappa (v4.2): the
+    tempered gate (a number or inf) or the alpha-oracle (the fuser then takes alpha_t with every batch)."""
+    if kappa is not None:
+        return ParticleThetaFuser(S["sigma_eps"], q=S["q"], hazard=S["h"], gate=False, M=M,
+                                  seed=(int(seed), TAG, 1, int(sid), int(round(S["q"] * 1e6)), int(round(S["h"] * 1e6)),
+                                        int(M), 0),
+                                  kappa="given" if isinstance(kappa, tuple) else kappa)
     return ParticleThetaFuser(S["sigma_eps"], q=S["q"], hazard=S["h"], gate=gate, M=M,
                               seed=(int(seed), TAG, 1, int(sid), int(round(S["q"] * 1e6)), int(round(S["h"] * 1e6)), int(M), 0))
 
@@ -176,13 +397,21 @@ def _sid(st, gate: bool) -> int:
     return stream_id(st, SimpleNamespace(local_method=LOCAL + ("-Gate" if gate else ""), tau_source="oracle"))
 
 
-def independent_history(seed: int, cfg: MRConfig, gate: bool, M: int, S: dict) -> SimpleNamespace:
+def _add_batches(pf: ParticleThetaFuser, batches, oa) -> None:
+    """add_batch for every batch in order; oa (alpha-oracle): alpha_t of every batch of the stream."""
+    for b in batches:
+        if oa is None:
+            pf.add_batch(b["x"], b["y"])
+        else:
+            pf.add_batch(b["x"], b["y"], alpha=float(oa[len(pf.data)]))
+
+
+def independent_history(seed: int, cfg: MRConfig, gate: bool, M: int, S: dict, kappa=None) -> SimpleNamespace:
     """The independent stream (seed + IND_OFFSET, same configuration) with every segment closed in its own fuser: its
-    entrances (a + m - 1 <= segment end) and true theta (evaluation only)."""
+    entrances (a + m - 1 <= segment end) and true theta (evaluation only).  kappa (v4.2): as for the current stream."""
     st = make_stream(int(seed) + IND_OFFSET, cfg)
-    pf = _fuser(int(seed) + IND_OFFSET, _sid(st, gate), S, M, gate)
-    for b in st.batches:
-        pf.add_batch(b["x"], b["y"])
+    pf = _fuser(int(seed) + IND_OFFSET, _sid(st, gate if kappa is None else kappa_gate(kappa)), S, M, gate, kappa)
+    _add_batches(pf, st.batches, oracle_alphas(st, kappa[1]) if isinstance(kappa, tuple) else None)
     ents = []
     for seg in st.segments:
         s, e = seg["tau"], seg["tau"] + seg["len"] - 1
@@ -221,7 +450,8 @@ def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -
     def sel_rng(p: str):
         return np.random.default_rng([c.seed, c.sid, int(t), T_SEL[p]])
 
-    def estimate(fu, a, w, flat_only=False, rng_flat=None) -> float:
+    def estimate(fu, a, w, flat_only=False, rng_flat=None) -> tuple:
+        """(posterior mean after batch t, Q(0.05), Q(0.95)); the quantiles only in a v4.2 run (else None)."""
         rng = np.random.default_rng([c.seed, c.sid, int(t), T_FILTER])      # common to every prior of this query
         if rng_flat is not None:                       # U[lo, hi] by the systematic draw prior_sample makes for U[0, 3]
             lo, hi = rng_flat
@@ -231,24 +461,31 @@ def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -
             # when w_flat > 0, and no mixture without components when w_flat = 0
             th0, _ = fu.prior_sample(a, w, S["wflat"], flat_only or len(a) == 0, M, rng)
         th, wt, _ = c.pf.filter_from(th0, tau, t, rng)
-        return float(wt @ th)
+        if c.v42:          # v4.2: central 90% interval, lower weighted quantiles (th_lo90 / th_hi90 of a full run)
+            return float(wt @ th), wquantile(th, wt, 0.05), wquantile(th, wt, 0.95)
+        return float(wt @ th), None, None
 
     rec = dict(visit=visit, n=n, t=int(t), tau=int(tau), n_cand=int(len(ents)), theta_star=float(c.th[t]),
                skipped=bool(all(c.pf.data[b] is None for b in range(tau, t + 1))),
                k_grid=int(g["k"]) if g is not None else 0, k_obs=(int(o["k"]) if o is not None else 0) if c.obs else -1)
-    est_loc = estimate(c.pf, [], [], flat_only=True)
+    est_loc, lo_loc, hi_loc = estimate(c.pf, [], [], flat_only=True)
     rec["est_local"] = est_loc
     rec["err_local"] = abs(est_loc - c.th[t])
+    if c.v42:
+        rec["lo_local"], rec["hi_local"] = lo_loc, hi_loc
     lo_hi = (min(c.means), max(c.means))
     rec["flat_lo"], rec["flat_hi"] = lo_hi
     for p in c.priors:
-        trig = PRIORS[p][0]
+        trig = src_info(p)[0]
         rule = g if trig == "grid" else o if trig == "obs" else dict(k=len(ents))
         out = dict(fired=rule is not None, est=float("nan"), err=float("nan"), k=float("nan"), dth=float("nan"),
                    wtrue=float("nan"), has=float("nan"))           # k: set size (nan for the flat sources)
+        if c.v42:
+            out.update(lo=float("nan"), hi=float("nan"))
         rec[p] = out
         if rule is None:
             continue
+        lp = layer_params(p)
         fu, pos, w, ind = c.pf, None, None, False
         if p == "distance":
             pos, w = g["pos"], g["w"]
@@ -265,8 +502,18 @@ def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -
             kk = min(g["k"] if p == "random-k-x" else 1, len(other))
             pp, w = select_random(sel_rng(p), len(other), kk, g["rank"][other])
             pos = other[pp]
-        elif p in ("all", "all-always"):
+        elif p in ("all", "all-always", "pop-only"):        # pop-only (v4.2) = all-always: the same prior
             pos, w = select_all(len(ents), grank)
+        elif lp is not None:                                # v4.2 three-layer priors (pop-fallback included)
+            kind, wl, v0 = lp
+            V = float("nan")
+            if g is not None and kind == "vh":              # q-weighted variance of the retained laws' means
+                ma = np.array([float(c.pf.smo[int(a)][1] @ c.pf.smo[int(a)][0]) for a in ents[g["pos"]]])
+                V = float(g["w"] @ (ma - g["w"] @ ma) ** 2)
+            w_rec, w_pop = layer_weights(kind, wl, v0, g is not None, S["wflat"], V)
+            rec_l = (g["pos"], g["w"]) if g is not None else (np.zeros(0, int), np.zeros(0))
+            pos, w = mix_layers(rec_l, select_all(len(ents), grank), w_rec, w_pop)
+            out.update(w_rec=w_rec, w_pop=w_pop, V=V)
         elif p in ("oracle-k", "oracle-1"):
             pos, w = select_oracle(d2t, g["rank"], g["w"], "match" if p == "oracle-k" else "top1")
         elif p in ("ind-all", "ind-random-k"):
@@ -284,10 +531,14 @@ def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -
             pos, w = select_oracle(D2g, o["rank"], o["w"], "match")
         elif p == "flat":
             out.update(est=est_loc, err=rec["err_local"])
+            if c.v42:
+                out.update(lo=lo_loc, hi=hi_loc)
             continue
         elif p == "flat-informed":
-            e = estimate(c.pf, [], [], rng_flat=lo_hi)
+            e, lo, hi = estimate(c.pf, [], [], rng_flat=lo_hi)
             out.update(est=e, err=abs(e - c.th[t]))
+            if c.v42:
+                out.update(lo=lo, hi=hi)
             continue
         else:
             raise ValueError(p)
@@ -300,17 +551,24 @@ def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -
             d2 = d2t[pos]
             out.update(wtrue=float(w @ (ereg[pos] == cur)) if len(pos) else 0.0,
                        has=float((ereg[pos] == cur).any()) if len(pos) else 0.0)
-        e = estimate(fu, a, w)
+        e, lo, hi = estimate(fu, a, w)
         out.update(est=e, err=abs(e - c.th[t]), k=int(len(pos)), dth=float(w @ np.sqrt(d2)) if len(pos) else float("nan"))
+        if c.v42:
+            out.update(lo=lo, hi=hi)
     return rec
 
 
 def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S: dict, priors: Sequence[str],
-                  stream=None) -> dict:
-    """Every query of one stream (stream: a prebuilt Stream instead of make_stream(seed, cfg), for checks)."""
+                  stream=None, kappa=None, v42: bool = False) -> dict:
+    """Every query of one stream (stream: a prebuilt Stream instead of make_stream(seed, cfg), for checks).
+    v4.2 (opt-in): kappa = the tempered gate (a number >= 0 or inf) or ("alpha-oracle", thr) (kappa_value); with kappa
+    the gate argument is not used (the stream number is the gated job's for kappa = inf, else the ungated job's).  v42:
+    also the 90% intervals of every source (forced by kappa or a v4.2 source)."""
     t0 = time.perf_counter()
     st = make_stream(int(seed), cfg) if stream is None else stream
-    sid = _sid(st, gate)
+    v42 = bool(v42 or kappa is not None or any(is_v42_source(p) for p in priors))
+    sid = _sid(st, gate if kappa is None else kappa_gate(kappa))
+    oa = oracle_alphas(st, kappa[1]) if isinstance(kappa, tuple) else None      # alpha-oracle: reads the truth
     obs = any(p in OBS_PRIORS for p in priors)
     tr = SimpleNamespace()
     if obs:
@@ -319,17 +577,16 @@ def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S:
     else:
         mu = fingerprints(st.batches, FPConfig())
     spg = HeadSpec("screen", eps=S["eps"], beta=S["beta"], m=S["m"])         # grid rule (the method)
-    c = SimpleNamespace(S=S, M=int(M), seed=int(seed), sid=int(sid), pf=_fuser(seed, sid, S, M, gate), mu=mu, tr=tr,
+    c = SimpleNamespace(S=S, M=int(M), seed=int(seed), sid=int(sid), pf=_fuser(seed, sid, S, M, gate, kappa), mu=mu, tr=tr,
                         spg=spg, spo=dataclasses.replace(spg, dist="obs"), obs=obs, priors=list(priors),
                         th=np.array([float(b["th"]) for b in st.batches]), reg=np.array([int(b["reg"]) for b in st.batches]),
-                        means=[], ind=None)
+                        means=[], ind=None, v42=v42)
     if any(p.startswith("ind-") for p in priors):
-        c.ind = independent_history(seed, st.cfg, gate, M, S)
+        c.ind = independent_history(seed, st.cfg, gate, M, S, kappa)
     eligible, steps, T = [], [], len(st.batches)
     for seg in st.segments:
         tau, end = seg["tau"], seg["tau"] + seg["len"] - 1
-        for b in st.batches[tau:end + 1]:
-            c.pf.add_batch(b["x"], b["y"])
+        _add_batches(c.pf, st.batches[tau:end + 1], oa)
         if eligible:
             ents = np.asarray(eligible, int)
             for n in range(1, min(horizon, seg["len"]) + 1):
@@ -338,8 +595,15 @@ def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S:
             c.pf.close_segment(tau, end)
             eligible.extend(range(tau, end - S["m"] + 2))
             c.means.extend(float(c.pf.smo[b][1] @ c.pf.smo[b][0]) for b in range(tau, end + 1))
-    return dict(seed=int(seed), phase=st.cfg.phase_mode, sid=int(sid), T=T, n_segments=len(st.segments), steps=steps,
-                seconds=time.perf_counter() - t0)
+    out = dict(seed=int(seed), phase=st.cfg.phase_mode, sid=int(sid), T=T, n_segments=len(st.segments), steps=steps,
+               seconds=time.perf_counter() - t0)
+    if kappa is not None:          # v4.2: the realised weights alpha_t (0 = gated) of the batches that miss a quarter
+        al = np.array([c.pf.alpha_of(t) for t in range(T)])
+        part = np.array([quarters(b["x"]) < 4 for b in st.batches])
+        out["alpha"] = dict(partial_share=float(part.mean()), mean_partial=float(al[part].mean()) if part.any() else 1.0,
+                            zero_partial=float((al[part] == 0.0).mean()) if part.any() else 0.0,
+                            min_full=float(al[~part].min()) if (~part).any() else 1.0)
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------------ summaries
@@ -349,9 +613,13 @@ def _m(x) -> float:
     return float(x.mean()) if x.size else float("nan")
 
 
-def summarize_steps(steps: Sequence[dict], priors: Sequence[str], visit: str, horizon: int) -> dict:
-    """Metrics of the queries of one visit type (see the module text); err of a source that does not fire = local."""
-    R = [s for s in steps if s["visit"] == visit]
+def summarize_steps(steps: Sequence[dict], priors: Sequence[str], visit: str, horizon: int, v42: bool = False) -> dict:
+    """Metrics of the queries of one visit type (see the module text); err of a source that does not fire = local.
+    v42 (opt-in): visit "all" (every query), and per source MAE over all queries (mae_all), the 90% interval's coverage
+    of theta* and width over all queries (local interval where the source does not fire: cov90, width) and where it
+    fires (cov90_m, width_m), pop-fallback - P (popfb_minus), the same by n, and the mean layer weights of the
+    three-layer sources."""
+    R = list(steps) if visit == "all" else [s for s in steps if s["visit"] == visit]
     out = dict(n_steps=len(R), n_noupd=int(sum(s["skipped"] for s in R)),
                match_grid=_m([s["k_grid"] > 0 for s in R]), priors={})
     if not R:
@@ -365,6 +633,12 @@ def summarize_steps(steps: Sequence[dict], priors: Sequence[str], visit: str, ho
         return f, np.where(f, np.array([s[p]["err"] for s in R]), loc)
 
     ref = {k: eff(k)[1] for k in ("distance", "all")}
+    if v42:
+        th_star = np.array([s["theta_star"] for s in R])
+        lo_l = np.array([s["lo_local"] for s in R])
+        hi_l = np.array([s["hi_local"] for s in R])
+        pfb = eff(REF42)[1] if REF42 in priors else None
+        ns = range(1, horizon + 1)
     for p in priors:
         f, e = eff(p)
         d = dict(match=float(f.mean()), k=_m([s[p]["k"] for s, x in zip(R, f) if x]), mae=_m(e[f]),
@@ -379,12 +653,24 @@ def summarize_steps(steps: Sequence[dict], priors: Sequence[str], visit: str, ho
             lo = np.array([s["flat_lo"] for s in R]); hi = np.array([s["flat_hi"] for s in R])
             th = np.array([s["theta_star"] for s in R])
             d.update(range_width=_m((hi - lo)[f]), range_covers=_m(((lo <= th) & (th <= hi))[f]))
+        if v42:
+            lo = np.where(f, np.array([s[p]["lo"] for s in R], float), lo_l)
+            hi = np.where(f, np.array([s[p]["hi"] for s in R], float), hi_l)
+            cov = ((lo <= th_star) & (th_star <= hi)).astype(float)
+            wid = hi - lo
+            d.update(mae_all=_m(e), cov90=_m(cov), width=_m(wid), cov90_m=_m(cov[f]), width_m=_m(wid[f]),
+                     mae_all_n={int(k): _m(e[nn == k]) for k in ns}, cov90_n={int(k): _m(cov[nn == k]) for k in ns})
+            if pfb is not None:
+                d.update(popfb_minus=_m(pfb - e), popfb_minus_n={int(k): _m((pfb - e)[nn == k]) for k in ns})
+            if layer_params(p) is not None:
+                d.update(w_rec=_m([s[p]["w_rec"] for s in R]), w_pop=_m([s[p]["w_pop"] for s in R]))
         out["priors"][p] = d
     return out
 
 
 DIFFS = ("dist_minus", "all_minus", "dist_minus_noupd", "dist_minus_upd")
 DIFFS_N = ("dist_minus_n",)                 # differences by n (dict n -> value)
+DIFFS42, DIFFS42_N = ("popfb_minus",), ("popfb_minus_n",)      # v4.2 (present only in v4.2 summaries)
 
 
 def tint(x: Sequence[float]) -> tuple:
@@ -403,6 +689,8 @@ def combine(per_seed: Sequence[dict]) -> dict:
     out = dict(n_seeds=len(per_seed), n_steps=int(sum(s["n_steps"] for s in per_seed)),
                n_noupd=int(sum(s["n_noupd"] for s in per_seed)), match_grid=_m([s["match_grid"] for s in per_seed]), priors={})
     names = [p for p in PRIORS if any(p in s["priors"] for s in per_seed)]
+    for s in per_seed:              # v4.2: parametrised sources (not in PRIORS), in the order of their first appearance
+        names += [p for p in s["priors"] if p not in PRIORS and p not in names]
     for p in names:
         vals = [s["priors"][p] for s in per_seed if p in s["priors"]]
         d = {}
@@ -411,10 +699,10 @@ def combine(per_seed: Sequence[dict]) -> dict:
                 d[k] = {j: _m([x[k][j] for x in vals]) for j in v}
             else:
                 d[k] = _m([x[k] for x in vals])
-        for k in DIFFS:
+        for k in DIFFS + tuple(k for k in DIFFS42 if k in vals[0]):
             d[k + "_seeds"] = [x[k] for x in vals]
             d[k + "_ci"] = list(tint(d[k + "_seeds"]))
-        for k in DIFFS_N:
+        for k in DIFFS_N + tuple(k for k in DIFFS42_N if k in vals[0]):
             d[k + "_seeds"] = {j: [x[k][j] for x in vals] for j in vals[0][k]}
             d[k + "_ci"] = {j: list(tint(v)) for j, v in d[k + "_seeds"].items()}
         out["priors"][p] = d
@@ -436,18 +724,22 @@ def _ci_n(d: dict, n: int) -> str:
     return _f(d["dist_minus_n"][n]) + (f" [{lo:+.4f}, {hi:+.4f}]" if math.isfinite(lo) else "")
 
 
-def print_table(title: str, agg: dict, by_n: bool = False, file=None) -> None:
+def print_table(title: str, agg: dict, by_n: bool = False, file=None, v42: bool = False, oracle_all: bool = False) -> None:
+    """The table of one visit type.  v42 (opt-in): a second block with the v4.2 metrics (and by n with by_n);
+    oracle_all: every source flagged oracle (the alpha-oracle gate reads the truth for every source), also on the
+    header and every row of the by-n and v4.2 blocks."""
     print(f"\n{title}: {agg['n_steps']} queries, {agg['n_noupd']} without a theta update yet; grid rule match rate "
           f"{_f(agg['match_grid'], 5, 3)}", file=file)
     if not agg["priors"]:
         return
     ci = agg.get("n_seeds", 1) >= 3
     w = 24 if ci else 8
-    print(f"  {'source':<14}{'flag':<7}{'trig':<7}{'match':>6}{'k':>7}{'MAE':>8}{'no-upd':>8}{'upd':>8}{'d_theta':>8}"
+    ws = max([14] + [len(p) + 1 for p in agg["priors"]])         # 14 for every v4.1 source name
+    print(f"  {'source':<{ws}}{'flag':<7}{'trig':<7}{'match':>6}{'k':>7}{'MAE':>8}{'no-upd':>8}{'upd':>8}{'d_theta':>8}"
           f"{'w_true':>7}{'has':>6}  {'dist - P':<{w}}  {'all - P':<{w}}", file=file)
     for p, d in agg["priors"].items():
-        trig, orc = PRIORS[p]
-        print(f"  {p:<14}{'oracle' if orc else '':<7}{trig:<7}{_f(d['match'], 6, 3)}{_f(d['k'], 7, 1)}{_f(d['mae'], 8)}"
+        trig, orc = src_info(p)
+        print(f"  {p:<{ws}}{'oracle' if orc or oracle_all else '':<7}{trig:<7}{_f(d['match'], 6, 3)}{_f(d['k'], 7, 1)}{_f(d['mae'], 8)}"
               f"{_f(d['mae_noupd'], 8)}{_f(d['mae_upd'], 8)}{_f(d['dth'], 8)}{_f(d['wtrue'], 7, 3)}{_f(d['has'], 6, 2)}  "
               f"{(_ci(d, 'dist_minus') if ci else _f(d['dist_minus'], 8)):<{w}}  {(_ci(d, 'all_minus') if ci else _f(d['all_minus'], 8)):<{w}}",
               file=file)
@@ -455,21 +747,75 @@ def print_table(title: str, agg: dict, by_n: bool = False, file=None) -> None:
     if fi is not None and "range_width" in fi:
         print(f"  flat-informed: mean range width {_f(fi['range_width'], 0, 3)}, share of queries with theta* inside "
               f"{_f(fi['range_covers'], 0, 3)}", file=file)
+    wn = max([18] + [len(p) + 1 for p in agg["priors"]])         # 18 for every v4.1 source name
     if by_n:
         ns = sorted(next(iter(agg["priors"].values()))["mae_n"])
         wd = 26 if ci else 8
         print("  matched MAE by n:  " + "  ".join(f"n={k:<6}" for k in ns) + "   distance - P by n"
-              + (" [paired 95% t interval]" if ci else "") + ": " + "  ".join(f"n={k:<{wd - 2}}" for k in ns), file=file)
+              + (" [paired 95% t interval]" if ci else "") + ": " + "  ".join(f"n={k:<{wd - 2}}" for k in ns)
+              + (ORACLE_HDR if oracle_all else ""), file=file)
         pad = 19 + (24 if ci else 0)
         for p, d in agg["priors"].items():
-            print(f"  {p:<18}" + "  ".join(_f(d["mae_n"][k], 8) for k in ns) + "   " + " " * pad
-                  + "  ".join(f"{(_ci_n(d, k) if ci else _f(d['dist_minus_n'][k], 8)):<{wd}}" for k in ns), file=file)
+            print(f"  {p:<{wn}}" + "  ".join(_f(d["mae_n"][k], 8) for k in ns) + "   " + " " * pad
+                  + "  ".join(f"{(_ci_n(d, k) if ci else _f(d['dist_minus_n'][k], 8)):<{wd}}" for k in ns)
+                  + ("  oracle" if oracle_all else ""), file=file)
+    if v42 and "cov90" in next(iter(agg["priors"].values())):
+        _print_v42(agg, by_n, ci, wn, file, oracle_all)
+
+
+def _ci_k(d: dict, k: str, j=None) -> str:
+    """value [t interval] of the difference k (of n = j with by-n differences)."""
+    v = d[k] if j is None else d[k][j]
+    c = d.get(k + "_ci", {} if j is not None else (float("nan"), float("nan")))
+    lo, hi = c.get(j, (float("nan"), float("nan"))) if j is not None else c
+    return _f(v) + (f" [{lo:+.4f}, {hi:+.4f}]" if math.isfinite(lo) else "")
+
+
+def _print_v42(agg: dict, by_n: bool, ci: bool, wn: int, file=None, oracle_all: bool = False) -> None:
+    """v4.2 block: MAE over all queries, 90% interval coverage and width (all queries / where P fires), the mean layer
+    weights of the three-layer sources, pop-fallback - P; with by_n MAE, coverage and pop-fallback - P by n.  A row of
+    an oracle source (every row with oracle_all: the alpha-oracle gate) ends with "oracle"; oracle_all also marks the
+    headers."""
+    w = 24 if ci else 8
+    hx = ORACLE_HDR if oracle_all else ""
+    print(f"  v4.2: {'source':<{wn - 4}}{'MAE all':>8}{'cov90':>7}{'width':>7}{'cov90 m':>8}{'width m':>8}{'w_rec':>7}"
+          f"{'w_pop':>7}  {'popfb - P':<{w}}" + hx, file=file)
+    for p, d in agg["priors"].items():
+        pf = (_ci_k(d, "popfb_minus") if ci else _f(d["popfb_minus"], 8)) if "popfb_minus" in d else ""
+        ox = "  oracle" if oracle_all or src_info(p)[1] else ""
+        print(f"  {p:<{wn + 2}}{_f(d['mae_all'], 8)}{_f(d['cov90'], 7, 3)}{_f(d['width'], 7, 3)}{_f(d['cov90_m'], 8, 3)}"
+              f"{_f(d['width_m'], 8, 3)}{_f(d.get('w_rec'), 7, 3)}{_f(d.get('w_pop'), 7, 3)}  {pf:<{w}}" + ox, file=file)
+    if not by_n:
+        return
+    ns = sorted(next(iter(agg["priors"].values()))["mae_all_n"])
+    wd = 26 if ci else 8
+    print("  v4.2 by n (all queries): MAE | cov90 | pop-fallback - P" + (" [paired 95% t interval]" if ci else "") + hx,
+          file=file)
+    print(f"  {'source':<{wn}}" + " ".join(f"{'n=' + str(k):>7}" for k in ns) + " | "
+          + " ".join(f"{'n=' + str(k):>6}" for k in ns) + " | " + " ".join(f"{'n=' + str(k):<{wd}}" for k in ns), file=file)
+    for p, d in agg["priors"].items():
+        pf = " ".join(f"{(_ci_k(d, 'popfb_minus_n', k) if ci else _f(d['popfb_minus_n'][k], 8)):<{wd}}" for k in ns) \
+            if "popfb_minus_n" in d else ""
+        ox = "  oracle" if oracle_all or src_info(p)[1] else ""
+        print(f"  {p:<{wn}}" + " ".join(_f(d["mae_all_n"][k], 7) for k in ns) + " | "
+              + " ".join(_f(d["cov90_n"][k], 6, 3) for k in ns) + " | " + pf + ox, file=file)
 
 
 VISITS = (("rev", "revisits"), ("first", "first visits"))
+VISITS42 = VISITS + (("all", "all queries"),)          # v4.2 runs: also every query pooled
 LEGEND = ("\n  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat "
           "estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries "
           "where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.")
+LEGEND42 = ("  v4.2: MAE all = mean error over all queries (local where P does not fire); cov90 / width: share of queries "
+            "with theta*_t in the 90% interval [Q(0.05), Q(0.95)] of the filtered particles after batch t (lower weighted "
+            "quantiles) and its mean width, all queries (local interval where P does not fire); cov90 m / width m: queries "
+            "where P fires; w_rec / w_pop: mean layer weights (three-layer sources); popfb - P = error(pop-fallback) - "
+            "error(P) over all queries, negative: pop-fallback has the smaller error.")
+# v4.2: the alpha-oracle gate reads the truth for every source: the headers of the blocks of such a run, its row in a
+# --grid series table, and the note in the title of every series table that has such a row
+ORACLE_HDR = "  [ORACLE gate: every source reads the truth]"
+ORACLE_ROW = "[ORACLE]"
+ORACLE_NOTE = "; rows marked [ORACLE]: alpha-oracle gate, every source reads the truth (evaluation only)"
 
 
 def gate_flag(gate, design: str) -> bool:
@@ -493,11 +839,35 @@ def _int(v) -> bool:
     return isinstance(v, (int, np.integer)) and not isinstance(v, bool)
 
 
-def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict, priors=None) -> dict:
+def canon_sources(priors, S: dict, what: str = "--priors") -> List[str]:
+    """--priors / --grid_cols names in canonical form (canon_source); unknown or malformed names and three-layer weights
+    outside [0, 1 - w_flat] (layer_check with the tuned w_flat, full precision) are refused."""
+    out, bad = [], []
+    for p in priors or []:
+        try:
+            q = canon_source(p)
+        except ValueError as e:
+            bad.append(str(e))
+            continue
+        e = layer_check([q], S)
+        if e:
+            bad.extend(e)
+            continue
+        out.append(q)
+    if bad:
+        raise SystemExit(f"{what}: unknown or invalid {bad}")
+    return out
+
+
+def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict, priors=None, kappa=None) -> dict:
     """Checks the settings of one run and builds its streams, so that an invalid value stops before anything runs (with
     --grid: before the first run).  Sources: the listed ones and the references; by default every source except EXTRA,
     and the obs sources only when some batch of some stream misses a quarter of [0, 1] (with full coverage the
-    observed-input distance is the grid distance, the obs sources equal distance)."""
+    observed-input distance is the grid distance, the obs sources equal distance).
+    v4.2 (opt-in): kappa (--kappa: a number >= 0, inf or alpha-oracle[:thr]; it replaces the gate, so gate must be auto),
+    a v4.2 run when kappa is set or a v4.2 source is listed: pop-fallback joins the references and the default list
+    holds the v4.2 sources too; every three-layer source of the run (listed, the reference, the default list) is
+    checked against the tuned w_flat (layer_check) before any stream is built."""
     seeds, phases = [int(s) for s in seeds], [str(p) for p in phases]
     if not seeds or not phases:
         raise SystemExit("at least one seed and one phase")
@@ -508,14 +878,22 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
     if "phase_mode" in cfg_kw:
         raise SystemExit("set the phase with --phase (or --grid phase=...)")
     design = make_cfg(cfg_kw).design
-    g = gate_flag(gate, design)
+    k = kappa_value(kappa)
+    if k is not None and not (gate is None or gate == "auto"):
+        raise SystemExit(f"--kappa replaces --gate (kappa = 0: gate off, kappa = inf: gate on); leave --gate at auto "
+                         f"(got gate={gate!r})")
+    g = gate_flag(gate, design) if k is None else kappa_gate(k)
     if not _int(horizon) or not 1 <= horizon <= S["m"]:
         raise SystemExit(f"horizon {horizon!r}: an integer in 1..m = {S['m']} (the search phase)")
     if not _int(M) or M < 2:
         raise SystemExit(f"particles {M!r}: an integer >= 2")
-    bad = [p for p in (priors or []) if p not in PRIORS]
-    if bad:
-        raise SystemExit(f"--priors: unknown {bad}")
+    listed = canon_sources(priors, S)
+    v42 = k is not None or any(is_v42_source(p) for p in listed)
+    if v42:              # every three-layer source the run computes: listed, the reference, the default list
+        bad = layer_check(dict.fromkeys(listed + [REF42] + ([] if priors else list(V42_SOURCES))), S)
+        if bad:
+            raise SystemExit(f"three-layer sources: {bad}" + ("" if priors else " (sources of the default list: list "
+                                                                              "--priors without them)"))
     streams = []
     for seed in seeds:
         for ph in phases:
@@ -525,12 +903,16 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
                 raise SystemExit(f"stream seed={seed} phase={ph} {cfg_kw}: {e}")
     n_b = sum(len(st.batches) for _, _, st in streams)
     n_part = int(sum(quarter_mask(b["x"]) != 15 for _, _, st in streams for b in st.batches))
+    refs = REFS + ((REF42,) if v42 else ())
     if priors:          # the listed sources and the references
-        pr = [p for p in PRIORS if p in priors or p in REFS]
+        pr = [p for p in PRIORS if p in listed or p in refs] + [p for p in dict.fromkeys(listed) if p not in PRIORS]
     else:               # every source (the observed-input ones only where they can differ from distance)
-        pr = [p for p in PRIORS if p not in EXTRA and not (n_part == 0 and p in OBS_PRIORS)]
-    return dict(seeds=seeds, phases=phases, cfg_kw=dict(cfg_kw), design=design, gate=g, M=int(M), horizon=int(horizon),
-                priors=pr, listed=bool(priors), n_batches=int(n_b), n_partial=n_part, streams=streams)
+        pr = [p for p in PRIORS if p not in EXTRA and (v42 or p not in V42_SOURCES) and not (n_part == 0 and p in OBS_PRIORS)]
+    out = dict(seeds=seeds, phases=phases, cfg_kw=dict(cfg_kw), design=design, gate=g, M=int(M), horizon=int(horizon),
+               priors=pr, listed=bool(priors), n_batches=int(n_b), n_partial=n_part, streams=streams)
+    if v42:
+        out.update(v42=True, kappa=k)
+    return out
 
 
 def _obs_note(plan: dict) -> str:
@@ -545,47 +927,66 @@ def _obs_note(plan: dict) -> str:
 def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False) -> dict:
     """The screen of a planned run: a line per stream; returns everything (JSON-ready; tables: print_screen)."""
     g, M, horizon, pr, design = plan["gate"], plan["M"], plan["horizon"], plan["priors"], plan["design"]
+    v42, k = bool(plan.get("v42")), plan.get("kappa")
+    visits = VISITS42 if v42 else VISITS
+    orc = isinstance(k, tuple)
     if not quiet:
         print(f"sources: {', '.join(pr)}; {_obs_note(plan)}", flush=True)
     streams, pooled = [], {}
     for seed, ph, st in plan["streams"]:
-        r = screen_stream(seed, st.cfg, g, M, horizon, S, pr, stream=st)
-        summ = {v: summarize_steps(r["steps"], pr, v, horizon) for v, _ in VISITS}
+        r = screen_stream(seed, st.cfg, g, M, horizon, S, pr, stream=st, kappa=k, v42=v42)
+        summ = {v: summarize_steps(r["steps"], pr, v, horizon, v42) for v, _ in visits}
         if not quiet:
-            print(f"seed={seed} phase={ph} design={design} gate={'on' if g else 'off'} M={M}: T={r['T']}, "
+            gx = f"gate={'on' if g else 'off'}" if k is None else f"kappa={kappa_label(k)}" + (" (ORACLE gate)" if orc else "")
+            ax = "" if k is None else (f", batches missing a quarter {r['alpha']['partial_share']:.3f}: mean alpha "
+                                       f"{r['alpha']['mean_partial']:.3f}, alpha 0 {r['alpha']['zero_partial']:.3f}")
+            print(f"seed={seed} phase={ph} design={design} {gx} M={M}: T={r['T']}, "
                   f"{r['n_segments']} segments, revisit queries {summ['rev']['n_steps']} (grid match "
                   f"{_f(summ['rev']['match_grid'], 0, 3)}), first-visit queries {summ['first']['n_steps']} (grid match "
-                  f"{_f(summ['first']['match_grid'], 0, 3)}), {r['seconds']:.1f} s", flush=True)
+                  f"{_f(summ['first']['match_grid'], 0, 3)}){ax}, {r['seconds']:.1f} s", flush=True)
         streams.append(dict(seed=int(seed), phase=ph, sid=r["sid"], T=r["T"], seconds=r["seconds"], summary=summ,
+                            **(dict(alpha=r["alpha"]) if "alpha" in r else {}),
                             **(dict(steps=r["steps"]) if keep_steps else {})))
         pooled.setdefault(seed, []).extend(r["steps"])       # a seed's queries: its streams (phases) pooled
-    seeds_out = {str(s): {v: summarize_steps(pooled[s], pr, v, horizon) for v, _ in VISITS} for s in plan["seeds"]}
-    agg = {v: combine([seeds_out[str(s)][v] for s in plan["seeds"]]) for v, _ in VISITS}
-    return dict(config=dict(seeds=plan["seeds"], phases=plan["phases"], cfg=plan["cfg_kw"], design=design, gate=bool(g),
-                            particles=int(M), horizon=int(horizon), priors=pr,
-                            obs=dict(n_batches=plan["n_batches"], n_partial=plan["n_partial"],
-                                     computed=any(p in OBS_PRIORS for p in pr))),
-                settings=S, streams=streams, seeds=seeds_out, aggregate=agg)
+    seeds_out = {str(s): {v: summarize_steps(pooled[s], pr, v, horizon, v42) for v, _ in visits} for s in plan["seeds"]}
+    agg = {v: combine([seeds_out[str(s)][v] for s in plan["seeds"]]) for v, _ in visits}
+    config = dict(seeds=plan["seeds"], phases=plan["phases"], cfg=plan["cfg_kw"], design=design, gate=bool(g),
+                  particles=int(M), horizon=int(horizon), priors=pr,
+                  obs=dict(n_batches=plan["n_batches"], n_partial=plan["n_partial"],
+                           computed=any(p in OBS_PRIORS for p in pr)))
+    if v42:       # gate: the gate flag of the stream number (with kappa: kappa = inf)
+        config.update(v42=True, kappa=kappa_label(k), oracle_gate=orc)
+    return dict(config=config, settings=S, streams=streams, seeds=seeds_out, aggregate=agg)
 
 
 def print_screen(res: dict, by_n: bool = False, per_seed: bool = False, file=None) -> None:
-    """The tables of a run: every seed's (per_seed, with >= 2 seeds), then the aggregate."""
+    """The tables of a run: every seed's (per_seed, with >= 2 seeds), then the aggregate (v4.2 runs: also every query
+    pooled, and the v4.2 block of every table)."""
     c = res["config"]
     seeds, horizon = c["seeds"], c["horizon"]
+    v42 = bool(c.get("v42"))
+    visits = VISITS42 if v42 else VISITS
+    orc = bool(c.get("oracle_gate"))
+    kx = f"; kappa = {c['kappa']}" + (" (ORACLE gate: every source reads the truth)" if orc else "") \
+        if c.get("kappa") is not None else ""
     if per_seed and len(seeds) > 1:
         for s in seeds:
-            for v, name in VISITS:
-                print_table(f"seed {s}, {name} (n = 1..{horizon})", dict(res["seeds"][str(s)][v], n_seeds=1), by_n, file)
-    for v, name in VISITS:
+            for v, name in visits:
+                print_table(f"seed {s}, {name} (n = 1..{horizon}){kx}", dict(res["seeds"][str(s)][v], n_seeds=1), by_n, file,
+                            v42, orc)
+    for v, name in visits:
         print_table(f"{name} (n = 1..{horizon}), " + (f"mean over {len(seeds)} seeds" if len(seeds) > 1 else f"seed {seeds[0]}")
-                    + (" [paired 95% t interval over seeds]" if len(seeds) >= 3 else ""), res["aggregate"][v], by_n, file)
+                    + (" [paired 95% t interval over seeds]" if len(seeds) >= 3 else "") + kx, res["aggregate"][v], by_n, file,
+                    v42, orc)
     print(LEGEND, file=file)
+    if v42:
+        print(LEGEND42, file=file)
 
 
 def run_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict, priors, quiet=False, keep_steps=False,
-               by_n=False, per_seed=False) -> dict:
+               by_n=False, per_seed=False, kappa=None) -> dict:
     """plan_screen + run_plan (+ print_screen unless quiet)."""
-    res = run_plan(plan_screen(seeds, phases, cfg_kw, gate, M, horizon, S, priors), S, quiet, keep_steps)
+    res = run_plan(plan_screen(seeds, phases, cfg_kw, gate, M, horizon, S, priors, kappa), S, quiet, keep_steps)
     if not quiet:
         print_screen(res, by_n, per_seed)
     return res
@@ -606,7 +1007,7 @@ def _clean(x):
     return x
 
 
-TOOL_KEYS = ("particles", "gate", "horizon", "phase")
+TOOL_KEYS = ("particles", "gate", "horizon", "phase", "kappa")       # kappa: v4.2
 
 
 def split_top(s: str) -> List[str]:
@@ -644,33 +1045,74 @@ def parse_grid(spec: str) -> tuple:
     key = key.strip()
     key = "phase" if key == "phase_mode" else key
     try:
-        return key, [parse_value(v) for v in split_top(vals)]
+        vals = [parse_value(v) for v in split_top(vals)]
     except ValueError as e:
         raise SystemExit(f"--grid: {e}")
+    if key == "kappa":        # v4.2: canonical labels ("0", "0.5", "inf", "alpha-oracle:0.05"), every value checked here
+        if any(v is None for v in vals):
+            raise SystemExit("--grid kappa: numbers >= 0, inf or alpha-oracle[:threshold] (kappa = 0 is the gate off, "
+                             "inf the gate on)")
+        vals = [kappa_label(kappa_value(v)) for v in vals]     # exact labels: equal labels = equal values
+        rep = list(dict.fromkeys(v for v in vals if vals.count(v) > 1))
+        if rep:
+            raise SystemExit(f"--grid kappa: {rep} given more than once (the same run again)")
+    return key, vals
 
 
 def print_grid(key: str, rows: List[tuple], cols: Sequence[str], horizon: int, file=None) -> None:
-    """Series table of distance - P per grid value; a column for every source of any run, blank where a run has none."""
+    """Series table of distance - P per grid value; a column for every source of any run, blank where a run has none.
+    v4.2 runs: also every query pooled, and the series of pop-fallback - P and of MAE / cov90 / width; the row of a run
+    with the alpha-oracle gate is marked [ORACLE] and the title of every series table with such a row says so."""
     hz = "the horizon" if key == "horizon" else horizon
-    for v, name in VISITS:
+    v42 = all(res["config"].get("v42") for _, res in rows)
+    orc = [bool(res["config"].get("oracle_gate")) for _, res in rows]
+    labels = [str(val) + (" " + ORACLE_ROW if o else "") for (val, _), o in zip(rows, orc)]
+    ox = ORACLE_NOTE if any(orc) else ""
+    for v, name in (VISITS42 if v42 else VISITS):
         aggs = [res["aggregate"][v] for _, res in rows]
         ci = max(a.get("n_seeds", 1) for a in aggs) >= 3
         print(f"\ngrid {key}: {name} (n = 1..{hz}); distance - P, mean over seeds"
-              + (" [paired 95% t interval]" if ci else ""), file=file)
+              + (" [paired 95% t interval]" if ci else "") + ox, file=file)
         cs = [p for p in cols if any(p in a["priors"] for a in aggs)]
         wc = {p: max(28 if ci else 9, len(p) + 2) for p in cs}
-        wk = max([12, len(key) + 1] + [len(str(val)) + 1 for val, _ in rows])
+        wk = max([12, len(key) + 1] + [len(lab) + 1 for lab in labels])
         print(f"  {key:<{wk}}{'queries':>8}{'match':>7}{'MAE dist':>9}  " + "".join(f"{p:<{wc[p]}}" for p in cs), file=file)
-        for (val, _), a in zip(rows, aggs):
+        for lab, a in zip(labels, aggs):
             pd_ = a["priors"]
             cell = {p: ((_ci(pd_[p], "dist_minus") if ci else _f(pd_[p]["dist_minus"], 8)) if p in pd_ else "") for p in cs}
             dist = _f(pd_["distance"]["mae"], 9) if "distance" in pd_ else " " * 9
-            print(f"  {str(val):<{wk}}{a['n_steps']:>8}{_f(a['match_grid'], 7, 3)}{dist}  "
+            print(f"  {lab:<{wk}}{a['n_steps']:>8}{_f(a['match_grid'], 7, 3)}{dist}  "
                   + "".join(f"{cell[p]:<{wc[p]}}" for p in cs), file=file)
+        if not v42:
+            continue
+        c42 = [p for p in dict.fromkeys(["distance"] + list(cols)) if any(p in a["priors"] for a in aggs)]
+        _series(f"v4.2 grid {key}: {name} (n = 1..{hz}); pop-fallback - P, mean over seeds"
+                + (" [paired 95% t interval]" if ci else "") + ox, key, labels, aggs, [p for p in c42 if p != REF42],
+                lambda d: (_ci_k(d, "popfb_minus") if ci else _f(d["popfb_minus"], 8)) if "popfb_minus" in d else "",
+                28 if ci else 9, file)
+        _series(f"v4.2 grid {key}: {name} (n = 1..{hz}); MAE over all queries / cov90 / width of the 90% interval, mean "
+                f"over seeds" + ox, key, labels, aggs, c42,
+                lambda d: f"{_f(d['mae_all'], 6)} {_f(d['cov90'], 5, 3)} {_f(d['width'], 5, 3)}", 21, file)
+
+
+def _series(title: str, key: str, labels: List[str], aggs: List[dict], cols: Sequence[str], cell, colw: int,
+            file=None) -> None:
+    """v4.2: one series table, a row per grid value (labels: the row labels, [ORACLE] included) and a column per source
+    (cell(d) of the source's metrics)."""
+    print("\n" + title, file=file)
+    wc = {p: max(colw, len(p) + 2) for p in cols}
+    wk = max([12, len(key) + 1] + [len(lab) + 1 for lab in labels])
+    print(f"  {key:<{wk}}{'queries':>8}  " + "".join(f"{p:<{wc[p]}}" for p in cols), file=file)
+    for lab, a in zip(labels, aggs):
+        print(f"  {lab:<{wk}}{a['n_steps']:>8}  "
+              + "".join(f"{(cell(a['priors'][p]) if p in a['priors'] else ''):<{wc[p]}}" for p in cols), file=file)
 
 
 def write_json(path: str, argv, res: dict) -> None:
-    out = dict(tool="calib.recall.quick_theta_screen", version="v4.1 fast screen", argv=list(argv), **res)
+    runs = res["grid"]["runs"] if "grid" in res else [res]
+    v42 = any(r["config"].get("v42") for r in runs)      # a run without v4.2 options writes exactly the v4.1 file
+    out = dict(tool="calib.recall.quick_theta_screen", version="v4.2 screen" if v42 else "v4.1 fast screen",
+               argv=list(argv), **res)
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(_clean(out), indent=1), encoding="utf-8")
     print(f"\nwrote {path}", flush=True)
@@ -688,7 +1130,12 @@ def main(argv=None) -> int:
     ap.add_argument("--cfg", nargs="*", default=[], metavar="KEY=VALUE", help="any other MRConfig field (JSON values)")
     ap.add_argument("--particles", type=int, default=256)
     ap.add_argument("--horizon", type=int, default=3, help="queries n = 1..horizon of every segment (<= m)")
-    ap.add_argument("--priors", nargs="*", default=None, help=f"sources (default: all applicable); {', '.join(PRIORS)}")
+    ap.add_argument("--priors", nargs="*", default=None,
+                    help=f"sources (default: all applicable); {', '.join(PRIORS)}; v4.2 also three-layer:<w>, "
+                         f"three-layer-vh[:<v0>[:<w>]]")
+    ap.add_argument("--kappa", default=None, metavar="K",
+                    help="v4.2 tempered coverage gate: alpha_t = (quarters reached / 4) ** K (0 = gate off, inf = gate on; "
+                         "replaces --gate) or alpha-oracle[:threshold] (ORACLE); default: --gate as in v4.1")
     ap.add_argument("--tuned", default=TUNED)
     ap.add_argument("--alt", default="e0.45", help="search settings: the entry of tuned['alt'] with this name")
     ap.add_argument("--json", default=None, help="write everything to this file (before the tables are printed)")
@@ -698,7 +1145,8 @@ def main(argv=None) -> int:
     ap.add_argument("--grid", default=None, metavar="KEY=V1,V2,...",
                     help=f"sweep one option ({', '.join(TOOL_KEYS)} or an MRConfig field; values split at top-level "
                          f"commas) and print a series table")
-    ap.add_argument("--grid_cols", nargs="*", default=list(GRID_COLS), help="sources of the series table")
+    ap.add_argument("--grid_cols", nargs="*", default=None,
+                    help=f"sources of the series table (default: {', '.join(GRID_COLS)}; in a v4.2 run also its v4.2 sources)")
     a = ap.parse_args(argv)
     argv = list(argv if argv is not None else sys.argv[1:])
     S = load_settings(a.tuned, a.alt)
@@ -713,15 +1161,23 @@ def main(argv=None) -> int:
         cfg_kw[k] = parse_value(v)
     if "phase_mode" in cfg_kw:
         ap.error("set the phase with --phase")
-    bad = [p for p in (a.priors or []) if p not in PRIORS] + [p for p in a.grid_cols if p not in PRIORS]
+    bad = []
+    for p in (a.priors or []) + (a.grid_cols or []):
+        try:
+            canon_source(p)
+        except ValueError:
+            bad.append(p)
     if bad:
         ap.error(f"--priors / --grid_cols: unknown {bad}")
     priors = list(a.priors) if a.priors else None
+    # --grid_cols in canonical form, three-layer weights checked against the tuned w_flat: before anything runs
+    cols = canon_sources(a.grid_cols, S, "--grid_cols") if a.grid_cols is not None else None
     make_cfg(cfg_kw)                                        # refuses unknown fields before anything runs
     print(f"quick theta screen: {S['tuned']} ({S['alt']}: eps={S['eps']}, beta={S['beta']}, m={S['m']}; q={S['q']}, "
-          f"h={S['h']}, w_flat={S['wflat']}), seeds {a.seeds}, phases {a.phase}, MRConfig {cfg_kw or 'defaults'}", flush=True)
+          f"h={S['h']}, w_flat={S['wflat']}), seeds {a.seeds}, phases {a.phase}, MRConfig {cfg_kw or 'defaults'}"
+          + (f", kappa {a.kappa}" if a.kappa is not None else ""), flush=True)
     if a.grid is None:
-        res = run_plan(plan_screen(a.seeds, a.phase, cfg_kw, a.gate, a.particles, a.horizon, S, priors), S,
+        res = run_plan(plan_screen(a.seeds, a.phase, cfg_kw, a.gate, a.particles, a.horizon, S, priors, a.kappa), S,
                        keep_steps=a.steps)
         if a.json:
             write_json(a.json, argv, res)
@@ -730,13 +1186,16 @@ def main(argv=None) -> int:
     key, vals = parse_grid(a.grid)
     plans = []                                              # every value checked, every stream built, before any run
     for v in vals:
-        kw = dict(seeds=a.seeds, phases=a.phase, cfg_kw=dict(cfg_kw), gate=a.gate, M=a.particles, horizon=a.horizon)
+        kw = dict(seeds=a.seeds, phases=a.phase, cfg_kw=dict(cfg_kw), gate=a.gate, M=a.particles, horizon=a.horizon,
+                  kappa=a.kappa)
         if key == "particles":
             kw["M"] = v
         elif key == "gate":
             kw["gate"] = v
         elif key == "horizon":
             kw["horizon"] = v
+        elif key == "kappa":
+            kw["kappa"] = v
         elif key == "phase":
             if not isinstance(v, str):
                 ap.error(f"--grid phase: {v!r} is not a phase mode")
@@ -745,15 +1204,20 @@ def main(argv=None) -> int:
             kw["cfg_kw"][key] = v
         plans.append((v, plan_screen(S=S, priors=priors, **kw)))
     rows = []
-    for v, plan in plans:
-        print(f"\n=== {key} = {v}", flush=True)
+    for v, plan in plans:     # v4.2: a run with the alpha-oracle gate is marked [ORACLE] (it reads the truth)
+        print(f"\n=== {key} = {v}" + (" " + ORACLE_ROW if isinstance(plan.get("kappa"), tuple) else ""), flush=True)
         rows.append((v, run_plan(plan, S, keep_steps=a.steps)))
     if a.json:
-        write_json(a.json, argv, dict(grid=dict(key=key, values=vals, runs=[r for _, r in rows])))
+        grid = dict(key=key, values=vals)
+        if any(r["config"].get("v42") for _, r in rows):     # v4.2: oracle (alpha-oracle gate) per value
+            grid["oracle"] = [bool(r["config"].get("oracle_gate")) for _, r in rows]
+        write_json(a.json, argv, dict(grid=dict(grid, runs=[r for _, r in rows])))
     for v, r in rows:
-        print(f"\n=== {key} = {v}")
+        print(f"\n=== {key} = {v}" + (" " + ORACLE_ROW if r["config"].get("oracle_gate") else ""))
         print_screen(r, a.by_n, a.per_seed)
-    print_grid(key, rows, a.grid_cols, a.horizon)
+    if cols is None:          # v4.1 default; a v4.2 run adds its v4.2 sources
+        cols = list(dict.fromkeys(list(GRID_COLS) + [p for _, r in rows for p in r["config"]["priors"] if is_v42_source(p)]))
+    print_grid(key, rows, cols, a.horizon)
     return 0
 
 
