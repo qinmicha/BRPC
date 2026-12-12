@@ -3829,3 +3829,285 @@ history), `timing_heads` and `timing_tf` in the metas. Settings fixed a priori (
 - Answer: with the settings of the grid version (nothing tuned for the particles, M = 1024) the particle fused theta is
   not worse: equal within 0.002 in four cells (a significant +0.0004 with batch 20), better in the mixed cell without
   the gate (-0.022 [-0.032, -0.011]), which comes from the finite particle count, not from the estimator.
+
+### v4 (2026-12-11): Phase 1 diagnostics on the particle fused theta
+
+Version naming (docs/notes/recall_versions.md): v3 = grid fused theta (tag `recall-v3`, 514c156), v3p = particle
+representation (tag `recall-v3p`, f07f782, its 30-seed run in `figs/recall/s02/v3p`), v4 = this section: the method of
+Soft_Recall_BRPC_new.tex with the particle fused theta as the base, plus the Phase 1 diagnostics below. v4 results go
+to `figs/recall/s02/v4/<cell>` only (runner profiles `p4<cell>`), every raw row of a v4 job carries `version = v4`,
+and `summarize_v4` prints the version and the code commit of the runs. Every new behaviour is opt-in: all earlier
+heads, profiles and outputs are unchanged (checks at the end). Tuned file `figs/recall/s02/v4/tuned_v4.json`: the v3
+settings (`figs/recall/s02/v3/tuned_tf.json`) and the v3p particle block, no new tuned value.
+
+**1. Observed-input distance, `HeadSpec.dist = "obs"`** (default `"grid"`). The search compares the current batch
+i = tau + r with the historical batch j = a + r by
+
+    e(i, j) = (1 / N_i) sum_{x in X_i} (mu_i(x) - mu_j(x))^2   if the inputs X_i miss a quarter of [0, 1]
+    e(i, j) = sum_k h_k (mu_i(g_k) - mu_j(g_k))^2              otherwise (the J = 50 grid, as before)
+
+with the gate's rule for "covers [0, 1]" (`quarter_mask(X_i) == 15`: a point in each of [0, .25), [.25, .5),
+[.5, .75), [.75, 1]). D_n^2 = (1 / |R|) sum_{r in R} e(tau + r, a + r), eps and beta unchanged. The mean curve of a
+batch is evaluated exactly at any input: `Fingerprinter.fit` returns the weights w_b on the 301-point theta grid and
+the discrepancy means m_b,k on the 12-point support, and
+
+    mu_b(x) = sum_k w_b,k y_sim(x, theta_k) + k(x, Z) K_ZZ^{-1} mbar_b,    mbar_b = sum_k w_b,k m_b,k,
+
+so (w_b, mbar_b), 313 numbers per batch, are kept (`fingerprints_and_states`, `driver.ObsDist`; the grid mean curves
+are the same numbers as before). Test (`test_recall_v4`): equal to a brute-force sum to 2e-12 (relative); a full batch
+keeps the grid value exactly; a linear interpolation of the grid curves at the inputs would err by up to 0.009 in
+mu (median 0.004) and by a median 0.3% (max 1.4%) in e(i, j). In design S every batch covers [0, 1] (batch sizes 6,
+10, 20 are stratified on [0, 1]), so "obs" equals "grid" there; the v4 profiles run the obs head in design H only.
+
+**2. Retrieval weights, `HeadSpec.qw`** (default `"softmax"`): the retained set is the one of the method (Q_t =
+{D_n^2 <= eps^2}, softmax q of s = -beta n D_n^2, top `max_ent` = 32 by q with q >= `q_floor` = 1e-4, at least the
+best); "softmax" renormalises q on it (the earlier arithmetic, `driver.select_q`), "uniform" puts 1 / |retained| on
+every retained entrance, "top1" puts weight 1 on the first one of that order (largest q = smallest D_n^2 without a
+label prior). The weights go everywhere the method uses q: the theta prior mixture of the fused heads, the entrance
+labels of the borrowed discrepancy (systematic allocation in proportion to the weights), the pooled checkpoints of
+the old method, the segment label (`_label_from_q`) and the retrieval diagnostics (qmax, sel_*). Not changed: the M1
+start weight (pi_start = "dist" uses Dmin = min D_n, a distance, not a weight) and `corr_label_w` (weight of the true
+regime under softmax q over Q_t, a diagnostic).
+
+**3. 2 x 2 ablation of the fused head**, `HeadSpec.tf_delta` ("borrow" | "fresh") and `tf_on` ("match" | "always").
+What the existing flat control does: `th_fuse = "flat"` (":tfflat", ":tfpflat") replaces only the theta prior by
+U[0, 3]; the discrepancy is still borrowed (`RecalledLearner.from_fused` -> `_delta_only`: every particle gets an
+entrance label by systematic allocation in proportion to the weights, randomly permuted, and the discrepancy mean of
+that entrance's checkpoint particle nearest in theta, with the checkpoint's support, hyperparameters and covariance),
+and it is built only when the search finds a match. So ":tfpflat" is "delta only". "Delta not borrowed"
+(`tf_delta = "fresh"`, `from_fused(delta="fresh")`): no checkpoint of history is read; one discrepancy block (label 0,
+entrance -1) with the local learner's support and kernel hyperparameters at batch t (`archive[t]`, the anchor expert
+after B_t), prior mean 0 and covariance K_ZZ, updated with B_tau..B_{t-1} at the head's theta particles (as
+`fresh_component` of the earlier borrow="theta" ablation); the learner step then adds B_t, later batches as for every
+fused head (the discrepancy follows each particle through the resampling). If the local discrepancy is not
+initialised yet, the block is built at the first later batch where it is (`refresh_fresh`; in the first 300 batches of
+four streams, S6 and H + gate with bocpd, S and H + gate with wcusum, it was initialised at the first batch of every
+segment). No random number is drawn for it. Entrance labels:
+none (one label); the segment label of the leader still comes from the retrieval weights, as for every head.
+`tf_on = "always"` (with th_fuse "flat", tf_delta "fresh"): no search; at the first batch of every segment of the local
+learner (the stream start included) the head builds the fused learner from U[0, 3] filtered over that batch, then
+continues every batch as a recalled learner after the decision; M1 start weight 1/2 (there is no distance).
+
+| v4 head | theta prior | delta | active | HeadSpec |
+|---|---|---|---|---|
+| ":e0.45:tfp" (both, = v3p) | history | borrowed | after a match | th_fuse hist |
+| ":e0.45:tfp:dfresh" (theta only) | history | fresh | after a match | th_fuse hist, tf_delta fresh |
+| ":e0.45:tfpflat" (delta only, = v3p) | U[0, 3] | borrowed | after a match | th_fuse flat |
+| ":e0.45:tfpflat:dfresh" (neither) | U[0, 3] | fresh | after a match | th_fuse flat, tf_delta fresh |
+| ":tfploc" (neither, improved local) | U[0, 3] | fresh | every batch | + tf_on always |
+
+The first four differ only in what they take from history (same search, same decisions, same estimator); ":tfploc"
+is the estimator without any history and without the search. Grid versions (group "grid", off by default):
+":e0.45:tf:dfresh", ":e0.45:tfflat:dfresh", ":tfloc". Each with ":M1".
+
+**4. Controlled recurrence, `MRConfig.recur = r`** (default None: the stream is unchanged). Recurrence rate := share
+of the segments after the first whose regime appeared in an earlier segment. The draws of the base stream are made
+as before (segment lengths, phases, batch sizes, input windows, inputs and noise come from the same random streams in
+the same order); the regimes and their order are replaced by `recurrence_plan` (own random stream (seed, 53)):
+exactly R = round(r (n_segments - 1)) segments recur, at positions drawn without replacement from segments 3..80; a
+recurring segment takes a regime seen before, uniformly among those at mean-curve distance >= min_sep (0.25) from the
+regime before it; every other segment opens a new regime drawn from the base distribution (a1 ~ U[1.5, 3],
+b0 ~ U[5, 9.5], b1 = b0 + U[-1, 1]) until it is >= min_sep from the regime before it and >= NEW_SEP_FRAC * min_sep
+from every earlier regime. NEW_SEP_FRAC = 1/2 is a constant fixed a priori: the base rule (min_sep between all regimes)
+is infeasible for up to 80 regimes (38 separated regimes could not be drawn in 200000 tries; at 0.2 about 50 of 80
+in 300000), at 0.125 80 regimes take a few hundred draws. No confusable partners, no transition structure (pred_type
+"uniform"). r = 0: 80 regimes, rev is empty; r = 0.25: 20 recurring segments, 60 regimes; r = 0.5: 40 and 40.
+`revisit` and the first-visit subsets keep their meaning. `PassConfig.seg_diag` adds `dmin_prev` = distance of the
+row's regime to the nearest regime of an earlier segment (0 on a revisit, nan in the first segment). The particle
+heads' stream number includes r when it is set (`theta_fuse_pf.stream_id`; MRConfig.recur is not in the
+configuration's text, so every earlier stream keeps its number). What r = 0 is: "no exact recurrence, dense
+near-twins", not a control without information from history. With 80 regimes in this parameter space most new
+regimes lie close to an earlier one (seeds 10-14, first visits of the r0 streams: 395, of which 81% at dmin_prev <=
+min_sep = 0.25 and 92% at <= 0.45, the search threshold eps of the e0.45 heads; median 0.157, 90% quantile 0.36;
+r25: 92% <= 0.45, median 0.18; r50: 89%, median 0.21; the base streams (K = 10 + 2 confusable partners): 45 first
+visits, 16% <= 0.25, 58% <= 0.45, median 0.42). So r0 / r25 / r50 are a series in the share of exact revisits on a
+background of near-twins, and the tables present them as a series (summarize_v4 `series.md`) with the first-visit
+split by dmin_prev <= eps / > eps (item 9). How far apart 80 new regimes can be: item 10.
+
+**5. Theta interval, `PassConfig.theta_ci`** (columns `th_lo90`, `th_hi90`): the central 90% interval [Q(0.05),
+Q(0.95)] (lower weighted quantiles) of the filtered theta posterior of the state that makes the row's forecast, the
+same state as `theta_filt`: local learner = the mixture of the experts' particles (weights: expert mass x particle
+weight; the repository particle filter's particles after its step, i.e. after a resampling with its random-walk
+move when that happened, as `theta_hat`); old method's recalled learner = its particles after the step; particle
+fused head = the weighted particles before the resampling (`tf_p["th"], tf_p["w"]`); grid fused head = the grid
+posterior; M0 head with recall = the mixture over the experts with the recalled learner in place of the anchor expert;
+M1 = the two parts' filtered posteriors under the filtered weights (as theta_filt). Coverage in the summary: theta*
+of the previous row inside the row's interval, the alignment of theta_err.
+
+**6. Tables, `calib/recall/summarize_v4.py`** (heads labelled from their HeadSpec fields in the meta files; several
+folders per cell allowed). Per cell and head: theta_err, th_cov90, th_w90, rmse_f, ls_joint, cov90 on all | rev | rev3 |
+first | first3; paired differences (obs - both, uni - both, top1 - both, each ablation - both, - neither and - loc,
+neither - loc, both - old, everything - PS; with ":M1"): rows of the same stream and batch, per-stream mean, per-seed
+mean, 95% t interval over the seeds; pooled over the cells that have both heads. Every line gives n rows / n streams /
+n seeds and "call" (A < B, A > B, or "too wide" when the interval contains 0); missing jobs or heads are listed;
+incomplete folders stop the script unless `--allow_incomplete`. Additions after the review: item 9.
+
+**7. Outside review of the particle code (v3p, 2026-12-11)**: summarize_pf now pairs differences per stream
+before averaging (`per_seed_diff`: per stream the difference of the two heads' stream means, then per seed, then over
+seeds; the replicate differences too), labels heads from the HeadSpec in the meta file (`label_spec`: tf / tfp by
+tf_rep, only heads with tf_fc "pred"; names only as a fallback without meta), the replicate table uses only tfp and
+tfp:r<k> and the 97.5% t quantile with runs - 1 degrees of freedom, ESS / M uses the fuser's M from the HeadSpec, a job
+with particle heads but no (or an empty) pfdiag file is listed instead of failing or being skipped silently, and the
+tables carry the version and code commit of the runs; the runner's resume check requires pfdiag for a job with
+particle heads; `tuned["tf"]["particle"] = {}` now switches the particle heads on with defaults (it was read as off);
+`norm_w` with all weights -inf returns equal weights; systematic positions are clipped below 1; profile `yxc2` = yxc
+with the particle stream number also keyed by L, mag (`Stream.sid_extra`, opt-in; yxc unchanged). Not changed: the
+offline filter `pf_filter_only` draws its flat start by stratified sampling (one uniform per stratum, as the history
+filter `close_segment`), while the online flat control (`prior_sample` with flat_only) uses one systematic offset
+(evenly spaced particles); both are unbiased; the offline numbers in the v3p section keep their meaning for the
+history filter and are an approximation for the online search step.
+
+**8. Common random numbers (follow-up after the independent review, 2026-12-11).** Head i of a job draws from
+generator objects of its own, seeded by its position i (`HeadSpec.rng_index`, else the list position): the torch
+generator `TorchRNG(seed * 1000 + 17 + i)` (driver.Head; swapped into the global torch state only while the head
+works) and, for a particle fused head, `pf_rng = default_rng([seed * 1000 + 17 + i, TAG, stream_id, tf_pseed])`
+(resampling and move of the head's theta particles). The fusers' history filters have streams of their own, keyed by
+the fuser's settings and the stream, not by any head. Two heads on the same position therefore get the same
+sequences and neither consumes the other's numbers. The v4 variants now use the positions of their reference:
+":tfp:dfresh", ":tfp:quni", ":tfp:qtop1", ":tfp:dobs" at 60/61 (as ":tfp"), ":tfpflat:dfresh" at 62/63 (as
+":tfpflat"); grid ":tf:dfresh" 40/41, ":tfflat:dfresh" 42/43. ":tfploc" (84/85) and ":tfloc" (104/105) keep positions
+of their own (no search, no reference with the same draws). The base heads keep their positions and numbers.
+Consequence for the 2 x 2 of the particle heads (the default groups): the theta of a hard particle fused head is a
+function of pf_rng, the fuser and the decisions; it never reads the discrepancy (the borrowed discrepancy's entrance
+labels come from the torch generator, the fresh block draws nothing). With equal positions thonly = both and neither =
+donly in theta_filt, theta_hat, th_lo90, th_hi90, hence in theta_err, th_cov90 and th_w90, row by row. For hard
+particle heads the discrepancy factor can only show in the forecast metrics (rmse_f, ls_joint, cov90); for M1 heads it
+also reaches theta, through the mixture weights (which follow the forecasts). Not for the grid group (off by default):
+a grid fused head draws its theta sample from the torch generator, after the borrowed discrepancy's entrance labels
+have used that generator, so the grid thonly and both (neither and donly) draw theta from different parts of the same
+sequence and differ slightly in theta (second review); common random numbers still align their other draws. Before the change these theta differences were pure Monte Carlo noise of different draws, about
+the size of the effects of interest (independent review). Pairs on different positions (thonly - neither, both - old,
+X - loc, X - PS) are as before. Independence where it matters: the seed enters every generator, so the seeds stay
+independent replicates and the t intervals over seeds keep their meaning; within a seed a variant and its reference
+are now positively correlated, which is the purpose; uni, top1 and obs share the draws of "both" (and each other's),
+but no table compares two of them with each other. Learner sharing is unchanged: the share key (`retrieval_key`) holds
+every option that changes the search or the learner (dist, qw, tf_delta, tf_on, th_fuse, ...) but not the position, and
+each variant differs from its reference in an option, so none follows another (M1 heads follow their M0 head as
+before). Checks: `test_wiring` (positions as in heads_v4): thonly = both and neither = donly in recall_on, theta_filt,
+theta_hat, th_lo90, th_hi90 in all 159 rows; rmse_f differs in 101 of the 101 rows with recall on and in no other row.
+On the first 260 batches of p4S6 (seed 0, reset, bocpd) and p4H (seed 4, reset, oracle, gate): ":tfp:dfresh" =
+":tfp" and ":tfpflat:dfresh" = ":tfpflat" in every theta column of all 259 rows; rmse_f differs in all 188 (S6) / 157
+(H) rows with recall on; the M1 versions differ in theta_filt in 164 / 141 rows.
+
+**9. Tables, additions (summarize_v4).**
+- Subsets first_near / first_far: first visits whose regime has an earlier regime at dmin_prev <= eps / > eps
+  (`--eps`, default 0.45 = the search threshold of the e0.45 heads, a setting of the method, not a tuned value).
+- Streams table (head of levels.md): per cell the streams, mean segments, recurrence rate = revisits / (segments - 1),
+  first visits, the share of first visits with dmin_prev <= min_sep (0.25) and <= eps, quantiles of dmin_prev.
+- `differences_by_state.md`: every paired difference A - B (B = the reference) on the subsets all, rev and first, split
+  by the recall state of the two heads in the row (raw column recall_on = the head holds a recalled or fused learner;
+  PS and ":off" never): both on | reference on only | other on only | both off, with the share of the rows (mean over
+  seeds of the per-seed share) and mean [95% t-CI] over seeds per state. "Both on" isolates the factor under study when
+  both heads run the same kind of estimator; the one-sided states hold the effect of switching estimators (a recalled
+  learner against the local learner). For X - loc (loc is on in every row) the split is the split by X's recall_on.
+  Every line (a cell or the pool) uses the cells and seeds of the difference itself: share = per seed the rows of the
+  state over the rows of the difference, averaged over the pooled cells, then over the seeds, a state without rows
+  counting 0 (so the four shares of a line sum to 1); the mean only where the state has rows (pooled: per seed the mean
+  over the pooled cells with rows of the state). A difference that is exactly 0 in every seed is called "identical"
+  (in every table), not "too wide".
+- `retrieval.md`: per head and cell: share of rows with recall on; at the search steps (retrieval rows with entrances
+  available, n_ent > 0) the match rate (Q_t not empty) over all steps, at revisits and at first visits, and the mean
+  |Q_t|; at matched steps the mean number of retained entrances (n_sel), at matched steps of revisits the weight of
+  the retained entrances on the true regime (sel_corr_w, an evaluation column) and at matched steps of first visits
+  the weight on other regimes (1 - sel_corr_w); first visits: share of rows with recall on (this includes a recalled
+  learner carried over from the previous segment until the change is detected) and share of first-visit segments with
+  a false recall = a matched search step in the segment with weight > 1/2 on other regimes (a match to the segment's
+  own earlier batches after a spurious change point is not one), split by dmin_prev <= eps / > eps. Per stream, then
+  the mean over a seed's streams, then over seeds (t intervals in v4_tables.csv, kind rdiag). M1 heads share the
+  search of their M0 head (no retrieval rows of their own); ":tfploc" does not search.
+- `series.md`: the cells of one design family (name without r<k>) ordered by recurrence rate (r0, r25, r50, base
+  cell) with the share of near first visits, the levels of PS, both, neither, loc and the differences both - PS,
+  neither - both, loc - both, thonly - both, donly - both, both - old (theta_err, rmse_f, ls_joint; subset all).
+- A pooled line drops a seed that has no value in one of the pooled cells, and now names the dropped seeds.
+- `v4_streams.csv.gz` (compressed; it was v4_streams.csv).
+
+**10. How far apart can 80 new regimes be?** (A bound set by the generator, not by results.) The r0 streams need 80
+regimes. The greedy rule of `recurrence_plan` (draw from the base distribution until the new regime is >= min_sep from
+the previous one and >= f min_sep from every earlier one) was run for larger f with a vectorised copy of the same
+sampler (a scratch script, not in the repository; own random stream; budget 2 million candidates per regime):
+f = 0.6 (distance 0.15): all 40 seeds of the test and validation ranges (0-29, 1000-1009) reach 80 regimes, but the
+hardest regime of a seed needed up to about 475000 candidates, more than the generator's cap of 200000; f = 0.65
+(0.1625): none of seeds 10-14 reaches 80 (they stop at 70-75 regimes); earlier probes: f = 0.8 (0.2) about 50 of 80,
+f = 1 (0.25) not even 38. The feasible bound is therefore about f = 0.6, barely above the value in use (0.5), and even
+there every new regime would lie within about 0.15-0.2 of an earlier one, far inside the search threshold eps = 0.45.
+An r0 control with new regimes beyond eps from all earlier ones cannot be built with 80 regimes in this regime space
+(it would need a wider parameter range, i.e. another stream design). No profile is added; r0 keeps NEW_SEP_FRAC = 1/2
+and is read as "no exact recurrence, dense near-twins" (item 4).
+
+**11. Thread determinism and tests.** `main()` of the runner sets OMP / MKL / OPENBLAS / NUMEXPR_NUM_THREADS = 1 with
+setdefault after numpy and torch are imported. Workers of a pool (`--workers N`, N > 1) start after that and inherit
+the variables, so they run single-threaded BLAS; with `--workers 1` the jobs run in the main process, whose BLAS was
+already initialised with its default threads, and multithreaded reductions differ in the last digits (the review found
+such differences in pfdiag between --workers 1 and N; a matrix-vector product checked here gives other bits with 1
+thread than with the default, and setting the variables after the import does not change them). Not changed for any
+profile (it would change existing numbers); the v4 commands export the variables before Python starts, and runs with
+one worker are byte-comparable with runs with N workers only when the variables are exported. The identity checks of
+this section set them before any import. Test fix: the first version of this section described the wiring test as
+"design H"; it uses design S (batch 6) without an obs head. `test_wiring_obs` adds the obs head: on 120 batches of a
+design-H stream with the gate (seed 5, reset) the observed-input distance is evaluated, and only for current batches
+that miss a quarter of [0, 1] (55 partial batches; 115 evaluations for 37 current batches); on 100 batches of a
+design-S stream (every batch covers [0, 1]) the obs head equals the grid head in every row and every retrieval row
+(Qsize, selections, decisions, forecasts) and the observed-input evaluation is never called.
+
+**Runner** (`calib/run_recall_multiregime.py`): profiles p4S6 (design S, batch 6), p4S (batch 20), p4H (design H +
+gate), p4Hn (design H, no gate), p4S6r0 / p4S6r25 / p4S6r50 and p4Hr0 / p4Hr25 / p4Hr50 (recurrence 0, 0.25, 0.5);
+jobs = seeds (default 10-14) x phase (reset, random) x tau source (oracle, wcusum, bocpd), with intervals, theta_ci,
+seg_diag, job field version = "v4" (and recur); default `--tuned figs/recall/s02/v4/tuned_v4.json`, default
+`--out_dir figs/recall/s02/v4/<cell>`. Heads (`heads_v4`, groups `tuned["tf"]["v4"]["groups"]`, default base, abl, qw,
+obs): base = ":off", ":e0.45[:M1]" (rng 10/11), ":e0.45:tfp[:M1]" (60/61), ":e0.45:tfpflat[:M1]" (62/63), the v3p heads
+on their v3p random streams; abl = ":e0.45:tfp:dfresh[:M1]" (60/61), ":e0.45:tfpflat:dfresh[:M1]" (62/63),
+":tfploc[:M1]" (84/85); qw = ":e0.45:tfp:quni[:M1]" (60/61), ":e0.45:tfp:qtop1[:M1]" (60/61); obs (design H only) =
+":e0.45:tfp:dobs[:M1]" (60/61); grid (off by default) = ":e0.45:tf[:M1]" (40/41), ":e0.45:tfflat[:M1]" (42/43),
+":e0.45:tf:dfresh[:M1]" (40/41), ":e0.45:tfflat:dfresh[:M1]" (42/43), ":tfloc[:M1]" (104/105). Every variant draws
+on the positions of its reference (common random numbers, item 8); the first version of this section had the
+variants on positions of their own (80-91, 100-103).
+
+**Checks (2026-12-11, CPU, before any v4 run).** `python -m calib.recall.test_recall_v4` (fast part) and
+`--slow` (`test_wiring`: 160 batches of a design-S stream with batch size 6 (seed 5, phase reset): which heads read
+checkpoints of history, smoothed histories, the search distance, fresh discrepancy blocks; the head without history
+is active from the first batch; adding the new heads leaves the shared heads' rows identical; theta_ci only adds
+columns; common random numbers (item 8); `test_wiring_obs`: the observed-input distance on 120 batches of a design-H
+stream with the gate and on 100 batches of a design-S stream, item 11) pass; `test_theta_fuse`,
+`test_theta_fuse_pf`, `test_tf_report` pass. Earlier heads are byte-identical to the code of f07f782 (every column of
+raw, retr, labels and pfdiag over the first 260 batches of one job per profile, 200 for yxc): p2tfS6, p2tfS, p2tfH,
+p2tfHn, p2tfS10, yxc; with theta_ci and seg_diag on, the earlier columns are unchanged. The base heads of a p4 job
+equal the same heads of the p2tf job on the same stream (p4S6 against p2tfS6 seed 0, p4H against p2tfH seed 4).
+summarize_pf with the fixes writes byte-identical tables for the v3p H folder (180 jobs; every stream has both heads of
+every pair there, so pairing per stream changes nothing), apart from the new version line.
+
+**Smoke runs** (one full job per profile: seed 10, phase reset, tau source bocpd, the slowest kind; two jobs at a time
+next to six other jobs on the machine; in a scratch copy of the repository, not kept): wall 230 s (p4S6),
+277 s (p4S), 251 s (p4H), 248 s (p4Hn), 215 s (p4S6r0), 221 s (p4Hr0); the same jobs with the 11 v3p heads took
+199, 264, 184, 188 s. Peak memory 540-680 MB per job. Per head (S6, head_step + head_forecast): ":e0.45" 32 s, tfp 35 s,
+tfpflat 34 s, tfp:quni 35 s, tfp:qtop1 10.5 s, tfp:dfresh 8.6 s, tfpflat:dfresh 7.5 s, tfploc 5.3 s (one discrepancy
+block instead of a pool is cheaper), every M1 follower 1.7 s and the local learner 23 s (0.5 s and 10 s in the v3p
+runs, which had no theta interval and less load); tfp:dobs 37 s in H. The theta-interval columns have a value in
+every row; the r0 streams have 80 regimes, recurrence rate 0, first visits at 0.125-0.98 (mean 0.22) from the nearest
+earlier regime (base stream of the same seed: 9 first visits, 0.20-1.47, mean 0.54). One seed gives no interval; no
+result is read from these runs. (These smoke jobs had the variants on their first positions, 80-91; item 8 changes
+only which random numbers they draw, not the work, so the times stand.)
+
+**Commands** (bash; export the thread variables first, item 11; in PowerShell `$env:OMP_NUM_THREADS = "1"` etc.).
+
+    export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+    # unit tests
+    python -m calib.recall.test_recall_v4 [--slow]
+    # 1-seed smoke (one job; a smoke run must not use the folder of the real run: the manifest records seeds and limit;
+    # with --workers 1 the job runs in the main process: byte-comparable with a run of N workers only with the exports)
+    python -m calib.run_recall_multiregime --profile p4H --seeds 10 --limit 1 --workers 1 --out_dir figs/recall/s02/v4/smoke/H
+    # Phase 1: seeds 10-14, 30 jobs per cell; tuned file figs/recall/s02/v4/tuned_v4.json and folder figs/recall/s02/v4/<cell> by default
+    for c in S6 S H Hn S6r0 Hr0; do python -m calib.run_recall_multiregime --profile p4$c --seeds 10 11 12 13 14 --workers 6; done
+    # optional: recurrence 0.25 / 0.5 (the series r0 / r25 / r50 of item 4)
+    for c in S6r25 S6r50 Hr25 Hr50; do python -m calib.run_recall_multiregime --profile p4$c --seeds 10 11 12 13 14 --workers 6; done
+    python -m calib.recall.summarize_v4 --cells S6=figs/recall/s02/v4/S6 S=figs/recall/s02/v4/S H=figs/recall/s02/v4/H \
+        Hn=figs/recall/s02/v4/Hn S6r0=figs/recall/s02/v4/S6r0 Hr0=figs/recall/s02/v4/Hr0 --out figs/recall/s02/v4/summary
+    # with the optional cells: add S6r25=figs/recall/s02/v4/S6r25 S6r50=... Hr25=... Hr50=... to --cells
+
+Expected time with 6 workers on an otherwise idle machine (from the smoke jobs and the ratio of the mean job to the
+bocpd job in the v3p folders, 0.82-0.95): 18-21 min per cell, about 2 h for the six cells, about 1.2 h more for the
+four optional ones. No job is expected above 6 min (largest smoke job 277 s, design S batch 20). If jobs do take longer,
+the head groups can run in two folders of the same cell without changing any number (every head draws from generator
+objects of its own, seeded by its position, and the fusers do not depend on the other heads): copy tuned_v4.json twice with `tf.v4.groups` = ["base", "qw",
+"obs"] and ["abl"], run each with `--tuned <file> --out_dir figs/recall/s02/v4/<cell>` and `.../<cell>_abl`, and give
+summarize_v4 both folders (`H=figs/recall/s02/v4/H,figs/recall/s02/v4/H_abl`); each folder repeats the local
+learner and the particle fuser (about 35-40 s per job).

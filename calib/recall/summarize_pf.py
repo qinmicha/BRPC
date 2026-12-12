@@ -30,7 +30,23 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from calib.recall.summarize_tf import ci, rows
+from scipy.stats import t as t_dist
+
+from calib.recall.summarize_tf import ci, code_version, rows
+
+
+def run_version(d) -> str:
+    """Version name and code commit of the runs of folder d (profile.json; meta job field "version" for v4 runs)."""
+    v = "v3p (particle side experiment, before v4)"
+    try:
+        man = json.loads((Path(d) / "profile.json").read_text())
+        k = man["job_keys"][0]
+        j = json.loads((Path(d) / "meta" / f"{k}.json").read_text())["job"]
+        if j.get("version"):
+            v = str(j["version"])
+    except Exception:
+        pass
+    return f"version {v}, code {code_version(str(d))}"
 
 HEADS_PF = {"PS": "PS", ":e0.45": "both", ":e0.45:M1": "both:M1", ":e0.45:tf": "tf", ":e0.45:tf:M1": "tf:M1",
             ":e0.45:tfflat": "tfflat", ":e0.45:tfflat:M1": "tfflat:M1", ":e0.45:tfp": "tfp", ":e0.45:tfp:M1": "tfp:M1",
@@ -45,11 +61,68 @@ PART_HEADS = ("tfp", "tfp:M1", "tfpflat", "tfpflat:M1")
 
 
 def label(method_tail: str):
-    """Table label of a head (the method name without the local learner), None for a head not in the tables."""
+    """Table label of a head from its name (the method name without the local learner), None for a head not in the
+    tables.  Only a fallback for a job without a readable meta file: the tables label heads by their settings
+    (label_spec)."""
     if method_tail in HEADS_PF:
         return HEADS_PF[method_tail]
     m = re.fullmatch(r":e0\.45:tfp:r(\d+)", method_tail)
     return f"tfp:r{m.group(1)}" if m else None
+
+
+def label_spec(h: dict):
+    """Table label of a head from its settings (a HeadSpec as stored in the meta file), None for a head not in the
+    tables: both = theta and delta pooled (th_fuse "none", eps 0.45); tf / tfflat = fused theta on the grid with the
+    history / flat prior (tf_fc "pred"); tfp / tfpflat = the same with particles (tf_rep "particle"); tfp:r<k> = particle replicate
+    tf_pseed = k of the hard head; ":M1" = mixture.  Heads with any other option (v4 options included) are left out."""
+    g = lambda k, d: h.get(k, d)
+    if g("disabled", False) or g("cont", "R1") != "R1" or g("ctrl", "none") != "none" or g("vague", "none") != "none" \
+            or g("widen", 1.0) != 1.0 or g("pick", "dist") != "dist" or g("borrow", "both") != "both" or g("pool_w", "last") != "last" \
+            or g("pf_gate", "none") != "none" or g("mix", "M0") not in ("M0", "M1") or abs(float(g("eps", 0)) - 0.45) > 1e-12 \
+            or (g("dist", "grid"), g("qw", "softmax"), g("tf_delta", "borrow"), g("tf_on", "match")) != ("grid", "softmax", "borrow", "match"):
+        return None
+    sfx = ":M1" if g("mix", "M0") == "M1" else ""
+    tf = g("th_fuse", "none")
+    if tf == "none":
+        return "both" + sfx
+    if tf not in ("hist", "flat") or g("tf_fc", "post") != "pred":
+        return None             # the fused heads of these tables forecast with the propagated posterior (tf_fc "pred")
+    if g("tf_rep", "grid") == "grid":
+        return ("tf" if tf == "hist" else "tfflat") + sfx
+    k = int(g("tf_pseed", 0))
+    if k:
+        return f"tfp:r{k}" + sfx if tf == "hist" else None
+    return ("tfp" if tf == "hist" else "tfpflat") + sfx
+
+
+def _meta(f):
+    """The meta file of the job of a raw / pfdiag file (None if missing)."""
+    mf = Path(f).parent.parent / "meta" / (Path(f).name[:-len(".csv.gz")] + ".json")
+    return json.loads(mf.read_text()) if mf.exists() else None
+
+
+def labels_of(meta) -> dict:
+    """Head name -> table label from the job's HeadSpecs; a label given to two heads of one job is an error."""
+    out = {}
+    for h in meta["heads"]:
+        lab = label_spec(h)
+        if lab is None:
+            continue
+        if lab in out.values():
+            raise SystemExit(f"job {meta.get('key')}: two heads have the table label {lab!r}")
+        out[h["name"]] = lab
+    return out
+
+
+def particle_M(meta) -> dict:
+    """Head name -> particle count M of its fuser (HeadSpec.tf_M, 0 = the learner's 1024 particles), and replicate
+    index -> M for the history rows of the fusers."""
+    heads = {h["name"]: int(h.get("tf_M", 0) or 1024) for h in meta["heads"] if h.get("tf_rep", "grid") == "particle"}
+    by_pseed = {}
+    for h in meta["heads"]:
+        if h.get("tf_rep", "grid") == "particle":
+            by_pseed.setdefault(int(h.get("tf_pseed", 0)), set()).add(int(h.get("tf_M", 0) or 1024))
+    return dict(heads=heads, pseed={k: (v.pop() if len(v) == 1 else np.nan) for k, v in by_pseed.items()})
 
 
 def tail(method: str) -> str:
@@ -59,7 +132,12 @@ def tail(method: str) -> str:
 def one_stream(arg) -> pd.DataFrame:
     f, cell = arg
     df = rows(f)
-    df["lab"] = df["head"].map(label)
+    m = _meta(f)
+    if m is not None:
+        lm = labels_of(m)
+        df["lab"] = ["PS" if h == "PS" else lm.get(mt) for h, mt in zip(df["head"], df["method"])]
+    else:
+        df["lab"] = df["head"].map(label)
     df = df[df["lab"].notna()]
     nt, rev = df.n_true, df.revisit == 1
     out = []
@@ -75,8 +153,9 @@ def one_meta(arg) -> dict:
     f, cell = arg
     m = json.loads(Path(f).read_text())
     th, tt = m.get("timing_heads", {}), m.get("timing_tf", {})
-    sec = {label(tail(n)): v[0] + v[1] for n, v in th.items() if label(tail(n))}
-    diag = {label(tail(n)): v for n, v in tt.get("diag", {}).items() if not n.startswith("_") and label(tail(n))}
+    lm = labels_of(m)
+    sec = {lm[n]: v[0] + v[1] for n, v in th.items() if lm.get(n)}
+    diag = {lm[n]: v for n, v in tt.get("diag", {}).items() if not n.startswith("_") and lm.get(n)}
     j = m["job"]
     r = dict(cell=cell, key=m["key"], seed=int(j["seed"]), ts=j["tau_source"], phase=j["phase"], T=int(m["T"]), wall=float(m["wall"]),
              peak_rss_mb=m.get("peak_rss_mb"), fuser_grid=float(tt.get("grid_fuser", np.nan)),
@@ -92,17 +171,26 @@ def one_meta(arg) -> dict:
 def one_diag(arg) -> pd.DataFrame:
     f, cell = arg
     d = pd.read_csv(f)
-    d["lab"] = [label(tail(n)) if isinstance(n, str) and n else "history" for n in d["head"]]
+    if "head" not in d.columns:
+        # an empty diagnostics file (no particle head had a match): nothing to tabulate; load() lists the job
+        return pd.DataFrame()
+    m = _meta(f)
+    lm = labels_of(m) if m is not None else {}
+    d["lab"] = [(lm.get(n) if m is not None else label(tail(n))) if isinstance(n, str) and n else "history" for n in d["head"]]
+    # particle count of the row's fuser (ess / M): from the HeadSpec, history rows by their replicate index
+    pm = particle_M(m) if m is not None else dict(heads={}, pseed={})
+    d["M"] = [pm["heads"].get(n, np.nan) if isinstance(n, str) and n else pm["pseed"].get(int(ps) if ps == ps else 0, np.nan)
+              for n, ps in zip(d["head"], d["pseed"] if "pseed" in d.columns else [0] * len(d))]
     d["cell"], d["key"] = cell, Path(f).name[:-len(".csv.gz")]
     # design H: the input window of every batch (full [0, 1] or a half window, the batches the gate neutralises),
     # from the regenerated stream (same seed and configuration as the job)
     d["half"] = np.nan
-    mf = Path(f).parent.parent / "meta" / (Path(f).name[:-len(".csv.gz")] + ".json")
-    j = json.loads(mf.read_text())["job"] if mf.exists() else {}
+    j = m["job"] if m is not None else {}
     if j.get("design") == "H":
         from calib.recall.multiregime import MRConfig, make_stream
         st = make_stream(int(j["seed"]), MRConfig(K=j["K"], rho_s=j["rho_s"], n_segments=j["n_segments"],
-                                                  phase_mode=j["phase"], design="H"))
+                                                  phase_mode=j["phase"], design="H",
+                                                  **({"recur": float(j["recur"])} if j.get("recur") is not None else {})))
         half = np.array([float(not (b["lo"] == 0.0 and b["hi"] == 1.0)) for b in st.batches])
         th = np.array([float(b["th"]) for b in st.batches])
         tt = d.t.to_numpy(int)
@@ -116,6 +204,9 @@ def one_diag(arg) -> pd.DataFrame:
     return d
 
 
+PF_NOTES: list = []      # jobs of particle heads without (or with an empty) diagnostics file, listed in diagnostics.md
+
+
 def load(cells: dict, workers: int):
     S, Mt, D = [], [], []
     for cell, d in cells.items():
@@ -124,10 +215,21 @@ def load(cells: dict, workers: int):
         miss = [k for k in keys if not (d / "meta" / f"{k}.json").exists()]
         if miss:
             raise SystemExit(f"{d}: {len(miss)} of {len(keys)} jobs not finished, e.g. {miss[:3]}")
+        # a job with particle heads must have written its diagnostics file: a missing one is listed, not skipped silently
+        part = [k for k in keys if any(h.get("tf_rep", "grid") == "particle" and h.get("th_fuse", "none") != "none"
+                                       for h in json.loads((d / "meta" / f"{k}.json").read_text())["heads"])]
+        nodiag = [k for k in part if not (d / "pfdiag" / f"{k}.csv.gz").exists()]
+        if nodiag:
+            PF_NOTES.append(f"{cell} ({d}): {len(nodiag)} of the {len(part)} jobs with particle heads have no pfdiag file, e.g. {', '.join(nodiag[:3])}")
+            print("WARNING " + PF_NOTES[-1], flush=True)
         with ProcessPoolExecutor(workers) as ex:
             S += list(ex.map(one_stream, [(str(d / "raw" / f"{k}.csv.gz"), cell) for k in keys]))
             Mt += list(ex.map(one_meta, [(str(d / "meta" / f"{k}.json"), cell) for k in keys]))
-            D += list(ex.map(one_diag, [(str(d / "pfdiag" / f"{k}.csv.gz"), cell) for k in keys if (d / "pfdiag" / f"{k}.csv.gz").exists()]))
+            dd = list(ex.map(one_diag, [(str(d / "pfdiag" / f"{k}.csv.gz"), cell) for k in part if k not in nodiag]))
+        empty = [k for k, x in zip([k for k in part if k not in nodiag], dd) if x.empty]
+        if empty:
+            PF_NOTES.append(f"{cell} ({d}): {len(empty)} jobs with particle heads have an empty pfdiag file (no particle head had a match), e.g. {', '.join(empty[:3])}")
+        D += [x for x in dd if not x.empty]
     return pd.concat(S, ignore_index=True), pd.DataFrame(Mt), (pd.concat(D, ignore_index=True) if D else pd.DataFrame())
 
 
@@ -139,6 +241,21 @@ def per_seed(X: pd.DataFrame, head: str, met: str, sub: str, cell=None) -> pd.Se
     return x.groupby(["cell", "seed"])[met].mean().groupby("seed").mean().sort_index()
 
 
+def per_seed_diff(X: pd.DataFrame, a: str, b: str, met: str, sub: str, cell=None) -> pd.Series:
+    """Paired difference a - b: per stream (job) the difference of the two heads' stream means (streams where both
+    have a value), then per seed the mean over its streams; cell None: per seed the mean over the cells."""
+    x = X[X.subset == sub]
+    if cell is not None:
+        x = x[x.cell == cell]
+    xa = x[x["head"] == a].set_index(["cell", "key"])[[met, "seed"]]
+    xb = x[x["head"] == b].set_index(["cell", "key"])[[met]]
+    j = xa.join(xb, rsuffix="_b", how="inner")
+    j["d"] = j[met] - j[met + "_b"]
+    j = j[np.isfinite(j["d"])].reset_index()
+    s = j.groupby(["cell", "seed"])["d"].mean()
+    return (s.droplevel(0) if cell is not None else s.groupby("seed").mean()).sort_index()
+
+
 def diff_table(out, X, cells, pairs, met, m1: bool):
     sfx = ":M1" if m1 else ""
     out.extend([f"### {met}, {'M1 (mixture)' if m1 else 'hard decision'}: paired differences, mean [95% t-CI] over seeds", "",
@@ -147,7 +264,7 @@ def diff_table(out, X, cells, pairs, met, m1: bool):
         a2 = a + sfx if a != "PS" else a
         b2 = b + sfx if b != "PS" else b
         for cell in list(cells) + [None]:
-            vals = [ci(per_seed(X, a2, met, s, cell) - per_seed(X, b2, met, s, cell)) for s in SUBS]
+            vals = [ci(per_seed_diff(X, a2, b2, met, s, cell)) for s in SUBS]
             out.append(f"| {a2} - {b2} | {cell or 'pooled'} | " + " | ".join(vals) + " |")
     out.append("")
 
@@ -167,7 +284,7 @@ def seed_table(out, X, cells, pairs, met, subs=("all", "rev3")):
     for a, b in pairs:
         for cell in list(cells) + [None]:
             for s in subs:
-                v = per_seed(X, a, met, s, cell) - per_seed(X, b, met, s, cell)
+                v = per_seed_diff(X, a, b, met, s, cell)
                 out.append(f"| {a} - {b} | {cell or 'pooled'} | {s} | " + " | ".join(f"{v.get(k, np.nan):+.4f}" for k in seeds) + " |")
     out.append("")
 
@@ -187,7 +304,7 @@ def overview(X, cells, head_txt: str) -> list:
         for sfx in ("", ":M1"):
             for _, a, b in PAIRS_TH:
                 a2, b2 = (a + sfx if a != "PS" else a), (b + sfx if b != "PS" else b)
-                out.append(f"| {a2} - {b2} | " + " | ".join(ci(per_seed(X, a2, "theta_err", sub, c) - per_seed(X, b2, "theta_err", sub, c)) for c in cols) + " |")
+                out.append(f"| {a2} - {b2} | " + " | ".join(ci(per_seed_diff(X, a2, b2, "theta_err", sub, c)) for c in cols) + " |")
         out.append("")
     for met in ("rmse_f", "ls_joint", "cov90"):
         for sub in SUBS:
@@ -195,7 +312,7 @@ def overview(X, cells, head_txt: str) -> list:
             for sfx in ("", ":M1"):
                 for _, a, b in PAIRS_FC:
                     a2, b2 = (a + sfx if a != "PS" else a), (b + sfx if b != "PS" else b)
-                    out.append(f"| {a2} - {b2} | " + " | ".join(ci(per_seed(X, a2, met, sub, c) - per_seed(X, b2, met, sub, c)) for c in cols) + " |")
+                    out.append(f"| {a2} - {b2} | " + " | ".join(ci(per_seed_diff(X, a2, b2, met, sub, c)) for c in cols) + " |")
             out.append("")
     return out
 
@@ -223,7 +340,8 @@ def main(argv=None):
     Mt.to_csv(od / "timing_pf.csv", index=False)
     seeds = sorted(X.seed.unique())
     head_txt = (f"Seeds {', '.join(map(str, seeds))}; cells {', '.join(f'{c} ({p})' for c, p in cells.items())}; streams per seed and cell: "
-                + ", ".join(f"{c} {X[(X.cell == c)].groupby('seed').key.nunique().min()}" for c in cells) + ".")
+                + ", ".join(f"{c} {X[(X.cell == c)].groupby('seed').key.nunique().min()}" for c in cells) + ".  "
+                + "Code of the runs: " + "; ".join(f"{c}: {run_version(p)}" for c, p in cells.items()) + ".")
     doc = __doc__.split("Heads:", 1)[1].strip().replace("\n", " ")
     (od / "overview.md").write_text("\n".join(overview(X, cells, head_txt)), encoding="utf-8")
     # ---------------------------------------------------------------- theta
@@ -261,16 +379,17 @@ def main(argv=None):
     # ---------------------------------------------------------------- diagnostics
     out = ["# Diagnostics of the particle posterior against the grid posterior (same batches, same decisions)", "",
            "Values: mean / median / 99th percentile / max over the rows.  ess = effective sample size of the weights before "
-           "the resampling divided by M (search: at the last batch of the filter; ess_min: smallest over the filter run); "
+           "the resampling divided by M, the particle count of the row's fuser (HeadSpec.tf_M; 0 = the learner's 1024) (search: at the last batch of the filter; ess_min: smallest over the filter run); "
            "jump_frac = share of the particles that came from the uniform jump of the last move; jump_w = posterior weight "
            "of those particles; W1 = Wasserstein-1 distance to the grid posterior; |dmean| = |mean_p - mean_g|; "
            "sd_p / sd_g = ratio of the standard deviations; err_p - err_g = |mean_p - theta*_t| - |mean_g - theta*_t|.", ""]
+    if PF_NOTES:
+        out.extend(["MISSING OR EMPTY DIAGNOSTICS FILES (listed, not skipped silently):", ""] + [f"- {n}" for n in PF_NOTES] + [""])
     if len(D):
-        Mp = 1024.0
         out.extend(["| cell | head | kind | rows | ess / M | ess_min / M | jump_frac | jump_w | W1 | abs dmean | sd_p / sd_g | err_p - err_g |",
                     "|---|---|---|---|---|---|---|---|---|---|---|---|"])
         for (cell, lab, kind), g in D.groupby(["cell", "lab", "kind"], sort=False):
-            out.append(f"| {cell} | {lab} | {kind} | {len(g)} | {qs(g.ess / Mp)} | {qs(g.ess_min / Mp) if 'ess_min' in g else 'n/a'} | "
+            out.append(f"| {cell} | {lab} | {kind} | {len(g)} | {qs(g.ess / g.M)} | {qs(g.ess_min / g.M) if 'ess_min' in g else 'n/a'} | "
                        f"{qs(g.jump_frac) if 'jump_frac' in g else 'n/a'} | {qs(g.jump_w) if 'jump_w' in g else 'n/a'} | {qs(g.w1)} | "
                        f"{qs(g.dmean.abs())} | {qs(g.sd_p / g.sd_g)} | {np.nanmean(g.err_p - g.err_g):+.5f} |")
         out.extend(["", "## Tails: share of the rows with a large particle-vs-grid difference, and their part of the mean err_p - err_g", "",
@@ -283,7 +402,7 @@ def main(argv=None):
                     "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"])
         for (cell, lab, kind), g in D.groupby(["cell", "lab", "kind"], sort=False):
             big = g.dmean.abs() > 0.05
-            low = g.ess / Mp < 0.05
+            low = g.ess / g.M < 0.05
             jl = g.jump_w > 0.5 if "jump_w" in g else pd.Series(False, index=g.index)
             de = (g.err_p - g.err_g).to_numpy()
             gb = g[big]
@@ -330,25 +449,31 @@ def main(argv=None):
                     "| difference | cell | " + " | ".join(SUBS) + " |", "|---|---|" + "---|" * len(SUBS)])
         for cell in reps:
             for r in rl:
-                out.append(f"| {r} - tfp | {cell} | " + " | ".join(ci(per_seed(R, r, 'theta_err', s, cell) - per_seed(R, 'tfp', 'theta_err', s, cell)) for s in SUBS) + " |")
-            out.append(f"| tfp - tf | {cell} | " + " | ".join(ci(per_seed(R, 'tfp', 'theta_err', s, cell) - per_seed(R, 'tf', 'theta_err', s, cell)) for s in SUBS) + " |")
+                out.append(f"| {r} - tfp | {cell} | " + " | ".join(ci(per_seed_diff(R, r, 'tfp', 'theta_err', s, cell)) for s in SUBS) + " |")
+            out.append(f"| tfp - tf | {cell} | " + " | ".join(ci(per_seed_diff(R, 'tfp', 'tf', 'theta_err', s, cell)) for s in SUBS) + " |")
             for r in rl:
-                out.append(f"| {r} - tf | {cell} | " + " | ".join(ci(per_seed(R, r, 'theta_err', s, cell) - per_seed(R, 'tf', 'theta_err', s, cell)) for s in SUBS) + " |")
+                out.append(f"| {r} - tf | {cell} | " + " | ".join(ci(per_seed_diff(R, r, 'tf', 'theta_err', s, cell)) for s in SUBS) + " |")
         out.append("")
         if len(RD):
-            out.extend(["Per batch: the posterior means of the 4 particle runs (heads tfp, r1..r3; history: the particle fusers "
-                        "with tf_pseed 0..3) against the grid posterior of the same rows (the same for all runs: the decisions do "
+            out.extend(["Per batch: the posterior means of the particle runs (heads tfp, tfp:r<k>, not the flat control; history: the particle fusers "
+                        "with tf_pseed 0, 1, ...) against the grid posterior of the same rows (the same for all runs: the decisions do "
                         "not depend on theta).  sd = standard deviation of the posterior mean over the runs; abs dmean = "
-                        "|mean_p - mean_g| of the run tfp (history: tf_pseed 0) alone; avg = the mean of the 4 runs; z = (avg - "
-                        "mean_g) / (sd / 2).  If the particle-vs-grid differences were Monte Carlo noise (independent, unbiased, "
-                        "normal) |z| > 3.18 (t with 3 df, 95%) in about 5% of the rows and abs(avg - mean_g) would be about half of "
+                        "|mean_p - mean_g| of the run tfp (history: tf_pseed 0) alone; avg = the mean of the runs; z = (avg - "
+                        "mean_g) / (sd / sqrt(runs)).  If the particle-vs-grid differences were Monte Carlo noise (independent, unbiased, "
+                        "normal) |z| > the 97.5% t quantile with runs - 1 degrees of freedom (3.18 for 4 runs) in about 5% of the rows and abs(avg - mean_g) would be about half of "
                         "abs dmean; a larger share marks a difference of the algorithm (finite M included) that more runs do not "
                         "remove.  Values: mean / median / 99th percentile / max over the rows.", "",
-                        "| cell | kind | rows | sd over runs | abs dmean (one run) | abs(avg - mean_g) | share abs z > 3.18 |",
+                        "| cell | kind | rows | sd over runs | abs dmean (one run) | abs(avg - mean_g) | share abs z > t quantile |",
                         "|---|---|---|---|---|---|---|"])
             for (cell, kind), g in RD.groupby(["cell", "kind"]):
                 col, idx = ("pseed", ["key", "tau", "t"]) if kind == "smooth" else ("lab", ["key", "t"])
+                if kind != "smooth":
+                    # the replicate runs only: the hard head tfp and its replicates tfp:r<k> (not the flat control)
+                    g = g[g.lab.astype(str).str.fullmatch(r"tfp(:r\d+)?")]
                 w = g.pivot_table(index=idx, columns=col, values="mean_p").dropna()
+                if w.shape[1] < 2:
+                    continue
+                zq = float(t_dist.ppf(0.975, w.shape[1] - 1))        # 95% t quantile with runs - 1 degrees of freedom
                 mg = g.groupby(idx).mean_g.first().reindex(w.index).to_numpy(float)
                 one = w[0 if kind == "smooth" else "tfp"].to_numpy(float)
                 sd = w.std(axis=1, ddof=1).to_numpy(float)
@@ -357,7 +482,7 @@ def main(argv=None):
                     z = np.abs(avg - mg) / (sd / np.sqrt(w.shape[1]))
                 z = np.where(np.isfinite(mg), z, np.nan)
                 out.append(f"| {cell} | {kind} | {len(w)} ({w.shape[1]} runs) | {qs(sd)} | {qs(np.abs(one - mg))} | "
-                           f"{qs(np.abs(avg - mg))} | {np.mean(z[np.isfinite(mg)] > 3.182):.4f} |")
+                           f"{qs(np.abs(avg - mg))} | {np.mean(z[np.isfinite(mg)] > zq):.4f} (t quantile {zq:.3f}) |")
             out.append("")
     (od / "diagnostics.md").write_text("\n".join(out), encoding="utf-8")
     print("->", od)

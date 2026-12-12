@@ -138,6 +138,22 @@ class HeadSpec:
                                 # particle (theta_fuse_pf.py, opt-in side experiment; needs tf_fc="pred")
     tf_M: int = 0               # tf_rep="particle": number of theta particles (0 = PassConfig.num_particles)
     tf_pseed: int = 0           # tf_rep="particle": replicate index; enters only the seeds of the particle draws
+    # ---- Phase 1 diagnostics (opt-in; the defaults leave every head unchanged)
+    dist: str = "grid"          # grid | obs: pair distance e(i, j) of the search (pair_e).  obs: for a current batch i
+                                # whose inputs do not reach all four quarters of [0, 1], the mean over its own inputs of
+                                # (mu_i(x) - mu_j(x))^2 (mean curves evaluated exactly from their stored fit, ObsDist);
+                                # a batch that covers [0, 1] keeps the J-grid value
+    qw: str = "softmax"         # softmax | uniform | top1: weights on the retained entrances (select_q).  The retained
+                                # set is the one of softmax (eps cut, top max_ent, q_floor); uniform = equal weights on
+                                # it; top1 = all weight on the entrance with the smallest window distance in Q_t
+    tf_delta: str = "borrow"    # th_fuse heads: borrow | fresh.  fresh: no discrepancy from history; one block with
+                                # the local learner's support and kernel hyperparameters at batch t, started from the GP
+                                # prior and updated at the head's theta particles with the batches tau..t-1 of the current
+                                # segment (RecalledLearner.from_fused(delta="fresh"))
+    tf_on: str = "match"        # th_fuse heads: match | always.  always (needs th_fuse="flat", tf_delta="fresh"): no
+                                # search; the fused learner is built at the first batch of every segment of the local
+                                # learner (stream start included) and continued like a recalled learner after the
+                                # decision (the fused estimator without any history, "improved local")
 
 
 def window_offsets(window: str, n: int, m: int) -> List[int]:
@@ -183,7 +199,103 @@ def retrieval_key(sp: HeadSpec) -> tuple:
     return (sp.eps, sp.beta, sp.m, sp.window, sp.prior, sp.gamma, sp.kappa, sp.init, sp.max_ent, sp.q_floor, sp.disabled,
             sp.pool_w, sp.pick) + ((sp.borrow,) if sp.borrow != "both" else ()) + \
         (("th_fuse", sp.th_fuse, sp.tf_q, sp.tf_wflat) + ((sp.tf_h,) if sp.tf_h != 0.1 else ()) + ((sp.tf_fc,) if sp.tf_fc != "post" else ()) if sp.th_fuse != "none" else ()) +         (("pf_gate", sp.pf_gate) if sp.pf_gate != "none" else ()) + \
-        (("tf_rep", sp.tf_rep, sp.tf_M, sp.tf_pseed) if sp.th_fuse != "none" and sp.tf_rep != "grid" else ())
+        (("tf_rep", sp.tf_rep, sp.tf_M, sp.tf_pseed) if sp.th_fuse != "none" and sp.tf_rep != "grid" else ()) + \
+        (("p1", sp.dist, sp.qw, sp.tf_delta, sp.tf_on) if (sp.dist, sp.qw, sp.tf_delta, sp.tf_on) != P1_DEFAULTS else ())
+
+
+P1_DEFAULTS = ("grid", "softmax", "borrow", "match")     # HeadSpec (dist, qw, tf_delta, tf_on) of every earlier head
+
+
+def validate_p1(sp: HeadSpec) -> None:
+    """The Phase 1 options of a head (dist, qw, tf_delta, tf_on): allowed values and combinations."""
+    if sp.dist not in ("grid", "obs") or sp.qw not in ("softmax", "uniform", "top1") or \
+            sp.tf_delta not in ("borrow", "fresh") or sp.tf_on not in ("match", "always"):
+        raise ValueError(f"head {sp.name!r}: dist={sp.dist!r}, qw={sp.qw!r}, tf_delta={sp.tf_delta!r}, tf_on={sp.tf_on!r}")
+    if (sp.tf_delta, sp.tf_on) != ("borrow", "match") and sp.th_fuse == "none":
+        raise ValueError(f"head {sp.name!r}: tf_delta / tf_on are options of the fused heads (th_fuse 'hist' or 'flat')")
+    if (sp.dist, sp.qw, sp.tf_delta, sp.tf_on) != P1_DEFAULTS and (sp.cont != "R1" or sp.ctrl != "none" or sp.pool_w != "last"
+                                                                  or sp.vague != "none" or sp.widen != 1.0):
+        raise ValueError(f"head {sp.name!r}: the Phase 1 options are defined for R1 heads without a control learner or "
+                         f"vague component, pool_w='last'")
+    if sp.tf_on == "always":
+        if sp.th_fuse != "flat" or sp.tf_delta != "fresh":
+            raise ValueError(f"head {sp.name!r}: tf_on='always' takes nothing from history: needs th_fuse='flat', tf_delta='fresh'")
+        if sp.disabled or is_dependent(sp) or sp.vague != "none" or sp.widen != 1.0 or sp.mix not in ("M0", "M1") \
+                or (sp.mix == "M1" and sp.pi_start != "half") or (sp.dist, sp.qw) != ("grid", "softmax"):
+            raise ValueError(f"head {sp.name!r}: tf_on='always' is an R1 head without search options, M0 or M1 with pi_start='half'")
+
+
+class ObsDist:
+    """Mean curves at arbitrary inputs for HeadSpec.dist = "obs".  The mean curve of batch b is
+        mu_b(x) = sum_k w_bk y_sim(x, theta_k) + k(x, Z) K_ZZ^{-1} mbar_b,   mbar_b = sum_k w_bk m_bk
+    (fingerprint.Fingerprinter: weights w_bk on the theta grid, discrepancy means m_bk on the support Z), so the
+    pair (w_b, mbar_b) of every batch (n_theta + n_support numbers) is stored and mu_b is evaluated exactly at any x.
+    Per current batch c: None when its inputs reach all four quarters of [0, 1], else the evaluation matrices at its
+    inputs and mu_c there (cached)."""
+
+    def __init__(self, fp, W: np.ndarray, MB: np.ndarray, batches):
+        self.fp, self.W, self.MB, self.batches = fp, W, MB, batches
+        self.cache: Dict[int, object] = {}
+
+    def info(self, c: int):
+        c = int(c)
+        if c not in self.cache:
+            x = np.asarray(self.batches[c]["x"], float).reshape(-1)
+            if quarter_mask(x) == 15:
+                self.cache[c] = None
+            else:
+                YS, G = self.fp.design(x)
+                self.cache[c] = (YS, G, self.W[c] @ YS + self.MB[c] @ G)
+        return self.cache[c]
+
+    def e(self, js: np.ndarray, c: int) -> np.ndarray:
+        """mean over the inputs x of batch c of (mu_c(x) - mu_j(x))^2, for every j in js (batch c must be partial)."""
+        YS, G, mc = self.info(c)
+        mj = self.W[js] @ YS + self.MB[js] @ G
+        return ((mj - mc[None, :]) ** 2).mean(1)
+
+
+def pair_e(sp: HeadSpec, tr, mu: np.ndarray, ia: np.ndarray, ic: np.ndarray) -> np.ndarray:
+    """Squared distance e(i, j) of every aligned pair (current batch i = ic[k], historical batch j = ia[k]).
+    dist="grid" (the method): sum_k h_k (mu_i(g_k) - mu_j(g_k))^2 on the J-grid, the earlier arithmetic exactly.
+    dist="obs": a current batch whose inputs X_i do not reach all four quarters of [0, 1] (the gate's rule) gets
+    (1 / N_i) sum_{x in X_i} (mu_i(x) - mu_j(x))^2; a batch that covers [0, 1] keeps the grid value."""
+    d = mu[ia] - mu[ic]
+    e = (d * d) @ GRID_H
+    if sp.dist == "grid":
+        return e
+    od = tr.obsd
+    for c in np.unique(ic):
+        if od.info(c) is not None:
+            k = ic == c
+            e[k] = od.e(ia[k], c)
+    return e
+
+
+def select_q(sp: HeadSpec, s: np.ndarray, inQ: np.ndarray):
+    """Retained entrances and their weights (the arithmetic of the method, factored out).  q = softmax of the
+    scores s over Q_t (positions inQ); retained set = the top max_ent by q with q >= q_floor (at least the best
+    one).  Returns (q, keep, qsel): keep = positions in the subset inQ, qsel = their weights:
+      softmax  q renormalised on the retained set (the method);
+      uniform  1 / |retained| on the same set;
+      top1     weight 1 on the first entrance of that order, the one with the largest q (= the smallest window
+               distance D^2 when the head has no label prior)."""
+    sq = s[inQ] - s[inQ].max()
+    q = np.exp(sq); q /= q.sum()
+    order = np.argsort(-q)[: sp.max_ent]
+    keep = order[q[order] >= sp.q_floor]
+    if keep.size == 0:
+        keep = order[:1]
+    if sp.qw == "softmax":
+        qsel = q[keep] / q[keep].sum()
+    elif sp.qw == "uniform":
+        qsel = np.full(len(keep), 1.0 / len(keep))
+    elif sp.qw == "top1":
+        keep = order[:1]
+        qsel = np.ones(1)
+    else:
+        raise ValueError(sp.qw)
+    return q, keep, qsel
 
 
 def quarter_mask(x) -> int:
@@ -348,15 +460,22 @@ class PassConfig:
     fp: FPConfig = field(default_factory=FPConfig)
     share_learners: bool = True    # heads with the same retrieval_key share one recalled learner
     intervals: bool = False        # opt-in: interval diagnostics (sd_pred, cov90, cov50, cov90_g, cov50_g) in every row
+    theta_ci: bool = False         # opt-in: central 90% interval of the filtered theta posterior in every row (th_lo90,
+                                   # th_hi90; predictive.theta_atoms / finish)
+    seg_diag: bool = False         # opt-in: column dmin_prev in every row = mean-curve distance (Stream.regime_dist) of
+                                   # the row's regime to the nearest regime of an earlier segment (0 on a revisit, nan in
+                                   # the first segment)
 
 
 def run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: int, verbose: bool = False):
-    old_pit = _pred.OPTS["pit"]
+    old_pit, old_ci = _pred.OPTS["pit"], _pred.OPTS.get("thci", False)
     _pred.OPTS["pit"] = bool(pc.intervals)
+    _pred.OPTS["thci"] = bool(pc.theta_ci)
     try:
         return _run_pass(st, pc, heads_spec, seed, verbose)
     finally:
         _pred.OPTS["pit"] = old_pit
+        _pred.OPTS["thci"] = old_ci
 
 
 def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: int, verbose: bool = False):
@@ -373,11 +492,25 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
                  markov_rho=cfg.model.delta_bpc_markov_rho,
                  markov_process_noise_scale=cfg.model.delta_bpc_markov_process_noise_scale,
                  markov_process_noise_type=cfg.model.delta_bpc_markov_process_noise_type)
+    for sp in heads_spec:
+        validate_p1(sp)
     t0 = time.time()
-    mu = fingerprints(st.batches[:T], pc.fp)
+    tr = Tracker(st)
+    if any(sp.dist == "obs" for sp in heads_spec):
+        # opt-in: the same mean curves (identical numbers) and the stored fit of every batch for ObsDist
+        from .fingerprint import fingerprints_and_states
+        mu, fpo, Wfp, MBfp = fingerprints_and_states(st.batches[:T], pc.fp)
+        tr.obsd = ObsDist(fpo, Wfp, MBfp, st.batches)
+    else:
+        mu = fingerprints(st.batches[:T], pc.fp)
     t_fp = time.time() - t0
     fgrid = st.f_grid[:T]
-    tr = Tracker(st)
+    dmin_prev = None
+    if pc.seg_diag:
+        dmin_prev, seen = [], []
+        for sgm in st.segments:
+            dmin_prev.append(float(min(st.regime_dist[sgm["reg"], j] for j in seen)) if seen else float("nan"))
+            seen.append(sgm["reg"])
     tf_specs = [sp for sp in heads_spec if sp.th_fuse != "none"]
     tr.fusers = {}                  # th_fuse heads: one grid filter per random-walk sd (reads the observed batches only)
     if tf_specs:
@@ -476,6 +609,8 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
                     confusable=int(st.regimes[b["reg"]].confusable_with >= 0), struct_hit=int(seg["struct_hit"]),
                     N=b["N"], theta_star=b["th"], n_det=t - tr.tau + 1, tau_source=pc.tau_source,
                     local=pc.local_method, sigma_eps=pc.sigma_eps)
+        if dmin_prev is not None:
+            base["dmin_prev"] = dmin_prev[b["seg"]]
         # ---------------- 1-2. freeze on X_t, then score on Y_t
         if t > 0:
             s0 = time.time()
@@ -597,6 +732,10 @@ def head_forecast(h: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sigm
         # mixture indicator.  pi already holds the fixed share, which is the indicator's transition to this batch, so it
         # weights the forecast and theta_hat (as before) but not the filtered estimate
         ms["theta_filt"] = float(pf[0] * st_l["theta_filt"] + pf[1] * st_r["theta_filt"])
+        if "thq" in ms:
+            # opt-in theta interval: the filtered theta posterior is the parts' filtered posteriors under the same
+            # filtered weights as theta_filt
+            ms["thq"] = _pred.mix_atoms([(float(pf[0]), st_l["thq"]), (float(pf[1]), st_r["thq"])])
         out.update(finish(ms, Y, F))
         out["pi_rec"] = float(pi[1])
         out["pi_rec_filt"] = float(pf[1])
@@ -622,7 +761,8 @@ def leader_fc(src: Head, cal, fr_loc: Frozen, ai: int, X, Y, F, emu, rho, sigma_
     if fc is None or fc["key"] is not fr_loc:
         with src.rng:
             comp = freeze_expert(src.learner.pf.particles.theta, src.learner.pf.particles.logw, src.learner.delta_state, X, emu, rho, sigma_eps,
-                                 theta_filt=getattr(src.learner, "theta_post_mean", None))
+                                 theta_filt=getattr(src.learner, "theta_post_mean", None),
+                                 th_dist=getattr(src.learner, "th_dist", None))
         fr_rec = freeze_calibrator(cal, X, emu, rho, sigma_eps, substitute=(ai, comp), base=fr_loc)
         st_r = stats(fr_rec, Y)
         fc = dict(key=fr_loc, stats=st_r, full=finish(st_r, Y, F))
@@ -736,7 +876,10 @@ def fast_auc(match: np.ndarray, s: np.ndarray) -> float:
 
 def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, cal, emu, rho, pc: PassConfig, kw, seg_of_batch):
     sp = h.spec
-    if not tr.completed:
+    if not tr.completed and sp.tf_on != "always":
+        return
+    if sp.tf_on == "always" and h.leader is None:
+        always_step(h, tr, t, n, X, Y, archive, cal, emu, rho, pc, kw)
         return
     if h.leader is not None:
         # follower: the leader (earlier in the list) has already done this batch's search and learner step
@@ -762,8 +905,7 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
             Ra = np.array(R)
             ia = (ents[:, None] + Ra[None, :]).reshape(-1)
             ic = np.repeat((tr.tau + Ra)[None, :], len(ents), 0).reshape(-1)
-            d = mu[ia] - mu[ic]
-            D2 = ((d * d) @ GRID_H).reshape(len(ents), len(R)).mean(1)
+            D2 = pair_e(sp, tr, mu, ia, ic).reshape(len(ents), len(R)).mean(1)
             s = -sp.beta * len(R) * D2
             if sp.prior != "none":
                 labs_seq = h.seg_labels(tr)
@@ -780,15 +922,9 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
             cur_reg = tr.reg_of_batch[t]
             ent_true_reg = tr.reg_of_batch[ents]
             if inQ.any():
-                sq = s[inQ] - s[inQ].max()
-                q = np.exp(sq); q /= q.sum()
-                order = np.argsort(-q)[: sp.max_ent]
-                keep = order[q[order] >= sp.q_floor]
-                if keep.size == 0:
-                    keep = order[:1]
+                q, keep, qsel = select_q(sp, s, inQ)             # HeadSpec.qw (softmax = the method)
                 sel_pos = np.flatnonzero(inQ)[keep]              # positions of the pooled entrances in ents
                 ents_sel = ents[inQ][keep]
-                qsel = q[keep] / q[keep].sum()
                 corr_w = float(q[ent_true_reg[inQ] == cur_reg].sum())
                 if sp.pick == "random":
                     # control: the same number of entrances and the same weights, entrances drawn at random
@@ -847,7 +983,10 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
             ents_sel, qsel = ents[:0], np.zeros(0)
             h.last_q = (ents_sel, qsel)
         if ents_sel.size:
-            cks = [archive[int(a) + n - 1] for a in ents_sel]
+            # tf_delta="fresh": no checkpoint of history is read (the fused theta prior reads the fuser's smoothed
+            # history only); the discrepancy starts from the local learner's checkpoint of this batch
+            cks = [] if sp.tf_delta == "fresh" else [archive[int(a) + n - 1] for a in ents_sel]
+            fkw = dict(delta="fresh", local_ck=archive[t], seg=_seg_batches(tr, t)) if sp.tf_delta == "fresh" else {}
             pre = None
             if sp.pool_w == "seg":
                 # earlier batches of the current segment, tau..t-1 (the step below assimilates B_t)
@@ -868,14 +1007,14 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                 if sp.th_fuse != "none" and sp.tf_rep != "grid":
                     # opt-in: the fused posterior held by weighted particles (calib/recall/theta_fuse_pf.py)
                     from .theta_fuse_pf import search_build
-                    search_build(h, tr, t, cks, ents_sel, qsel, cal, emu, kw, pc)
+                    search_build(h, tr, t, cks, ents_sel, qsel, cal, emu, kw, pc, **fkw)
                 elif sp.th_fuse != "none":
                     if sp.th_fuse not in ("hist", "flat") or sp.tf_fc not in ("post", "pred"):
                         raise ValueError(f"head {sp.name!r}: th_fuse={sp.th_fuse!r}, tf_fc={sp.tf_fc!r}")
                     fu = tr.fusers[(sp.tf_q, sp.tf_h)]
                     h.tf_p = fu.posterior(tr.tau, t, ents_sel, qsel, flat_only=(sp.th_fuse == "flat"), w_flat=sp.tf_wflat)
                     h.learner = RecalledLearner.from_fused(cks, [int(a) for a in ents_sel], qsel.tolist(),
-                                                           fu.sample(h.tf_p, pc.num_particles), cal.cfg.pf, emu, kw)
+                                                           fu.sample(h.tf_p, pc.num_particles), cal.cfg.pf, emu, kw, **fkw)
                     h.retrieval_rows[-1]["tf_err"] = float(abs(fu.mean(h.tf_p) - tr.th_star[t]))
                 else:
                   h.learner = RecalledLearner.from_checkpoints(cks, [int(a) for a in ents_sel], qsel.tolist(),
@@ -891,6 +1030,8 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
                     forecast_move(h, tr, pc)
                 elif sp.th_fuse != "none" and sp.tf_fc == "pred":
                     h.learner.fuse_forecast(fu.sample(fu.predict(h.tf_p), pc.num_particles))
+                    if _pred.OPTS.get("thci"):
+                        h.learner.th_dist = (fu.grid, h.tf_p)      # opt-in theta interval: the grid posterior
             h.search_hit_t = t
             h.last_dmin = float(np.sqrt(np.min(D2[inQ])))
             if h.pi is None:
@@ -909,23 +1050,104 @@ def head_step(h: Head, tr: Tracker, t: int, n: int, X, Y, mu, fgrid, archive, ca
             h.cur_label = h._label_from_q(tr, *h.last_q) if h.use_recall else None
         return
     if h.learner is not None:
-        with h.rng:
-            if sp.th_fuse != "none" and h.tf_p is not None and sp.tf_rep != "grid":
-                from .theta_fuse_pf import step_update
-                step_update(h, tr, t, pc)       # opt-in particle posterior: reweight, resample (discrepancy follows)
-            elif sp.th_fuse != "none" and h.tf_p is not None:
-                fu = tr.fusers[(sp.tf_q, sp.tf_h)]
-                p_new = fu.advance(h.tf_p, t)
-                h.learner.fuse_move(fu.sample(p_new, pc.num_particles))
-                h.tf_p = p_new
-            if pf_gate_skip(sp, tr, t, X):
-                h.learner.skip_pf_once = True
-            h.learner.step(X, Y, emu, rho, pc.sigma_eps)
-            if sp.th_fuse != "none" and h.tf_p is not None and sp.tf_rep != "grid":
-                from .theta_fuse_pf import forecast_move
-                forecast_move(h, tr, pc)
-            elif sp.th_fuse != "none" and h.tf_p is not None and sp.tf_fc == "pred":
-                h.learner.fuse_forecast(tr.fusers[(sp.tf_q, sp.tf_h)].sample(tr.fusers[(sp.tf_q, sp.tf_h)].predict(h.tf_p), pc.num_particles))
+        _after_search(h, tr, t, X, Y, archive, emu, rho, pc, kw)
+
+
+def _after_search(h: Head, tr: Tracker, t: int, X, Y, archive, emu, rho, pc: PassConfig, kw) -> None:
+    """One batch of a recalled learner after the search phase (the earlier inline code of head_step, unchanged), plus
+    the opt-in tf_delta="fresh" refresh and theta-interval bookkeeping."""
+    sp = h.spec
+    with h.rng:
+        if sp.th_fuse != "none" and h.tf_p is not None and sp.tf_rep != "grid":
+            from .theta_fuse_pf import step_update
+            step_update(h, tr, t, pc)       # opt-in particle posterior: reweight, resample (discrepancy follows)
+        elif sp.th_fuse != "none" and h.tf_p is not None:
+            fu = tr.fusers[(sp.tf_q, sp.tf_h)]
+            p_new = fu.advance(h.tf_p, t)
+            h.learner.fuse_move(fu.sample(p_new, pc.num_particles))
+            h.tf_p = p_new
+        if sp.tf_delta == "fresh":
+            refresh_fresh(h, tr, t, archive, emu, kw)
+        if pf_gate_skip(sp, tr, t, X):
+            h.learner.skip_pf_once = True
+        h.learner.step(X, Y, emu, rho, pc.sigma_eps)
+        if sp.th_fuse != "none" and h.tf_p is not None and sp.tf_rep != "grid":
+            from .theta_fuse_pf import forecast_move
+            forecast_move(h, tr, pc)
+        elif sp.th_fuse != "none" and h.tf_p is not None and sp.tf_fc == "pred":
+            h.learner.fuse_forecast(tr.fusers[(sp.tf_q, sp.tf_h)].sample(tr.fusers[(sp.tf_q, sp.tf_h)].predict(h.tf_p), pc.num_particles))
+            if _pred.OPTS.get("thci"):
+                h.learner.th_dist = (tr.fusers[(sp.tf_q, sp.tf_h)].grid, h.tf_p)
+
+
+def _seg_batches(tr: Tracker, t: int) -> list:
+    """The batches tau..t-1 of the current segment as (X, Y) tensors."""
+    return [(torch.tensor(tr.st.batches[r]["x"], dtype=torch.float64)[:, None],
+             torch.tensor(tr.st.batches[r]["y"], dtype=torch.float64)) for r in range(tr.tau, t)]
+
+
+def refresh_fresh(h: Head, tr: Tracker, t: int, archive, emu, kw) -> None:
+    """tf_delta="fresh": while the head's discrepancy block is missing (the local discrepancy was not initialised
+    when the learner was built), build it as soon as the local learner's checkpoint of this batch has one: support
+    and hyperparameters of archive[t], prior mean 0 and covariance K_ZZ, updated with the batches tau..t-1 at the
+    current theta particles (the step then adds B_t)."""
+    ds = h.learner.delta_state
+    if ds.components[0] is not None or archive[t].means is None:
+        return
+    from .learner import fresh_component
+    th = h.learner.pf.particles.theta[:, 0].to(torch.float64)
+    ds.components[0] = fresh_component(archive[t], th[:, None], emu, kw, _seg_batches(tr, t))
+    ds.labels = torch.zeros(th.numel(), dtype=torch.long)
+    ds.cols = torch.arange(th.numel())
+
+
+def always_step(h: Head, tr: Tracker, t: int, n: int, X, Y, archive, cal, emu, rho, pc: PassConfig, kw) -> None:
+    """HeadSpec.tf_on="always" (with th_fuse="flat", tf_delta="fresh"; leader): the fused estimator without any
+    history ("improved local").  At the first batch of every segment of the local learner (n = 1, the stream start
+    included): theta prior U[lo, hi], filtered over the batch (particle: ParticleThetaFuser.prior_sample +
+    filter_from; grid: ThetaFuser.posterior with flat_only), the learner built with a fresh discrepancy
+    (RecalledLearner.from_fused(delta="fresh")), stepped and moved as after a search hit.  Every later batch of the
+    segment: the after-search update (_after_search).  No search, no mean curve and no checkpoint other than
+    archive[t] is read; a minimal retrieval row (n_ent = 0) carries tf_err and the build diagnostics."""
+    sp = h.spec
+    if n > 1 and h.learner is not None:
+        _after_search(h, tr, t, X, Y, archive, emu, rho, pc, kw)
+        return
+    seg = tr.st.segments[tr.st.batches[t]["seg"]]
+    nan = float("nan")
+    h.retrieval_rows.append(dict(head=sp.name, t=t, tau=tr.tau, n=n, n_ent=0, Qsize=0, qmax=nan, n_sel=0,
+                                 reg=int(tr.reg_of_batch[t]), pred_type=seg["pred_type"],
+                                 seg_true_start=int(seg["tau"]), revisit=int(seg["revisit"])))
+    no = np.zeros(0, int)
+    fkw = dict(delta="fresh", local_ck=archive[t], seg=_seg_batches(tr, t))
+    with h.rng:
+        if sp.tf_rep != "grid":
+            from .theta_fuse_pf import search_build
+            search_build(h, tr, t, [], no, np.zeros(0), cal, emu, kw, pc, **fkw)
+        else:
+            fu = tr.fusers[(sp.tf_q, sp.tf_h)]
+            h.tf_p = fu.posterior(tr.tau, t, no, np.zeros(0), flat_only=True, w_flat=sp.tf_wflat)
+            h.learner = RecalledLearner.from_fused([], [], [], fu.sample(h.tf_p, pc.num_particles), cal.cfg.pf, emu, kw, **fkw)
+            h.retrieval_rows[-1]["tf_err"] = float(abs(fu.mean(h.tf_p) - tr.th_star[t]))
+        h.retrieval_rows[-1].update(getattr(h.learner, "build_diag", {}))
+        if pf_gate_skip(sp, tr, t, X):
+            h.learner.skip_pf_once = True
+            h.retrieval_rows[-1]["pf_skipped"] = 1
+        h.learner.step(X, Y, emu, rho, pc.sigma_eps)
+        if sp.tf_rep != "grid":
+            from .theta_fuse_pf import forecast_move
+            forecast_move(h, tr, pc)
+        elif sp.tf_fc == "pred":
+            h.learner.fuse_forecast(fu.sample(fu.predict(h.tf_p), pc.num_particles))
+            if _pred.OPTS.get("thci"):
+                h.learner.th_dist = (fu.grid, h.tf_p)
+    h.search_hit_t = t
+    h.last_q = (no, np.zeros(0))
+    h.decided = True
+    h.use_recall = True
+    h.cur_label = None
+    if h.pi is None:
+        h.pi = np.array([0.5, 0.5])
 
 
 def _top_label(labels: Sequence[int], q: np.ndarray) -> int:

@@ -6,7 +6,7 @@ eta(x; phi) = a1 x cos(a2 x) + a3 x, noise sd 0.2, x ~ U[0, 1].
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -66,6 +66,13 @@ class MRConfig:
     # For 0 <= lam <= 1 theta* stays the L2 projection of f_lam.  Regime order, lengths, designs and noise
     # draws do not depend on lam.
     lam: float = 1.0
+    # opt-in controlled recurrence (None = off, the stream is then unchanged).  recur = r: the regime sequence comes from
+    # recurrence_plan instead of the transition structure: exactly R = round(r (n_segments - 1)) of the segments after
+    # the first revisit a regime seen before (recurrence rate R / (n_segments - 1)), every other segment opens a regime
+    # never seen before.  Segment lengths, phases, batch sizes, input windows, inputs and noise draws are those of the
+    # stream with recur = None (same seed).  Not in repr: the text of the configuration seeds the random streams of the
+    # particle heads (theta_fuse_pf.stream_id), which adds recur itself when it is set.
+    recur: Optional[float] = field(default=None, repr=False)
 
 
 @dataclass
@@ -150,6 +157,57 @@ def drift_shift(cfg: MRConfig, reg: Regime, sign: float, t: int) -> float:
     return _reflect(reg.b0 + sign * cfg.drift * t / 1000.0, cfg.drift_lo, cfg.drift_hi) - reg.b0
 
 
+NEW_SEP_FRAC = 0.5      # recurrence_plan: a new regime keeps >= NEW_SEP_FRAC * min_sep from every earlier regime (a priori)
+
+
+def recurrence_plan(seed: int, cfg: MRConfig, n_seg: int):
+    """Regimes and regime sequence of a stream with controlled recurrence (opt-in, MRConfig.recur = r).
+
+    Recurrence rate := share of the segments after the first whose regime appeared in an earlier segment.  Exactly
+    R = round(r (n_seg - 1)) segments recur; their positions are drawn uniformly without replacement from the segments
+    3, ..., n_seg (index 2 onward: the second segment cannot revisit, the first regime is the one it follows).  A
+    recurring segment takes a regime seen before, uniformly among those at mean-curve distance >= min_sep from the
+    regime of the segment before it (any earlier regime other than that one if none is), so that consecutive segments
+    differ as in the base design.  Every other segment opens a new regime, drawn from the base design's distribution
+    (a1 ~ U[1.5, 3], b0 ~ U[5, 9.5], b1 = b0 + U[-1, 1]) until its mean curve is at distance >= min_sep from the
+    regime of the segment before it and >= NEW_SEP_FRAC * min_sep from every earlier regime.  The base rule (min_sep
+    between all regimes) cannot be kept with up to 80 regimes: 38 mutually separated regimes (K = 40) could not be
+    drawn in 200000 tries, and at 0.2 only about 50 of 80 in 300000; NEW_SEP_FRAC = 1/2 (0.125 with the default
+    min_sep) was fixed a priori (80 regimes take a few hundred draws).  The driver reports the realised distance to
+    the nearest earlier regime (PassConfig.seg_diag, column dmin_prev).  No confusable partners and no transition
+    structure (pred_type "uniform").  Own random stream (seed, 53); returns (regimes, sequence)."""
+    rng = np.random.default_rng([seed, 53])
+    R = int(round(float(cfg.recur) * (n_seg - 1)))
+    if not 0 <= R <= max(n_seg - 2, 0):
+        raise ValueError(f"recur={cfg.recur}: {R} recurring segments do not fit into {n_seg} segments")
+    rec = np.zeros(n_seg, bool)
+    if R:
+        rec[rng.choice(np.arange(2, n_seg), size=R, replace=False)] = True
+    regs: List[Regime] = []
+    curves: List[np.ndarray] = []
+    seq: List[int] = []
+    for k in range(n_seg):
+        prev = seq[-1] if seq else None
+        if rec[k]:
+            seen = sorted(set(seq) - {prev})
+            cand = [j for j in seen if _l2(curves[j], curves[prev]) >= cfg.min_sep] or seen
+            seq.append(int(cand[int(rng.integers(len(cand)))]))
+            continue
+        for _ in range(200000):
+            b0 = rng.uniform(5.0, 9.5)
+            r = Regime(a1=rng.uniform(1.5, 3.0), b0=b0, b1=b0 + rng.uniform(-1.0, 1.0))
+            c = _mean_curve(r)
+            if (prev is None or _l2(c, curves[prev]) >= cfg.min_sep) and \
+                    all(_l2(c, c2) >= NEW_SEP_FRAC * cfg.min_sep for c2 in curves):
+                break
+        else:
+            raise RuntimeError("could not draw a new regime separated from the earlier ones; lower min_sep")
+        regs.append(r)
+        curves.append(c)
+        seq.append(len(regs) - 1)
+    return regs, seq
+
+
 def make_stream(seed: int, cfg: MRConfig) -> Stream:
     # structure (regimes, transitions, segment order, lengths) does not depend on phase mode/design
     rng_s = np.random.default_rng([seed, 11])
@@ -168,6 +226,13 @@ def make_stream(seed: int, cfg: MRConfig) -> Stream:
         else:
             seq.append(int(rng_s.choice(others)))
     lens = rng_s.integers(cfg.len_min, cfg.len_max + 1, size=cfg.n_segments)
+    if cfg.recur is not None:
+        # opt-in: the draws above are kept (segment lengths come from the same stream), the regimes and their order
+        # are replaced by the controlled-recurrence plan
+        regs, seq = recurrence_plan(seed, cfg, cfg.n_segments)
+        K = len(regs)
+        structured = np.zeros(K, bool)
+        successor = np.zeros(K, int)
     rng_p = np.random.default_rng([seed, 23])
     s0s = [int(rng_p.integers(0, L_FULL - int(L) + 1)) for L in lens]
     if cfg.phase_mode == "reset":

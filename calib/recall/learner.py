@@ -208,6 +208,8 @@ class RecalledLearner:
         self.delta_state = delta
         self.theta_post_mean = None     # posterior mean of theta kept by fuse_forecast (tf_fc = "pred"), valid until the
                                         # next step; None = the particles are the posterior (their mean is the estimate)
+        self.th_dist = None             # opt-in theta interval: the filtered theta posterior (atoms, weights) when the
+                                        # particles are not it (set by the driver / theta_fuse_pf after the step)
 
     @classmethod
     def from_checkpoints(cls, cks: Sequence[Checkpoint], entrances: Sequence[int], q: Sequence[float],
@@ -288,11 +290,30 @@ class RecalledLearner:
         return obj
 
     @classmethod
-    def from_fused(cls, cks, entrances, q, theta: torch.Tensor, pf_cfg: PFConfig, emulator, kw: DeltaKw) -> "RecalledLearner":
+    def from_fused(cls, cks, entrances, q, theta: torch.Tensor, pf_cfg: PFConfig, emulator, kw: DeltaKw,
+                   delta: str = "borrow", local_ck: Optional[Checkpoint] = None,
+                   seg: Optional[Sequence[tuple]] = None) -> "RecalledLearner":
         """Opt-in (HeadSpec.th_fuse): theta particles given (draws from the fused grid posterior, equal weights);
         the discrepancy is borrowed from the pooled checkpoints exactly as for borrow="delta".  The next step only
-        updates the discrepancy."""
+        updates the discrepancy.
+
+        delta="fresh" (opt-in, HeadSpec.tf_delta): nothing is borrowed: one discrepancy block (label 0, entrance -1)
+        with the local learner's support and kernel hyperparameters (``local_ck``), mean 0 and covariance K_ZZ,
+        updated with the batches ``seg`` (tau..t-1 of the current segment) at the given theta particles
+        (``fresh_component``, as borrow="theta"); None while the local discrepancy is not initialised (the driver
+        then retries at the next batch, ``refresh_fresh``).  cks / entrances / q are not read and no random number
+        is drawn."""
         P = theta.numel()
+        if delta == "fresh":
+            th = theta.to(F64).reshape(-1)
+            comp = fresh_component(local_ck, th[:, None], emulator, kw, seg or [])
+            pf = ParticleFilter(ParticleSet(theta=th[:, None].clone(), logw=torch.full((P,), -math.log(P), dtype=F64)), pf_cfg, "cpu", F64)
+            obj = cls(pf, PooledDelta([comp], torch.zeros(P, dtype=torch.long), torch.arange(P), [-1]))
+            obj.build_diag = dict(pool_n=0, pool_ess=float("nan"), n_unique=int(torch.unique(th).numel()))
+            obj.skip_pf_once = True
+            return obj
+        if delta != "borrow":
+            raise ValueError(delta)
 
         class _Ck:                       # the two fields _delta_only reads from the "local" checkpoint
             pass
@@ -327,6 +348,7 @@ class RecalledLearner:
 
     def step(self, X, Y, emulator, rho: float, sigma_eps: float) -> dict:
         self.theta_post_mean = None     # the step makes a new posterior: only a fuse_forecast after it may set the mean
+        self.th_dist = None             # likewise the filtered theta posterior (atoms, weights) of the theta interval
         if getattr(self, "skip_pf_once", False):
             self.skip_pf_once = False
             self.delta_state.append(X, Y, self.pf.particles.theta, emulator)

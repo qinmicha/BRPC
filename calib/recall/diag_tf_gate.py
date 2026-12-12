@@ -61,6 +61,7 @@ def one(arg) -> dict:
     j = meta["job"]
     st = make_stream(j["seed"], MRConfig(K=j["K"], rho_s=j["rho_s"], phase_mode=j["phase"], design=j["design"], n_segments=j["n_segments"],
                                          drift=float(j.get("drift", 0.0)), **({"batch_size": int(j["sbs"])} if j.get("sbs") else {}),
+                                         **({"recur": float(j["recur"])} if j.get("recur") is not None else {}),
                                          lam=float(j["lam"]) if j.get("lam") is not None else 1.0))       # as the runner builds it
     T = int(meta["T"])
     po = prior_only([gate_skip(b["x"], *X_RANGE) for b in st.batches[:T]], meta["detected_taus"])

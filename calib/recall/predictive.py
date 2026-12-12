@@ -28,7 +28,10 @@ LOG2PI = math.log(2.0 * math.pi)
 # Opt-in extras, switched on per pass by the driver (PassConfig.intervals).  "pit": also compute the exact
 # marginal CDF of the mixture at every observed point, from which interval coverage is read.  Off: nothing
 # below changes and no column is added.
-OPTS = {"pit": False}
+OPTS = {"pit": False, "thci": False}
+# "thci" (PassConfig.theta_ci): also the central 90% interval of the filtered theta posterior (th_lo90, th_hi90): the
+# frozen components keep their theta atoms, stats() collects the mixture over components (thq), finish() reads the
+# weighted 5% and 95% quantiles.  Off: nothing below changes and no column is added.
 Z90, Z50 = 1.6448536269514722, 0.6744897501960817      # standard normal quantiles for central 90% / 50%
 
 
@@ -60,6 +63,9 @@ class Component:
     theta_mean: float
     theta_filt: Optional[float] = None   # mean of theta under the filtered posterior, when the forecast particles
                                          # are not that posterior (HeadSpec.tf_fc = "pred"); None = theta_mean
+    theta: Optional[torch.Tensor] = None     # OPTS["thci"]: the theta atoms [P] of the particles (weights exp(logw))
+    th_dist: Optional[tuple] = None          # OPTS["thci"]: the filtered theta posterior (atoms, weights) when the
+                                             # forecast particles are not that posterior; None = (theta, exp(logw))
 
 
 @dataclass
@@ -114,7 +120,7 @@ def delta_ready(ds) -> bool:
 
 def freeze_expert(theta: torch.Tensor, logw: torch.Tensor, delta_state, X: torch.Tensor,
                   emulator: Emulator, rho: float, sigma_eps: float, log_we: float = 0.0,
-                  theta_filt: Optional[float] = None) -> Component:
+                  theta_filt: Optional[float] = None, th_dist: Optional[tuple] = None) -> Component:
     X = X.to(torch.float64)
     mu_sim, _ = emulator.predict(X, theta)
     mu = rho * mu_sim
@@ -146,8 +152,11 @@ def freeze_expert(theta: torch.Tensor, logw: torch.Tensor, delta_state, X: torch
         L, ld = _chol(Sig)
         groups.append((torch.arange(P), L, ld)); diags.append(torch.diagonal(Sig).clone())
     th_mean = float((torch.exp(lw) * theta[:, 0]).sum())
+    ci = bool(OPTS.get("thci"))
     return Component(log_we=float(log_we), logw=lw, mu=mu, groups=groups, diag=diags, theta_mean=th_mean,
-                     theta_filt=None if theta_filt is None else float(theta_filt))
+                     theta_filt=None if theta_filt is None else float(theta_filt),
+                     theta=theta[:, 0].detach().to(torch.float64).clone() if ci else None,
+                     th_dist=th_dist if ci else None)
 
 
 def state_tag(cal_or_list) -> float:
@@ -175,7 +184,7 @@ def freeze_calibrator(cal, X: torch.Tensor, emulator: Emulator, rho: float, sigm
         if substitute is not None and substitute[0] == k:
             c = substitute[1]
             c = Component(log_we=float(lm[k]), logw=c.logw, mu=c.mu, groups=c.groups, diag=c.diag, theta_mean=c.theta_mean,
-                          theta_filt=c.theta_filt)
+                          theta_filt=c.theta_filt, theta=c.theta, th_dist=c.th_dist)
         elif reuse:
             c = base.comps[k]
         else:
@@ -191,7 +200,7 @@ def mix(frozens: List[Frozen], log_pis: List[float]) -> Frozen:
     for fr, lp in zip(frozens, log_pis):
         for c in fr.comps:
             out.comps.append(Component(log_we=c.log_we + lp, logw=c.logw, mu=c.mu, groups=c.groups, diag=c.diag, theta_mean=c.theta_mean,
-                                       theta_filt=c.theta_filt))
+                                       theta_filt=c.theta_filt, theta=c.theta, th_dist=c.th_dist))
     return out
 
 
@@ -206,8 +215,51 @@ def widen(fr: Frozen, c: float) -> Frozen:
         N = comp.mu.shape[0]
         out.comps.append(Component(log_we=comp.log_we, logw=comp.logw, mu=comp.mu,
                                    groups=[(idx, L * c, ld + 2.0 * N * math.log(c)) for idx, L, ld in comp.groups],
-                                   diag=[d * (c * c) for d in comp.diag], theta_mean=comp.theta_mean, theta_filt=comp.theta_filt))
+                                   diag=[d * (c * c) for d in comp.diag], theta_mean=comp.theta_mean, theta_filt=comp.theta_filt,
+                                   theta=comp.theta, th_dist=comp.th_dist))
     return out
+
+
+def theta_atoms(fr: Frozen):
+    """OPTS["thci"]: the filtered theta posterior of a frozen forecast as one weighted atom set (numpy atoms,
+    normalised weights): the mixture over components with their weights softmax(log_we); a component contributes
+    its th_dist when it carries one, else its particles with weights exp(logw).  None when an atom set is missing."""
+    import numpy as np
+    lwe = torch.tensor([c.log_we for c in fr.comps], dtype=torch.float64)
+    we = torch.softmax(lwe, 0).numpy()
+    A, W = [], []
+    for c, w_e in zip(fr.comps, we):
+        if c.th_dist is not None:
+            a, v = np.asarray(c.th_dist[0], float).reshape(-1), np.asarray(c.th_dist[1], float).reshape(-1)
+        elif c.theta is not None:
+            a, v = c.theta.numpy(), torch.exp(c.logw).numpy()
+        else:
+            return None
+        A.append(a)
+        W.append(w_e * v / v.sum())
+    w = np.concatenate(W)
+    return np.concatenate(A), w / w.sum()
+
+
+def mix_atoms(parts):
+    """Mixture of weighted atom sets: parts = [(pi, (atoms, weights)), ...] -> (atoms, normalised weights); None
+    if a part is None."""
+    import numpy as np
+    if any(p is None for _, p in parts):
+        return None
+    tot = sum(pi for pi, _ in parts)
+    a = np.concatenate([np.asarray(p[0], float) for _, p in parts])
+    w = np.concatenate([(pi / tot) * np.asarray(p[1], float) / float(np.sum(p[1])) for pi, p in parts])
+    return a, w
+
+
+def wquantile(atoms, w, p: float) -> float:
+    """Lower weighted quantile: the smallest atom whose cumulative weight (atoms sorted) reaches p."""
+    import numpy as np
+    o = np.argsort(atoms, kind="stable")
+    c = np.cumsum(np.asarray(w, float)[o])
+    c = c / c[-1]
+    return float(np.asarray(atoms, float)[o][min(int(np.searchsorted(c, p, side="left")), len(c) - 1)])
 
 
 def _norm_cdf(z):
@@ -247,6 +299,8 @@ def stats(fr: Frozen, Y: torch.Tensor, joint_only: bool = False) -> dict:
     out = dict(lp=lp, m1=m1, m2=m2, theta=fr.theta_mean(), theta_filt=fr.theta_filt())
     if want_pit:
         out["pit"] = pit
+    if OPTS.get("thci"):
+        out["thq"] = theta_atoms(fr)
     return out
 
 
@@ -279,6 +333,12 @@ def finish(st: dict, Y: torch.Tensor, f_true: Optional[torch.Tensor] = None) -> 
         out["cov50"] = float(((pit >= 0.25) & (pit <= 0.75)).double().mean())
         out["cov90_g"] = float((zz.abs() <= Z90).double().mean())
         out["cov50_g"] = float((zz.abs() <= Z50).double().mean())
+    if "thq" in st:
+        # theta interval (opt-in, OPTS["thci"]): central 90% interval [Q(0.05), Q(0.95)] of the filtered theta
+        # posterior of the state that makes this forecast (lower weighted quantiles of its atoms); nan if unknown
+        a = st["thq"]
+        out["th_lo90"] = wquantile(a[0], a[1], 0.05) if a is not None else float("nan")
+        out["th_hi90"] = wquantile(a[0], a[1], 0.95) if a is not None else float("nan")
     return out
 
 
@@ -302,6 +362,8 @@ def mix_stats(parts: List[Tuple[float, dict]]) -> dict:
                theta_filt=float(sum((pi / tot) * st.get("theta_filt", st["theta"]) for pi, st in parts)))
     if all(st.get("pit") is not None for _, st in parts):       # the CDF of a mixture is the mixture of the CDFs
         out["pit"] = sum((pi / tot) * st["pit"] for pi, st in parts)
+    if all("thq" in st for _, st in parts):                     # opt-in theta atoms: the mixture with the same weights
+        out["thq"] = mix_atoms([(pi, st["thq"]) for pi, st in parts])
     return out
 
 

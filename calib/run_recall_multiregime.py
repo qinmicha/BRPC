@@ -112,7 +112,7 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
         return H
     if profile == "p2tv":
         return [HeadSpec(f"{base}{GATE if local.endswith(GATE) else ''}:off", disabled=True)]
-    if profile in ("p2tfS", "p2tfH", "p2tfS6", "p2tfS10", "p2tfHn", "yxc"):
+    if profile in ("p2tfS", "p2tfH", "p2tfS6", "p2tfS10", "p2tfHn", "yxc", "yxc2"):
         # official fused-theta runs: baseline, the method before (theta + delta pooled), fused theta with the settings
         # tuned on validation seeds (tuned["tf"]: q, h, wflat) and its flat-prior control; hard decision and M1
         if local.endswith(GATE):
@@ -138,7 +138,10 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
                 H.append(HeadSpec(f"{base}:e0.45{tag}", rng_index=ri, **extra, **ks))
                 H.append(HeadSpec(f"{base}:e0.45{tag}:M1", rng_index=ri + 1, **extra, **mk, **ks))
         pf = tf.get("particle")
-        if pf:
+        if isinstance(pf, dict) or pf is True:
+            # (a block, even an empty one {}, or true switches the particle heads on with the defaults below; an empty
+            # block was read as off before; absent, null or false: off)
+            pf = pf if isinstance(pf, dict) else {}
             # opt-in (tuned["tf"]["particle"], side experiment): the fused-theta heads with the theta posterior held by
             # weighted particles (HeadSpec.tf_rep = "particle"), settings as ":tf" / ":tfflat": ":e0.45:tfp[:M1]" (history
             # prior) and ":e0.45:tfpflat[:M1]" (flat control), after every other head, on random streams of their own:
@@ -161,6 +164,8 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
                     raise ValueError("tuned['tf']['particle']['reps']: replicate indices must be > 0 (0 is ':tfp')")
                 H.append(HeadSpec(f"{base}:e0.45:tfp:r{int(k)}", rng_index=r0 + 4 + i, th_fuse="hist", **dict(kp, tf_pseed=int(k)), **ks))
         return H
+    if profile in P4_PROFILES:
+        return heads_v4(profile, base, tuned, local)
     if profile == "p2t":
         # theta pilot: strict threshold; borrow both (the method so far), delta only (theta = local particle filter),
         # fused theta with history (":tf") and its control with a flat prior (":tfflat"); hard decision and M1
@@ -370,6 +375,89 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
     raise ValueError(profile)
 
 
+# ---------------------------------------------------------------------------------------------------- version v4
+# Version v4 (docs/notes/recall_versions.md): the method of Soft_Recall_BRPC_new.tex with the particle fused theta as
+# the base, plus the Phase 1 diagnostics.  Profiles p4<cell>: cell -> (design, gate suffix of the local learner,
+# design-S batch size (None = 20), recurrence rate (None = the original streams)).  Default output folder
+# figs/recall/s02/v4/<cell>, default tuned file figs/recall/s02/v4/tuned_v4.json, default seeds P4_SEEDS.
+P4_CELLS = {"S6": ("S", "", 6, None), "S": ("S", "", None, None), "H": ("H", GATE, None, None), "Hn": ("H", "", None, None),
+            "S6r0": ("S", "", 6, 0.0), "S6r25": ("S", "", 6, 0.25), "S6r50": ("S", "", 6, 0.5),
+            "Hr0": ("H", GATE, None, 0.0), "Hr25": ("H", GATE, None, 0.25), "Hr50": ("H", GATE, None, 0.5)}
+P4_PROFILES = {"p4" + c: c for c in P4_CELLS}
+P4_SEEDS = (10, 11, 12, 13, 14)
+P4_OUT = "figs/recall/s02/v4"
+P4_TUNED = "figs/recall/s02/v4/tuned_v4.json"
+# head groups of a v4 job (tuned["tf"]["v4"]["groups"] selects; all by default):
+#   base  :off, :e0.45[:M1] (borrowing without fusion), :e0.45:tfp[:M1] (theta and delta from history = the method),
+#         :e0.45:tfpflat[:M1] (flat theta prior, delta borrowed)
+#   abl   :e0.45:tfp:dfresh[:M1] (theta prior from history, delta not borrowed), :e0.45:tfpflat:dfresh[:M1] (neither,
+#         after a match), :tfploc[:M1] (neither, at every batch: the fused estimator without history)
+#   qw    :e0.45:tfp:quni[:M1], :e0.45:tfp:qtop1[:M1] (retrieval weights uniform / top-1 on the retained set)
+#   obs   :e0.45:tfp:dobs[:M1] (observed-input distance for partial batches; design H only: in design S every batch
+#         covers [0, 1] and the head equals :e0.45:tfp)
+#   grid  the same 2 x 2 with the grid posterior: :e0.45:tf[:M1], :e0.45:tfflat[:M1], :e0.45:tf:dfresh[:M1],
+#         :e0.45:tfflat:dfresh[:M1], :tfloc[:M1] (off by default)
+P4_GROUPS = ("base", "abl", "qw", "obs")
+
+
+def heads_v4(profile: str, base: str, tuned: Dict, local: str):
+    """Heads of a v4 job (see P4_GROUPS).  Random streams: the base heads keep the positions of the p2tf* runs
+    (:e0.45 at 10/11, :tf 40/41, :tfflat 42/43, :tfp 60/61, :tfpflat 62/63, so they reproduce those runs' numbers on
+    the same streams).  Common random numbers: every variant uses the positions of the head it is compared with
+    (dfresh, quni, qtop1, dobs of :tfp at 60/61; :tfpflat:dfresh at 62/63; grid: :tf:dfresh at 40/41,
+    :tfflat:dfresh at 42/43), so a paired difference holds the effect of the factor without the Monte Carlo noise of
+    other draws (the theta of a hard particle head never reads its discrepancy: there thonly and both, neither and
+    donly have the same theta in every row; in the grid group the theta draws come from the torch generator after the
+    borrowed discrepancy's labels, so there theta is close, not identical).  Each head still has its own generator objects (driver.Head: TorchRNG and pf_rng are created
+    per head), so equal positions give equal sequences and no head consumes another's numbers.  The heads without
+    history have no reference with the same draws: :tfploc 84/85, :tfloc 104/105."""
+    from calib.recall.driver import HeadSpec
+    if local.endswith(GATE):
+        base = base + GATE
+    design = P4_CELLS[P4_PROFILES[profile]][0]
+    mk = dict(mix="M1", alpha=tuned.get("alpha", 0.05), pi_start=tuned.get("pi_start", "half"))
+    mh = dict(mk, pi_start="half")            # tf_on="always": no search distance, the M1 start weight is 1/2
+    alt = [a for a in tuned.get("alt", []) if a["name"] == "e0.45"][0]
+    pos = 10 + 5 * [a["name"] for a in tuned["alt"]].index("e0.45")
+    ks = dict(eps=alt["eps"], beta=alt["beta"], m=alt["m"])
+    tf = tuned["tf"]
+    tk = dict(tf_q=float(tf["q"]), tf_h=float(tf["h"]), tf_wflat=float(tf["wflat"]), tf_fc=str(tf.get("fc", "post")))
+    if tk["tf_fc"] != "pred":
+        raise ValueError("v4 profiles: tuned['tf']['fc'] must be 'pred'")
+    pf = tf.get("particle") if isinstance(tf.get("particle"), dict) else {}
+    kp = dict(tk, tf_rep="particle", tf_M=int(pf.get("M", 0)))
+    r0 = int(pf.get("rng_index", 60))
+    groups = tuple((tf.get("v4") or {}).get("groups", P4_GROUPS))
+    bad = [g for g in groups if g not in ("base", "abl", "qw", "obs", "grid")]
+    if bad:
+        raise ValueError(f"tuned['tf']['v4']['groups']: unknown {bad}")
+    H = [HeadSpec(f"{base}:off", disabled=True)]
+
+    def pair(name, ri, m1=mk, **kw):
+        H.append(HeadSpec(name, rng_index=ri, **kw))
+        H.append(HeadSpec(f"{name}:M1", rng_index=ri + 1, **kw, **m1))
+    if "base" in groups:
+        pair(f"{base}:e0.45", pos, **ks)
+        pair(f"{base}:e0.45:tfp", r0, th_fuse="hist", **kp, **ks)
+        pair(f"{base}:e0.45:tfpflat", r0 + 2, th_fuse="flat", **kp, **ks)
+    if "abl" in groups:
+        pair(f"{base}:e0.45:tfp:dfresh", r0, th_fuse="hist", tf_delta="fresh", **kp, **ks)
+        pair(f"{base}:e0.45:tfpflat:dfresh", r0 + 2, th_fuse="flat", tf_delta="fresh", **kp, **ks)
+        pair(f"{base}:tfploc", 84, m1=mh, th_fuse="flat", tf_delta="fresh", tf_on="always", **kp, **ks)
+    if "qw" in groups:
+        pair(f"{base}:e0.45:tfp:quni", r0, th_fuse="hist", qw="uniform", **kp, **ks)
+        pair(f"{base}:e0.45:tfp:qtop1", r0, th_fuse="hist", qw="top1", **kp, **ks)
+    if "obs" in groups and design == "H":
+        pair(f"{base}:e0.45:tfp:dobs", r0, th_fuse="hist", dist="obs", **kp, **ks)
+    if "grid" in groups:
+        pair(f"{base}:e0.45:tf", 40, th_fuse="hist", **tk, **ks)
+        pair(f"{base}:e0.45:tfflat", 42, th_fuse="flat", **tk, **ks)
+        pair(f"{base}:e0.45:tf:dfresh", 40, th_fuse="hist", tf_delta="fresh", **tk, **ks)
+        pair(f"{base}:e0.45:tfflat:dfresh", 42, th_fuse="flat", tf_delta="fresh", **tk, **ks)
+        pair(f"{base}:tfloc", 104, m1=mh, th_fuse="flat", tf_delta="fresh", tf_on="always", **tk, **ks)
+    return H
+
+
 def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
     jobs = []
     def add(seed, phase, design, sig, tau_src, local, heads, delay=0, rho_s=0.25, K=10, nseg=80, **extra):
@@ -442,15 +530,32 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
                 for phase in ("reset", "random"):
                     for ts in ("oracle", "wcusum", "bocpd"):
                         add(seed, phase, design, sig, ts, PS_LOCAL[ts] + g, True, intervals=True)
-    elif profile == "yxc":
+    elif profile in ("yxc", "yxc2"):
         # cyclic version of the repository's sudden environment: the four a2 values of the sudden grid recur in the
-        # order 1, 2, 3, 4, 1, ... for YXC_CYCLES cycles; batches as in the original (size 20, whole of [0, 1])
+        # order 1, 2, 3, 4, 1, ... for YXC_CYCLES cycles; batches as in the original (size 20, whole of [0, 1]).
+        # yxc2 (opt-in): the same jobs with sid=2, the particle heads' random streams also keyed by the stream's own
+        # settings (L, mag, ...), which the stream configuration of a yx stream omits; yxc keeps the earlier numbers
+        ex = dict(sid=2) if profile == "yxc2" else {}
         for ts in ("oracle", "wcusum", "bocpd"):
             for seed in (seeds_override or TEST_SEEDS[:5]):
                 for L in (120, 200):
                     for mag in (1.0, 2.0, 3.0):
                         add(seed, "na", "YX", 0.2, ts, PS_LOCAL[ts], True, K=4, nseg=4 * YXC_CYCLES, intervals=True,
-                            env="sudden_cyc", bs=20, L=L, mag=mag, cycles=YXC_CYCLES)
+                            env="sudden_cyc", bs=20, L=L, mag=mag, cycles=YXC_CYCLES, **ex)
+    elif profile in P4_PROFILES:
+        # version v4 (Phase 1 diagnostics): one cell per profile (P4_CELLS), seeds P4_SEEDS unless --seeds; every job
+        # with interval diagnostics, the theta interval (theta_ci) and the nearest-earlier-regime distance (seg_diag)
+        design, g, bs, rec = P4_CELLS[P4_PROFILES[profile]]
+        sig = tuned.get("sigma_eps", 0.05)
+        ex = dict(version="v4", theta_ci=True, seg_diag=True)
+        if bs:
+            ex["sbs"] = bs
+        if rec is not None:
+            ex["recur"] = rec
+        for seed in (seeds_override or P4_SEEDS):
+            for phase in ("reset", "random"):
+                for ts in ("oracle", "wcusum", "bocpd"):
+                    add(seed, phase, design, sig, ts, PS_LOCAL[ts] + g, True, intervals=True, **ex)
     elif profile == "p2t":
         # theta pilot: full coverage with batch size 20 and 6 (design S), mixed coverage (design H) without and
         # with the gate; 5 test seeds
@@ -552,6 +657,8 @@ def job_key(j: Dict) -> str:
         drift += f"_lam{j['lam']:g}"
     if j.get("sbs"):                                              # design S with another batch size
         drift += f"_bs{j['sbs']}"
+    if j.get("recur") is not None:                                # controlled recurrence (v4 profiles)
+        drift += f"_rec{j['recur']:g}"
     if j.get("env") == "sudden_cyc":
         drift += f"_suddencyc{j['cycles']}_bs{j['bs']}_L{j['L']}_mag{j['mag']:g}"
     if j.get("env") == "sudden":
@@ -591,6 +698,11 @@ def _peak_rss_mb() -> float:
         return float("nan")
 
 
+def _has_particle(heads) -> bool:
+    """A job with particle heads (HeadSpec.tf_rep = "particle") writes pfdiag/<job>.csv.gz."""
+    return any(h.th_fuse != "none" and h.tf_rep != "grid" for h in heads)
+
+
 def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
     import torch
     torch.set_num_threads(1)
@@ -613,7 +725,9 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
         # resume: a finished job is skipped only if it was run with exactly this configuration
         try:
             done = json.loads(meta_path.read_text())
-            same = done.get("signature") == sig and all((od / sub / f"{key}.csv.gz").exists() for sub in ("raw", "retr", "labels"))
+            # a job of particle heads also needs its diagnostics file (it is written before the meta file)
+            subs = ("raw", "retr", "labels") + (("pfdiag",) if "pfdiag" in done.get("files", ()) or _has_particle(heads) else ())
+            same = done.get("signature") == sig and all((od / sub / f"{key}.csv.gz").exists() for sub in subs)
         except Exception:
             same = False
         if same:
@@ -628,14 +742,19 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
             if j.get("env"):
                 from calib.recall.yx_streams import make_yx_stream
                 st = make_yx_stream(j["env"], j["seed"], **{k: j[k] for k in ("bs", "L", "mag", "total_T", "drift", "jump", "cycles") if k in j})
+                if j.get("sid") == 2:
+                    # opt-in (profile yxc2): the particle heads' stream number also from the stream's own settings
+                    st.sid_extra = repr(sorted((k, j[k]) for k in ("env", "bs", "L", "mag", "total_T", "drift", "jump", "cycles") if k in j))
             else:
               st = make_stream(j["seed"], MRConfig(K=j["K"], rho_s=j["rho_s"], phase_mode=j["phase"], design=j["design"],
                                                    n_segments=j["n_segments"], drift=float(j.get("drift", 0.0)),
                                                    **({"batch_size": int(j["sbs"])} if j.get("sbs") else {}),
+                                                   **({"recur": float(j["recur"])} if j.get("recur") is not None else {}),
                                                    lam=float(j["lam"]) if j.get("lam") is not None else 1.0))
             tau_src = j["tau_source"] if j["delay"] == 0 else f"delayed{j['delay']}"
             pc = PassConfig(local_method=j["local"], sigma_eps=j["sigma_eps"], tau_source=tau_src, delay=j["delay"],
-                            share_learners=bool(j.get("share_learners", True)), intervals=bool(j.get("intervals", False)))
+                            share_learners=bool(j.get("share_learners", True)), intervals=bool(j.get("intervals", False)),
+                            theta_ci=bool(j.get("theta_ci", False)), seg_diag=bool(j.get("seg_diag", False)))
             rows, retr, labs, meta = run_pass(st, pc, heads, seed=j["seed"])
         finally:
             sys.stdout = old
@@ -649,10 +768,21 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
             fac["drift"] = j["drift"]
         if j.get("lam") is not None:
             fac["lam"] = j["lam"]
+        if j.get("recur") is not None:
+            fac["recur"] = j["recur"]
+        if j.get("version"):
+            fac["version"] = j["version"]
         pfdiag = meta.pop("pfdiag", None)          # particle heads only (opt-in): diagnostics rows, a file of their own
+        files = ["raw", "retr", "labels"] + (["pfdiag"] if pfdiag is not None else [])
+        if j.get("version"):
+            meta["files"] = files                 # v4 jobs: the files the job wrote (the resume check reads it)
         for sub, data in (("raw", rows), ("retr", retr), ("labels", labs)) + ((("pfdiag", pfdiag),) if pfdiag is not None else ()):
             (od / sub).mkdir(parents=True, exist_ok=True)
             df = pd.DataFrame(data)
+            if sub == "pfdiag" and df.empty and j.get("version"):
+                # v4 jobs: no particle head had a match: an empty file that still carries the column names the summaries
+                # read (earlier jobs keep their files; the summaries handle a file without them)
+                df = pd.DataFrame(columns=["head", "kind", "t", "tau", "n", "ess", "mean_p", "sd_p", "theta_star"])
             for k, v in fac.items():
                 df[k] = v
             df["seed"] = j["seed"]; df["sigma_eps"] = j["sigma_eps"]; df["tau_source"] = tau_src; df["local"] = j["local"]
@@ -685,7 +815,8 @@ _LATER_HEAD_FIELDS = [dict(cont="R1", spawn="label", k_e=3, ctrl="none"),      #
                       dict(pf_gate="none"),                                     # follow-up: gated theta reweighting
                       dict(th_fuse="none", tf_q=0.02, tf_wflat=0.1),
                       dict(tf_h=0.1), dict(tf_fc="post"),          # theta pilot: fused theta
-                      dict(tf_rep="grid", tf_M=0, tf_pseed=0)]     # particle side experiment
+                      dict(tf_rep="grid", tf_M=0, tf_pseed=0),     # particle side experiment
+                      dict(dist="grid", qw="softmax", tf_delta="borrow", tf_on="match")]   # v4: Phase 1 diagnostics
 
 
 def _head_sig(h) -> Dict:
@@ -743,8 +874,10 @@ def main(argv=None):
     # one thread per worker: the per-batch matrices are tiny, so parallelism comes from running streams side by side
     for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         os.environ.setdefault(k, "1")
+    if a.profile in P4_PROFILES and not a.tuned:
+        a.tuned = P4_TUNED                        # v4 profiles: the v4 tuned file unless another is given
     tuned = json.loads(Path(a.tuned).read_text()) if a.tuned else {}
-    out_dir = a.out_dir or f"figs/recall/{a.profile}"
+    out_dir = a.out_dir or (f"{P4_OUT}/{P4_PROFILES[a.profile]}" if a.profile in P4_PROFILES else f"figs/recall/{a.profile}")
     jobs = build_jobs(a.profile, tuned, a.seeds)
     for j in jobs:
         j["fast_fit"] = not a.no_fast_fit

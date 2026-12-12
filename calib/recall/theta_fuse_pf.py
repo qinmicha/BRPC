@@ -62,9 +62,16 @@ SQRT2PI = math.sqrt(2.0 * math.pi)
 
 
 def norm_w(lw: np.ndarray) -> np.ndarray:
-    """Normalised weights from log weights."""
-    w = np.exp(lw - lw.max())
+    """Normalised weights from log weights; all -inf (every particle impossible) gives equal weights instead of nan
+    (finite inputs: the same arithmetic as before)."""
+    m = lw.max()
+    if m == -np.inf:
+        return np.full(len(lw), 1.0 / len(lw))
+    w = np.exp(lw - m)
     return w / w.sum()
+
+
+_U_MAX = np.nextafter(1.0, 0.0)     # largest float below 1: a systematic position never reaches 1 by rounding
 
 
 def ess(w: np.ndarray) -> float:
@@ -76,7 +83,7 @@ def systematic(w: np.ndarray, M: int, u0: float) -> np.ndarray:
     drawn (side="right")."""
     c = np.cumsum(w)
     c = c / c[-1]
-    u = (u0 + np.arange(M)) / M
+    u = np.minimum((u0 + np.arange(M)) / M, _U_MAX)    # (u0 + M - 1) / M can round to 1 when u0 is close to 1
     return np.minimum(np.searchsorted(c, u, side="right"), len(w) - 1)
 
 
@@ -224,14 +231,24 @@ def systematic_pos(w: np.ndarray, v: np.ndarray) -> np.ndarray:
     with zero weight is never drawn)."""
     c = np.cumsum(w)
     c = c / c[-1]
-    return np.minimum(np.searchsorted(c, v, side="right"), len(w) - 1)
+    return np.minimum(np.searchsorted(c, np.minimum(v, _U_MAX), side="right"), len(w) - 1)
 
 
 # ---------------------------------------------------------------------- head side (called from driver.head_step)
 def stream_id(st, pc) -> int:
     """Deterministic 32-bit number of a stream of a pass (stream configuration and seed, local learner, tau source):
     enters the seeds of the particle draws, so that the streams of one seed do not share them."""
-    return zlib.crc32(repr((getattr(st, "cfg", None), int(getattr(st, "seed", -1)), pc.local_method, pc.tau_source)).encode())
+    s = repr((getattr(st, "cfg", None), int(getattr(st, "seed", -1)), pc.local_method, pc.tau_source))
+    # opt-in additions (absent on every earlier stream, whose number is then unchanged): the controlled recurrence
+    # rate (MRConfig.recur is not in the configuration's text) and the stream's own extra key (Stream attribute
+    # sid_extra, set by the runner when a job asks for it, e.g. the settings a yx stream's configuration omits)
+    r = getattr(getattr(st, "cfg", None), "recur", None)
+    if r is not None:
+        s += f"|recur={float(r)!r}"
+    extra = getattr(st, "sid_extra", None)
+    if extra:
+        s += "|" + str(extra)
+    return zlib.crc32(s.encode())
 
 
 def fuser_key(sp, num_particles: int) -> tuple:
@@ -254,10 +271,11 @@ def _diag(h, tr, t: int, kind: str, th: np.ndarray, w: np.ndarray, pg: Optional[
     tr.pf_seconds[h.spec.name]["diag"] += time.time() - s0
 
 
-def search_build(h, tr, t: int, cks, ents, qs, cal, emu, kw, pc) -> None:
+def search_build(h, tr, t: int, cks, ents, qs, cal, emu, kw, pc, **fresh) -> None:
     """Search step with a match (inside the head's torch stream, which the borrowed discrepancy uses): the particle
     posterior after the batches tau..t, resampled to M equally weighted particles, and the recalled learner built from
-    them; sets h.learner, h.tf_p and the retrieval row's tf_err."""
+    them; sets h.learner, h.tf_p and the retrieval row's tf_err.  fresh (opt-in, HeadSpec.tf_delta = "fresh"): the
+    arguments delta, local_ck, seg of RecalledLearner.from_fused (no discrepancy borrowed); empty = the method."""
     from .learner import RecalledLearner
     sp = h.spec
     pfu = tr.pfusers[fuser_key(sp, pc.num_particles)]
@@ -268,13 +286,13 @@ def search_build(h, tr, t: int, cks, ents, qs, cal, emu, kw, pc) -> None:
     mean = float(w @ th)
     idx = systematic(w, M, rng.random())
     h.learner = RecalledLearner.from_fused(cks, [int(a) for a in ents], [float(v) for v in qs],
-                                           torch.tensor(th[idx], dtype=torch.float64), cal.cfg.pf, emu, kw)
+                                           torch.tensor(th[idx], dtype=torch.float64), cal.cfg.pf, emu, kw, **fresh)
     pg = None
     if (sp.tf_q, sp.tf_h) in tr.fusers:
         s0 = time.time()
         pg = tr.fusers[(sp.tf_q, sp.tf_h)].posterior(tr.tau, t, ents, qs, flat_only=flat, w_flat=sp.tf_wflat)
         tr.pf_seconds[sp.name]["diag"] += time.time() - s0
-    h.tf_p = dict(rep="particle", mean=mean, pg=pg, jump=None)
+    h.tf_p = dict(rep="particle", mean=mean, pg=pg, jump=None, th=th, w=w)    # th, w: the filtered posterior
     h.retrieval_rows[-1]["tf_err"] = float(abs(mean - tr.th_star[t]))
     _diag(h, tr, t, "search", th, w, pg, ess_min=d["ess_min"], prior_unique=int(np.unique(th0).size),
           prior_flat=float((src == len(ents)).mean()), jump_frac=d["jump_frac_mean"], jump_w=float("nan"),
@@ -308,7 +326,7 @@ def step_update(h, tr, t: int, pc) -> None:
     ps.theta = ps.theta[anc].clone()
     ps.logw = torch.full_like(ps.logw, -math.log(len(th)))
     L.skip_pf_once = True
-    h.tf_p = dict(rep="particle", mean=mean, pg=pg, jump=None)
+    h.tf_p = dict(rep="particle", mean=mean, pg=pg, jump=None, th=th, w=w)
 
 
 def forecast_move(h, tr, pc) -> None:
@@ -321,6 +339,7 @@ def forecast_move(h, tr, pc) -> None:
     new, jump = pfu.move(ps.theta[:, 0].detach().to(torch.float64).numpy(), h.pf_rng)
     ps.theta = torch.tensor(new, dtype=ps.theta.dtype)[:, None]
     L.theta_post_mean = float(h.tf_p["mean"])
+    L.th_dist = (h.tf_p["th"], h.tf_p["w"])     # the filtered posterior, for the opt-in theta interval
     h.tf_p["jump"] = jump
 
 

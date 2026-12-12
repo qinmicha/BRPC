@@ -50,7 +50,9 @@ class Fingerprinter:
     def ysim(x, th):
         return np.sin(5.0 * np.outer(th, x)) + 5.0 * x[None, :]
 
-    def mean(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    def fit(self, x: np.ndarray, y: np.ndarray):
+        """The fit behind the mean curve: weights w on the theta grid TH and the discrepancy means m [n_theta,
+        n_support] on the support Z (one row per grid theta)."""
         c = self.cfg
         nv = c.sigma ** 2
         Ys = self.ysim(x, self.TH)
@@ -63,13 +65,37 @@ class Fingerprinter:
         Cinv = self.KZZinv + c.eta_delta * G.T @ cho_solve(Rc, G)
         C = np.linalg.inv(0.5 * (Cinv + Cinv.T))
         m = (C @ (c.eta_delta * G.T @ cho_solve(Rc, (y[None, :] - Ys).T))).T
+        return w, m
+
+    def mean(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        w, m = self.fit(x, y)
         return w @ (self.YSg + m @ self.Gg.T)
+
+    def design(self, x: np.ndarray):
+        """(YS, G) at the inputs x: the mean curve of a fit (w, m) at x is  w @ YS + (w @ m) @ G
+        (= sum_k w_k [y_sim(x, TH_k) + k(x, Z) K_ZZ^{-1} m_k], the expression mean() evaluates on GRID)."""
+        x = np.asarray(x, float).reshape(-1)
+        return self.ysim(x, self.TH), cho_solve(self.KZZc, self.k(self.Z, x))
 
 
 def fingerprints(batches, cfg: FPConfig = FPConfig()) -> np.ndarray:
     """Mean curves mu_hat_b of all batches on GRID, shape [T, J]."""
     fp = Fingerprinter(cfg)
     return np.array([fp.mean(b["x"], b["y"]) for b in batches])
+
+
+def fingerprints_and_states(batches, cfg: FPConfig = FPConfig()):
+    """Opt-in (HeadSpec.dist = "obs"): the mean curves of fingerprints() (the same numbers) and, per batch, the
+    state that evaluates its mean curve at any input: W [T, n_theta] (= w) and MB [T, n_support] (= w @ m).
+    Returns (mu, Fingerprinter, W, MB)."""
+    fp = Fingerprinter(cfg)
+    mu, W, MB = [], [], []
+    for b in batches:
+        w, m = fp.fit(b["x"], b["y"])
+        mu.append(w @ (fp.YSg + m @ fp.Gg.T))
+        W.append(w)
+        MB.append(w @ m)
+    return np.array(mu), fp, np.array(W), np.array(MB)
 
 
 def pair_sqdist(mu: np.ndarray, i: np.ndarray, j: np.ndarray) -> np.ndarray:
