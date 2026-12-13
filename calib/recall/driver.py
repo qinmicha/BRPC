@@ -39,6 +39,14 @@ Opt-in option of the particle side experiment (default: every head unchanged):
                 tf_M = number of particles (0 = num_particles), tf_pseed = replicate index of its random draws.  The
                 grid fuser of the same (q, h) is kept in the pass and gives the grid posterior of the same batches and
                 decisions for the diagnostics rows (meta "pfdiag", written by the runner to pfdiag/<job>.csv.gz).
+
+Opt-in option of version v4.2 full (default None: every head unchanged):
+  tf_kappa      the coverage gate of a particle fused head's own theta likelihood, set per head: the head reads a
+                particle fuser tempered with kappa = tf_kappa (theta_fuse_pf; one fuser per kappa value, with the random
+                stream of the fuser without kappa), so that heads with different gate settings run in one pass on one
+                stream with one local learner.  Nothing else in the pass reads it (HeadSpec.tf_kappa).  A local learner
+                with the tempered gate (method suffix -Gk<K>, calib/recall/local.py) takes such heads only
+                (validate_v42f_local).
 """
 from __future__ import annotations
 
@@ -191,6 +199,15 @@ class HeadSpec:
                                 # a step has more than n candidates, the discrepancy from a uniform random subset of n of them
                                 # (without replacement, a generator of the head's own: Head.sub_rng), equal weights 1 / n; the
                                 # theta prior keeps every candidate
+    # ---- v4.2 full: the coverage gate set per head (opt-in; None leaves every head unchanged; validate_v42f)
+    tf_kappa: Optional[float] = None    # particle fused heads (th_fuse "hist" / "flat", tf_rep "particle"): None = the pass
+                                # decides, as before (the binary gate when the local method has the suffix "-Gate", else no
+                                # gate); a number >= 0 or inf = the head's theta likelihood is tempered,
+                                #   batch t enters theta with L_t^alpha_t,  alpha_t = (q_t / 4) ** tf_kappa,
+                                #   q_t = the number of quarters of [0, 1] the batch's inputs reach (theta_fuse_pf.quarters),
+                                # 0 = no gate, inf = the binary gate, whatever the pass's gate.  The head reads its own particle
+                                # fuser with kappa = tf_kappa (theta_fuse_pf.fuser_key; same seed as the fuser without kappa);
+                                # the local learner, the search, the archive and every other head are unchanged
 
 
 def window_offsets(window: str, n: int, m: int) -> List[int]:
@@ -239,7 +256,8 @@ def retrieval_key(sp: HeadSpec) -> tuple:
         (("tf_rep", sp.tf_rep, sp.tf_M, sp.tf_pseed) if sp.th_fuse != "none" and sp.tf_rep != "grid" else ()) + \
         (("p1", sp.dist, sp.qw, sp.tf_delta, sp.tf_on) if (sp.dist, sp.qw, sp.tf_delta, sp.tf_on) != P1_DEFAULTS else ()) + \
         (("v4o", sp.ret_theta, sp.ret_delta, sp.ret_sel, bool(sp.oracle), sp.tf_prior) if not src_default(sp) else ()) + \
-        (("v41a", sp.ret_on, int(sp.dl_cap)) if (sp.ret_on, int(sp.dl_cap)) != V41A_DEFAULTS else ())
+        (("v41a", sp.ret_on, int(sp.dl_cap)) if (sp.ret_on, int(sp.dl_cap)) != V41A_DEFAULTS else ()) + \
+        (("v42f", float(sp.tf_kappa)) if sp.tf_kappa is not None else ())
 
 
 P1_DEFAULTS = ("grid", "softmax", "borrow", "match")     # HeadSpec (dist, qw, tf_delta, tf_on) of every earlier head
@@ -332,6 +350,33 @@ def validate_p1(sp: HeadSpec) -> None:
         if sp.disabled or is_dependent(sp) or sp.vague != "none" or sp.widen != 1.0 or sp.mix not in ("M0", "M1") \
                 or (sp.mix == "M1" and sp.pi_start != "half") or (sp.dist, sp.qw) != ("grid", "softmax"):
             raise ValueError(f"head {sp.name!r}: tf_on='always' is an R1 head without search options, M0 or M1 with pi_start='half'")
+
+
+def validate_v42f(sp: HeadSpec) -> None:
+    """v4.2 full: HeadSpec.tf_kappa is None, or a number >= 0 or inf (an int or float; not a bool, a string or nan) on a
+    particle fused head (th_fuse 'hist' or 'flat', tf_rep 'particle') without a control learner or continued recall."""
+    k = sp.tf_kappa
+    if k is None:
+        return
+    if isinstance(k, (bool, np.bool_)) or not isinstance(k, (int, float, np.integer, np.floating)) or math.isnan(float(k)) \
+            or float(k) < 0.0:
+        raise ValueError(f"head {sp.name!r}: tf_kappa={k!r} (None, or a number >= 0 or inf)")
+    if sp.th_fuse not in ("hist", "flat") or sp.tf_rep != "particle":
+        raise ValueError(f"head {sp.name!r}: tf_kappa is an option of the particle fused heads (th_fuse 'hist' or 'flat', "
+                         f"tf_rep 'particle')")
+    if is_dependent(sp):
+        raise ValueError(f"head {sp.name!r}: tf_kappa is defined for R1 heads without a control learner")
+
+
+def validate_v42f_local(heads_spec: Sequence[HeadSpec]) -> None:
+    """v4.2 full: a pass whose local learner has the tempered gate (method suffix -Gk<K>, PFConfig.theta_gate_kappa) takes
+    particle fused heads with tf_kappa (R1, no control learner) only: the pass-level gate that every other head reads (the
+    fusers of the heads without tf_kappa, a recalled learner's own particle filter, the control learner) is defined for
+    the binary gate or none."""
+    for sp in heads_spec:
+        if sp.tf_kappa is None or sp.th_fuse not in ("hist", "flat") or sp.tf_rep != "particle" or is_dependent(sp):
+            raise ValueError(f"head {sp.name!r}: a pass whose local learner has the tempered gate takes particle fused "
+                             f"heads with tf_kappa only")
 
 
 class ObsDist:
@@ -610,9 +655,13 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
     for sp in heads_spec:
         validate_p1(sp)
         validate_v4o(sp)
+        validate_v42f(sp)
+    if getattr(cfg.pf, "theta_gate_kappa", None) is not None:      # v4.2 full: the local learner's tempered gate (opt-in)
+        validate_v42f_local(heads_spec)
     t0 = time.time()
     tr = Tracker(st)
     tr.oracle = None
+    tr.gate = getattr(cfg.pf, "theta_gate_x", None) is not None     # the gate of the pass's grid fusers (read by theta_fuse_pf)
     if pc.oracle_diag or any(is_oracle_spec(sp) for sp in heads_spec):
         # opt-in (v4o): the true per-batch theta* and discrepancy, read by the diagnostic oracle heads (decisions) and by
         # the evaluation-only columns of PassConfig.oracle_diag; built only then
@@ -642,7 +691,9 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
                 tr.fusers[(sp.tf_q, sp.tf_h)] = ThetaFuser(pc.sigma_eps, q=sp.tf_q, hazard=sp.tf_h,
                                                            gate=getattr(cfg.pf, "theta_gate_x", None) is not None)
     # opt-in (HeadSpec.tf_rep = "particle"): one particle fuser per (q, h, particle count, replicate) on a random stream
-    # of its own; the grid fuser of the same (q, h) above also exists then and serves the diagnostics
+    # of its own; the grid fuser of the same (q, h) above also exists then and serves the diagnostics.  v4.2 full
+    # (HeadSpec.tf_kappa set): one more fuser per kappa value, tempered with it (no binary gate), with the seed of the fuser
+    # without kappa (the kappa is not part of the seed: fusers of different kappa share their random numbers)
     tr.pfusers, tr.pfdiag, tr.pf_seconds = {}, [], {}
     for sp in tf_specs:
         if sp.tf_rep == "grid":
@@ -652,10 +703,11 @@ def _run_pass(st: Stream, pc: PassConfig, heads_spec: Sequence[HeadSpec], seed: 
         from .theta_fuse_pf import TAG, ParticleThetaFuser, fuser_key, stream_id
         key = fuser_key(sp, pc.num_particles)
         if key not in tr.pfusers:
+            kap = {} if sp.tf_kappa is None else dict(kappa=float(sp.tf_kappa))      # v4.2 full (opt-in)
             tr.pfusers[key] = ParticleThetaFuser(pc.sigma_eps, q=sp.tf_q, hazard=sp.tf_h, M=key[2],
-                                                 gate=getattr(cfg.pf, "theta_gate_x", None) is not None,
+                                                 gate=getattr(cfg.pf, "theta_gate_x", None) is not None and not kap,
                                                  seed=(int(seed), TAG, 1, stream_id(st, pc), int(round(sp.tf_q * 1e6)),
-                                                       int(round(sp.tf_h * 1e6)), key[2], key[3]))
+                                                       int(round(sp.tf_h * 1e6)), key[2], key[3]), **kap)
         tr.pf_seconds[sp.name] = dict(diag=0.0)
     if tr.pfusers:
         tr.pf_seconds["_smooth_diag"] = dict(diag=0.0)

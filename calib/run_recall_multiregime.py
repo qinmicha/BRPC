@@ -36,6 +36,15 @@ simulation's true regime quantities, calib/recall/oracle.py; docs/notes/recall_v
     python -m calib.recall.summarize_v4o --cells S6=figs/recall/s02/v4o/S6 S=figs/recall/s02/v4o/S \
         H=figs/recall/s02/v4o/H Hn=figs/recall/s02/v4o/Hn --out figs/recall/s02/v4o/summary
 
+Version v4.2 full (the coverage gate set per head, HeadSpec.tf_kappa: the heads under no gate, kappa = 4 and the binary
+gate in one pass on one stream; six cells: local learner without the gate (H, P), with the binary gate (Hg, Pg) and with
+the tempered gate kappa = 4 (Hk, Pk); P: every batch partial; workdoc section "v4.2 full"):
+
+    python -m calib.run_recall_multiregime --profile p42H --workers 6         # then p42Hg, p42Hk, p42P, p42Pg, p42Pk
+    python -m calib.recall.summarize_v42 --cells H=figs/recall/s02/v4.2/full/H Hg=figs/recall/s02/v4.2/full/Hg \
+        Hk=figs/recall/s02/v4.2/full/Hk P=figs/recall/s02/v4.2/full/P Pg=figs/recall/s02/v4.2/full/Pg \
+        Pk=figs/recall/s02/v4.2/full/Pk --out figs/recall/s02/v4.2/full/summary
+
 Each job = one stream (seed, phase mode, design) x one local learner (repository method) x
 one tau source, with a list of SR heads sharing that local learner and its archive.
 Raw per-forecast rows go to figs/recall/<profile>/raw/<job>.csv.gz, retrieval diagnostics
@@ -177,6 +186,8 @@ def heads_for(profile: str, tau_src: str, tuned: Dict, local: str = ""):
         return heads_v4o(profile, base, tuned, local)
     if profile in P41A_PROFILES:                     # version v4.1a
         return heads_v41a(profile, base, tuned, local)
+    if profile in P42_PROFILES:                      # version v4.2 full
+        return heads_v42(profile, base, tuned, local)
     if profile == "p2t":
         # theta pilot: strict threshold; borrow both (the method so far), delta only (theta = local particle filter),
         # fused theta with history (":tf") and its control with a flat prior (":tfflat"); hard decision and M1
@@ -604,6 +615,83 @@ def heads_v41a(profile: str, base: str, tuned: Dict, local: str):
 # ---------------------------------------------------------------------------------------------------- end of v4.1a block
 
 
+# ---------------------------------------------------------------------------------------------------- version v4.2 full
+# Version v4.2 full (docs/notes/recall_versions.md, workdoc section "v4.2 full"): the coverage gate of the particle fused
+# head's theta likelihood set per head (HeadSpec.tf_kappa), so that the reference and its controls run under the gate
+# settings no gate (kappa = 0), tempered (kappa = 4) and binary gate (kappa = inf) in one pass on the same stream, with
+# one local learner and common random numbers: the change points, the archive and the borrowed discrepancy are common to
+# every gate setting of a job.  The gate of the local learner is that of the cell: profiles p42<cell>, cell = design
+# (H: design H; P: design H with every batch partial, MRConfig.partial_share = 1, job field and key suffix "_ps1") +
+# local gate ("": none; "g": the binary gate, method suffix -Gate, as p41aH; "k": the tempered gate with kappa =
+# P42_LOCAL_KAPPA, method suffix -Gk4, calib/recall/local.py).  The method under gate setting K is head <type>@K in the
+# cell whose local learner has the same gate (summarize_v42, method level).  Design S6 is left out: its
+# batches always reach the four quarters of [0, 1] (6 stratified inputs), so alpha_t = 1 for every batch and every kappa
+# gives the same numbers (checked in test_recall_v42f).  Jobs: seeds P42_SEEDS unless --seeds, phases reset and random,
+# tau sources oracle, wcusum and bocpd, intervals, theta_ci and seg_diag (no oracle_diag: the tables read no oracle
+# column), version "v4.2 full".  Default output folder figs/recall/s02/v4.2/full/<cell>, default tuned file
+# figs/recall/s02/v4.1/tuned_v41a.json (no new tuned value; the kappa values are fixed a priori, those of the v4.2
+# screen).
+P42_LOCAL_KAPPA = 4.0                   # the tempered gate of the local learner in the cells Hk and Pk: suffix -Gk4
+P42_CELLS = {"H": (None, ""), "Hg": (None, GATE), "Hk": (None, "-Gk4"),     # cell -> (MRConfig.partial_share of its
+             "P": (1.0, ""), "Pg": (1.0, GATE), "Pk": (1.0, "-Gk4")}        # design H streams, local method suffix)
+P42_PROFILES = {"p42" + c: c for c in P42_CELLS}
+P42_OUT = "figs/recall/s02/v4.2/full"
+P42_TUNED = P41A_TUNED
+P42_SEEDS = (10, 11, 12)
+P42_VERSION = "v4.2 full"
+P42_GATES = (0.0, 4.0, float("inf"))    # gate settings of every head type: no gate, tempered (kappa = 4), binary gate
+P42_REF_KAPPAS = (2.0, 8.0)             # further kappa values of the reference (and its M1 twin) alone
+
+
+def heads_v42(profile: str, base: str, tuned: Dict, local: str):
+    """Heads of a v4.2 full job.  For each gate setting g in P42_GATES (name suffix theta_fuse_pf.kappa_tag(g): k0, k4,
+    kinf): the improved local :tfploc:<g>, the flat-prior head :e0.45:tfpflat:<g>, the reference :e0.45:tfp:<g> with its
+    M1 twin :e0.45:tfp:<g>:M1, and the all-history control :e0.45:tfp:hall:<g> (theta prior from all candidates,
+    discrepancy from the response set; the cheapest all-history control of p41a), each with the spec of the p41a head of
+    its type and tf_kappa = g; then the reference and its M1 twin at the kappa values P42_REF_KAPPAS.  Random positions:
+    those of the p41a heads (:tfploc 84, :tfpflat 62, ref 60 / 61, hall 60), the same for every kappa: the heads of one
+    type differ only in their theta likelihood and draw the same random numbers (each head has its own generator objects,
+    driver.Head), and each head's fuser has the seed of the fuser without kappa.  The local learner (method name local)
+    must have the gate of the cell (P42_CELLS); the head names carry it after the tau source's base name (-Gate, -Gk4),
+    as in heads_v41a."""
+    from calib.recall.driver import HeadSpec
+    from calib.recall.theta_fuse_pf import kappa_tag
+    from calib.recall.local import split_tgate, tgate_suffix
+    want = P42_CELLS[P42_PROFILES[profile]][1]
+    lk = split_tgate(local)[1]
+    got = GATE if local.endswith(GATE) else (tgate_suffix(lk) if lk is not None else "")
+    if got != want:
+        raise ValueError(f"{profile}: the local learner's gate is that of the cell (method suffix {want or 'none'!r}); "
+                         f"got {local!r}")
+    base = base + want                  # the head names carry the local learner's gate, as in heads_v41a
+    mk = dict(mix="M1", alpha=tuned.get("alpha", 0.05), pi_start=tuned.get("pi_start", "half"))
+    alt = [a for a in tuned.get("alt", []) if a["name"] == "e0.45"][0]
+    ks = dict(eps=alt["eps"], beta=alt["beta"], m=alt["m"])
+    tf = tuned["tf"]
+    tk = dict(tf_q=float(tf["q"]), tf_h=float(tf["h"]), tf_wflat=float(tf["wflat"]), tf_fc=str(tf.get("fc", "post")))
+    if tk["tf_fc"] != "pred":
+        raise ValueError("v4.2 full profiles: tuned['tf']['fc'] must be 'pred'")
+    pf = tf.get("particle") if isinstance(tf.get("particle"), dict) else {}
+    kp = dict(tk, tf_rep="particle", tf_M=int(pf.get("M", 0)))
+    r0 = int(pf.get("rng_index", 60))
+    ref = f"{base}:e0.45:tfp"
+    hk = dict(th_fuse="hist", **kp, **ks)
+    H = []
+    for k in P42_GATES:
+        g, tag = dict(tf_kappa=float(k)), kappa_tag(k)
+        H.append(HeadSpec(f"{base}:tfploc:{tag}", rng_index=84, th_fuse="flat", tf_delta="fresh", tf_on="always", **kp, **ks, **g))
+        H.append(HeadSpec(f"{base}:e0.45:tfpflat:{tag}", rng_index=r0 + 2, th_fuse="flat", **kp, **ks, **g))
+        H.append(HeadSpec(f"{ref}:{tag}", rng_index=r0, **hk, **g))
+        H.append(HeadSpec(f"{ref}:{tag}:M1", rng_index=r0 + 1, **hk, **mk, **g))
+        H.append(HeadSpec(f"{ref}:hall:{tag}", rng_index=r0, ret_theta="all", **hk, **g))
+    for k in P42_REF_KAPPAS:
+        g, tag = dict(tf_kappa=float(k)), kappa_tag(k)
+        H.append(HeadSpec(f"{ref}:{tag}", rng_index=r0, **hk, **g))
+        H.append(HeadSpec(f"{ref}:{tag}:M1", rng_index=r0 + 1, **hk, **mk, **g))
+    return H
+# ---------------------------------------------------------------------------------------------------- end of v4.2 full block
+
+
 def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
     jobs = []
     def add(seed, phase, design, sig, tau_src, local, heads, delay=0, rho_s=0.25, K=10, nseg=80, **extra):
@@ -729,6 +817,19 @@ def build_jobs(profile: str, tuned: Dict, seeds_override=None) -> List[Dict]:
             for phase in ("reset", "random"):
                 for ts in ("oracle", "wcusum", "bocpd"):
                     add(seed, phase, design, sig, ts, PS_LOCAL[ts] + g, True, intervals=True, **ex)
+    elif profile in P42_PROFILES:
+        # version v4.2 full: design H streams (cells P*: every batch partial, MRConfig.partial_share = 1), the local
+        # learner with the cell's gate (none, -Gate or -Gk4), version "v4.2 full"; no oracle_diag (the tables read no
+        # oracle column)
+        ps, lsfx = P42_CELLS[P42_PROFILES[profile]]
+        sig = tuned.get("sigma_eps", 0.05)
+        ex = dict(version=P42_VERSION, theta_ci=True, seg_diag=True)
+        if ps is not None:
+            ex["partial_share"] = float(ps)
+        for seed in (seeds_override or P42_SEEDS):
+            for phase in ("reset", "random"):
+                for ts in ("oracle", "wcusum", "bocpd"):
+                    add(seed, phase, "H", sig, ts, PS_LOCAL[ts] + lsfx, True, intervals=True, **ex)
     elif profile == "p2t":
         # theta pilot: full coverage with batch size 20 and 6 (design S), mixed coverage (design H) without and
         # with the gate; 5 test seeds
@@ -832,6 +933,8 @@ def job_key(j: Dict) -> str:
         drift += f"_bs{j['sbs']}"
     if j.get("recur") is not None:                                # controlled recurrence (v4 profiles)
         drift += f"_rec{j['recur']:g}"
+    if j.get("partial_share") is not None:                        # share of partial batches (v4.2 full profile p42P)
+        drift += f"_ps{j['partial_share']:g}"
     if j.get("env") == "sudden_cyc":
         drift += f"_suddencyc{j['cycles']}_bs{j['bs']}_L{j['L']}_mag{j['mag']:g}"
     if j.get("env") == "sudden":
@@ -923,6 +1026,7 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
                                                    n_segments=j["n_segments"], drift=float(j.get("drift", 0.0)),
                                                    **({"batch_size": int(j["sbs"])} if j.get("sbs") else {}),
                                                    **({"recur": float(j["recur"])} if j.get("recur") is not None else {}),
+                                                   **({"partial_share": float(j["partial_share"])} if j.get("partial_share") is not None else {}),
                                                    lam=float(j["lam"]) if j.get("lam") is not None else 1.0))
             tau_src = j["tau_source"] if j["delay"] == 0 else f"delayed{j['delay']}"
             pc = PassConfig(local_method=j["local"], sigma_eps=j["sigma_eps"], tau_source=tau_src, delay=j["delay"],
@@ -944,6 +1048,8 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
             fac["lam"] = j["lam"]
         if j.get("recur") is not None:
             fac["recur"] = j["recur"]
+        if j.get("partial_share") is not None:
+            fac["partial_share"] = j["partial_share"]
         if j.get("version"):
             fac["version"] = j["version"]
         pfdiag = meta.pop("pfdiag", None)          # particle heads only (opt-in): diagnostics rows, a file of their own
@@ -995,6 +1101,8 @@ _LATER_HEAD_FIELDS = [dict(cont="R1", spawn="label", k_e=3, ctrl="none"),      #
 # version v4.1a: its HeadSpec fields with their defaults (left out of a job signature while both have them, so the
 # finished folders of every earlier profile stay finished)
 _LATER_HEAD_FIELDS.append(dict(ret_on="match", dl_cap=0))
+# version v4.2 full: the per-head gate (left out of a job signature while it is None)
+_LATER_HEAD_FIELDS.append(dict(tf_kappa=None))
 
 
 def _head_sig(h) -> Dict:
@@ -1058,11 +1166,15 @@ def main(argv=None):
         a.tuned = P4O_TUNED                       # v4o profiles: the v4o tuned file unless another is given
     if a.profile in P41A_PROFILES and not a.tuned:
         a.tuned = P41A_TUNED                      # v4.1a profiles: the v4.1a tuned file unless another is given
+    if a.profile in P42_PROFILES and not a.tuned:
+        a.tuned = P42_TUNED                       # v4.2 full profiles: the v4.1a tuned file unless another is given
     tuned = json.loads(Path(a.tuned).read_text()) if a.tuned else {}
     out_dir = a.out_dir or (f"{P4_OUT}/{P4_PROFILES[a.profile]}" if a.profile in P4_PROFILES else
                             f"{P4O_OUT}/{P4O_PROFILES[a.profile]}" if a.profile in P4O_PROFILES else f"figs/recall/{a.profile}")
     if a.profile in P41A_PROFILES and not a.out_dir:
         out_dir = f"{P41A_OUT}/{P41A_PROFILES[a.profile]}"     # v4.1a profiles: default folder
+    if a.profile in P42_PROFILES and not a.out_dir:
+        out_dir = f"{P42_OUT}/{P42_PROFILES[a.profile]}"       # v4.2 full profiles: default folder
     jobs = build_jobs(a.profile, tuned, a.seeds)
     for j in jobs:
         j["fast_fit"] = not a.no_fast_fit

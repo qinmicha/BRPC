@@ -58,7 +58,18 @@ exactly as a gated batch (log L_t = 0); every other batch as (x, y, s_t^2) as wi
 enters reads ``loglik``: the forward filter of ``close_segment`` and hence its FFBSm smoother (which reweights the
 filter particles through the transition only), ``filter_from``, and on the head side ``search_build`` / ``step_update``;
 the move (transition T) reads no likelihood.  So kappa = 0 reproduces gate=False and kappa = inf reproduces gate=True
-bit for bit (same data, histories, smoothed laws and filters).  The driver does not expose kappa (no head uses it).
+bit for bit (same data, histories, smoothed laws and filters).  The driver did not expose kappa before v4.2 full (below).
+
+Version "v4.2 full" (opt-in, ``HeadSpec.tf_kappa``; default None = the fuser keyed and built as above): the gate set
+per head.  A particle fused head with tf_kappa = K reads its own fuser, ParticleThetaFuser(kappa=K, gate=False), keyed
+(q, h, M, tf_pseed, K) (``fuser_key``; the key without K for every other head), with the seed of the fuser without K
+(the driver leaves K out of the seed), so the fusers of one pass that differ only in K draw the same random numbers
+(close_segment draws M + (e - s)(1 + 3 M) uniforms for a segment s..e whatever the weights).  Everything the head
+computes from the likelihood (its history prior, the search-step filter, the reweighting after the search) is then the
+tempered one; its random streams (pf_rng and torch, seeded by its position) are those of a head without K on the same
+position.  The grid fuser of the pass (diagnostics only: pfdiag mean_g, sd_g, w1) holds the pass's gate; a head or
+history row is compared with it only when its K gives the same likelihood (``grid_matches``: K = 0 without the gate,
+K = inf with it), else those columns are empty; history rows of a fuser with K carry it in the column kappa.
 """
 from __future__ import annotations
 
@@ -340,7 +351,32 @@ def stream_id(st, pc) -> int:
 
 
 def fuser_key(sp, num_particles: int) -> tuple:
-    return (sp.tf_q, sp.tf_h, int(num_particles if sp.tf_M <= 0 else sp.tf_M), int(sp.tf_pseed))
+    key = (sp.tf_q, sp.tf_h, int(num_particles if sp.tf_M <= 0 else sp.tf_M), int(sp.tf_pseed))
+    kap = getattr(sp, "tf_kappa", None)
+    return key if kap is None else key + (float(kap),)      # v4.2 full (opt-in): one fuser per tempering exponent
+
+
+def grid_matches(kappa, tr) -> bool:
+    """v4.2 full: whether the pass's grid fuser of the same (q, h) (gated when the pass is, tr.gate) has the likelihood of
+    a particle fuser with tempering exponent kappa: always for kappa None (the fuser follows the pass's gate), for 0 in
+    a pass without the gate and inf in a pass with it, never otherwise (no grid counterpart: no grid diagnostics)."""
+    if kappa is None:
+        return True
+    g = getattr(tr, "gate", None)
+    if g is None:
+        return False
+    k = float(kappa)
+    return (k == 0.0 and not g) or (math.isinf(k) and bool(g))
+
+
+def kappa_tag(kappa) -> str:
+    """v4.2 full: the exact text of a tempering exponent in head names and table labels: "k" + the %g form when it
+    reads back as the same number (k0, k2, k4, k0.5), else repr (k1.000001); kinf for inf."""
+    k = float(kappa)
+    if math.isinf(k):
+        return "kinf"
+    s = f"{k:g}"
+    return "k" + (s if float(s) == k else repr(k))
 
 
 def _diag(h, tr, t: int, kind: str, th: np.ndarray, w: np.ndarray, pg: Optional[np.ndarray], **kw) -> None:
@@ -406,7 +442,7 @@ def search_build(h, tr, t: int, cks, ents, qs, cal, emu, kw, pc, dsel=None, **fr
     h.learner = RecalledLearner.from_fused(cks, [int(a) for a in de], [float(v) for v in dq],
                                            torch.tensor(th[idx], dtype=torch.float64), cal.cfg.pf, emu, kw, **fresh)
     pg = None
-    if (sp.tf_q, sp.tf_h) in tr.fusers:
+    if (sp.tf_q, sp.tf_h) in tr.fusers and grid_matches(getattr(sp, "tf_kappa", None), tr):
         s0 = time.time()
         fu = tr.fusers[(sp.tf_q, sp.tf_h)]
         if wend:
@@ -471,13 +507,16 @@ def smooth_diag(tr, key: tuple, s: int, e: int) -> None:
     """Rows of the history diagnostics: for every batch of the completed segment s..e, the particle smoothed marginal
     (ESS of its weights) against the grid one (ThetaFuser.smo) of the same (q, h)."""
     pfu = tr.pfusers[key]
-    fu = tr.fusers.get((key[0], key[1]))
+    kap = key[4] if len(key) > 4 else None          # v4.2 full: the fuser's tempering exponent (None: the pass's gate)
+    fu = tr.fusers.get((key[0], key[1])) if grid_matches(kap, tr) else None
     t0 = time.time()
     for b in range(s, e + 1):
         th, w = pfu.smo[b]
         m, sd = moments(th, w)
         row = dict(head="", kind="smooth", t=b, tau=s, n=b - s + 1, seg_end=e, pseed=key[3], ess=ess(w), mean_p=m, sd_p=sd,
                    theta_star=float(tr.th_star[b]))
+        if kap is not None:
+            row["kappa"] = kap
         if fu is not None and b in fu.smo:
             mg, sg = moments(fu.grid, fu.smo[b])
             row.update(mean_g=mg, sd_g=sg, w1=w1(th, w, fu.grid, fu.smo[b]))

@@ -12,9 +12,18 @@ reflected back into it.  Names without the suffix are built exactly as before.
 Opt-in variant (2026-12-08): the suffix ``-Gate`` (for example ``PS-Oracle-BRPC-F-Gate``) is the same method with
 ``PFConfig.theta_gate_x = (0, 1)``: a batch whose inputs do not reach all four quarters of [0, 1] does not reweight
 (or move) the theta particles; it still enters the discrepancy and the run-length evidence.
+
+Opt-in variant (v4.2 full): the suffix ``-Gk<K>`` (for example ``PS-Oracle-BRPC-F-Gk4``; K a number >= 0 or inf,
+written as ``tgate_suffix`` writes it) is the same method with the tempered gate, ``PFConfig.theta_gate_x = (0, 1)``
+and ``PFConfig.theta_gate_kappa = K``: the theta log-likelihood of a batch whose inputs reach q of the four quarters
+of [0, 1] is multiplied by alpha = (q / 4) ** K (calib/pf.py); everything else as with ``-Gate``.  K = inf gives the
+``-Gate`` learner and K = 0 the learner without suffix, bit for bit; the names (and so the stream numbers of the
+particle draws, theta_fuse_pf.stream_id) of every earlier method are unchanged.  Not combined with ``-Gate``.
 """
 from __future__ import annotations
 
+import math
+import re
 from typing import Dict, Optional, Sequence
 
 import torch
@@ -50,6 +59,30 @@ def split_variant(name: str) -> tuple:
     return (name[: -len(REFL)], True) if name.endswith(REFL) else (name, False)
 
 
+TGATE = "-Gk"                  # v4.2 full: method-name suffix -Gk<K> of the variant with the tempered theta step
+_TGATE_K = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?|inf")      # K as tgate_suffix writes it
+
+
+def tgate_suffix(kappa) -> str:
+    """v4.2 full: the method-name suffix of the tempered gate with exponent kappa (-Gk4, -Gk0.5, -Gkinf; a number that
+    %g does not write exactly is refused)."""
+    k = float(kappa)
+    if math.isnan(k) or k < 0:
+        raise ValueError(f"tempered gate: kappa={kappa!r} (a number >= 0 or inf)")
+    s = "inf" if math.isinf(k) else f"{k:g}"
+    if not _TGATE_K.fullmatch(s) or float(s) != k:
+        raise ValueError(f"tempered gate: kappa={kappa!r} has no exact suffix")
+    return TGATE + s
+
+
+def split_tgate(name: str) -> tuple:
+    """v4.2 full: (method name without the suffix -Gk<K>, K) for a name ending in it, else (name, None)."""
+    i = name.rfind(TGATE)
+    if i < 0 or not _TGATE_K.fullmatch(name[i + len(TGATE):]):
+        return name, None
+    return name[:i], float(name[i + len(TGATE):])
+
+
 def split_gate(name: str) -> tuple:
     """(method name without the suffix, gated variant?)"""
     return (name[: -len(GATE)], True) if name.endswith(GATE) else (name, False)
@@ -79,7 +112,11 @@ class OracleSegmentController(SingleSegmentController):
 
 
 def method_meta(name: str, num_particles: int = 1024) -> dict:
+    full = name
+    name, tkap = split_tgate(name)          # v4.2 full (opt-in): (name, None) for every earlier method
     name, gate = split_gate(name)
+    if tkap is not None and gate:
+        raise ValueError(f"{full}: the suffixes {GATE} and {TGATE}<K> are not combined")
     name, refl = split_variant(name)
     ctrl, ps = BASELINES[name]
     base = _base_bocpd_meta(num_particles=num_particles, delta_bpc_lambda=1.0)
@@ -93,6 +130,9 @@ def method_meta(name: str, num_particles: int = 1024) -> dict:
         meta["pf_theta_reflect_bounds"] = THETA_RANGE
     if gate:
         meta["pf_theta_gate_x"] = X_RANGE
+    if tkap is not None:                    # v4.2 full: the tempered gate (absent for every earlier method)
+        meta["pf_theta_gate_x"] = X_RANGE
+        meta["pf_theta_gate_kappa"] = tkap
     return meta
 
 
@@ -132,6 +172,8 @@ def build_cfg(meta: dict, sigma_eps: float) -> CalibrationConfig:
     if meta.get("pf_theta_gate_x") is not None:              # opt-in; absent for every earlier method
         lo, hi = meta["pf_theta_gate_x"]
         cfg.pf.theta_gate_x = (float(lo), float(hi))
+    if meta.get("pf_theta_gate_kappa") is not None:          # opt-in (v4.2 full); absent for every earlier method
+        cfg.pf.theta_gate_kappa = float(meta["pf_theta_gate_kappa"])
     cfg.model.sigma_eps = float(sigma_eps)
     cfg.model.use_discrepancy = meta.get("use_discrepancy", False)
     cfg.model.bocpd_use_discrepancy = meta.get("bocpd_use_discrepancy", cfg.model.use_discrepancy)

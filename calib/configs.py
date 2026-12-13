@@ -51,6 +51,12 @@ class PFConfig:
     # inputs (first coordinate) do not reach all four quarters of [lo, hi]; the evidence of the batch is still
     # returned and the discrepancy is still updated by the caller.  None (default): every batch reweights, as before.
     theta_gate_x: Optional[Tuple[float, float]] = None
+    # Opt-in (v4.2 full; needs theta_gate_x = (lo, hi), else step_batch stops): the tempered gate.  The theta log-likelihood of a batch
+    # whose inputs reach q of the four quarters of [lo, hi] enters the weights multiplied by alpha = (q / 4) ** kappa
+    # (1 for q = 4; kappa = inf: the binary gate above, bit for bit; kappa = 0: every batch reweights, bit for bit); the
+    # evidence of the batch, the resampling rule, the move and the caller's discrepancy update are those of the gate
+    # above.  None (default): the binary gate when theta_gate_x is set, as before.
+    theta_gate_kappa: Optional[float] = None
 
 
 # @dataclass

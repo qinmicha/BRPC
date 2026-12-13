@@ -5310,3 +5310,284 @@ all-always (same prior); three-layer-vh is a control. One
 seed in item 7: no interval; the sweeps of item 8 are the evidence. The pinned digests of the checks depend on the
 numpy / scipy versions (and the platform's floating point); under other versions only the version-independent
 identities run.
+
+### v4.2 full (2026-12-13): no gate, the tempered gate and the binary gate, in the heads and in the local learner
+
+The v4.2 screen (section "v4.2 screen") found on one seed of the fast screen that the tempered gate K = 4 gives the
+distance prior a lower theta error on revisits than both the gate off and the binary gate. This version puts that
+question to full passes (detected change points, theta, discrepancy and forecasts all scored) as a question about the
+whole method: no gate, the tempered gate K = 4 or the binary gate everywhere, that is in the local learner (and so in
+the change detection, the archive and the borrowed discrepancy) and in the heads. Two parts. (a) The gate set per head
+(HeadSpec.tf_kappa): the reference ("ref", the particle fused head with the response retrieval, `:e0.45:tfp`) and its
+controls run under every gate setting in one pass on one stream with the same random numbers. (b) The tempered gate in
+the local learner (method suffix -Gk<K>). Six cells: design H or P (every batch partial) times a local learner without
+the gate, with the binary gate (-Gate) or with the tempered gate (-Gk4); the method under the gate K is head <type>@K of
+the cell whose local learner has the gate K. Code: `calib/pf.py` and `calib/configs.py` (PFConfig.theta_gate_kappa),
+`calib/recall/local.py` (suffix -Gk<K>), `calib/recall/driver.py` (HeadSpec.tf_kappa, validate_v42f,
+validate_v42f_local, one particle fuser per K), `calib/recall/theta_fuse_pf.py` (fuser_key, grid_matches, kappa_tag),
+`calib/run_recall_multiregime.py` (profiles p42H, p42Hg, p42Hk, p42P, p42Pg, p42Pk), `calib/recall/summarize_v42.py`
+(new), checks `calib/recall/test_recall_v42f.py` (new). Everything is opt-in: a head without tf_kappa, a local method
+without -Gk<K>, every earlier head, profile, output and job signature are unchanged (item 7).
+
+**1. How the gate entered before.** The gate was a property of the pass: the local method's suffix "-Gate" (cell H of
+p4, p4o, p41a; cell Hn without it) sets cfg.pf.theta_gate_x = (0, 1), and then
+- the local learner: `ParticleFilter.step_batch` returns early on a batch whose inputs miss a quarter of [0, 1]: no
+  reweighting, no resampling, no move (it still computes and returns the log evidence of the batch, and
+  theta_step_skipped). Everything after the step reads the particle filter's state: the discrepancy update runs with
+  every batch at the current theta particles (per-particle discrepancies follow the ancestor indices after a
+  resampling), the shared hyperparameter fit follows the state, and the change detectors (wCUSUM, BOCPD) score each
+  batch by the predictive of the state before the batch. So the gate changes the local learner's theta, discrepancy and
+  forecasts, the detectors' statistics and so the detected change points, the archive of checkpoints (theta and
+  discrepancy that the heads borrow), the local hyperparameters from which tf_delta = "fresh" starts, the rows of every
+  head without recall (the local learner's) and every M1 mixture;
+- every theta fuser of the pass: the grid fuser (ThetaFuser(gate)) and every particle fuser (ParticleThetaFuser(gate))
+  drop those batches: the history's smoothed laws, the search-step filters, the reweighting after the search;
+- the control learner (the "-Gate" method), and the stream number: theta_fuse_pf.stream_id contains the local method,
+  so every particle draw of a gated pass (fusers, head generators) differs from the ungated pass's;
+- not the mean curves, the search (candidates, distances, k_t, entrance sets and weights) and the recall trigger, which
+  read the observed batches only (under wCUSUM or BOCPD they start from the detected change points, which do depend on
+  the gate); not the recalled learner's own PF step of a particle head (skipped: its theta moves only through the
+  fuser's likelihood).
+
+**2. The gate per head**, HeadSpec.tf_kappa (default None: the pass decides, as before). A particle fused head
+(th_fuse "hist" or "flat", tf_rep "particle"; an R1 head without control learner) with tf_kappa = K reads its theta
+likelihood from a fuser of its own, ParticleThetaFuser(kappa=K, gate=False), whatever the pass's gate:
+
+    batch t enters theta as L_t(theta) ** alpha_t,   alpha_t = (q_t / 4) ** K,   q_t = quarters of [0, 1] its inputs reach
+
+(section "v4.2 screen", item 1): K = 0 no gate, K = inf the binary gate, 0 < K < inf tempered; a full batch has
+alpha_t = 1 for every K. In design H a partial batch lies on [c, c + 0.5] with c in {0, 0.25, 0.5} and always reaches
+exactly two quarters, so alpha_t = 0.5 ** K there (K = 2: 0.25, K = 4: 0.0625, K = 8: 0.0039).
+- Fuser: keyed (q, h, M, tf_pseed, K) (`theta_fuse_pf.fuser_key`; (q, h, M, tf_pseed) for a head without K), with the
+  seed of the fuser without K (the driver leaves K out of the seed): the fusers of one pass that differ only in K draw
+  the same uniforms (close_segment draws M + (e - s)(1 + 3 M) of them for a segment s..e, whatever the weights).
+- Retrieval key: the group ("v42f", K), so heads with different K never share a recalled learner. Job signature: the
+  field is left out while it is None (`_LATER_HEAD_FIELDS`), so every earlier folder still counts as finished.
+- Grid diagnostics (pfdiag mean_g, sd_g, w1): the pass's grid fuser keeps the pass's gate; a head or history row with
+  K is compared with it only where the likelihoods agree (`grid_matches`: K = 0 in a pass without the gate, K = inf in
+  a pass with it), else those columns stay empty. History rows (kind "smooth") of a fuser with K carry it in the column
+  kappa; timing_tf.particle_fuser of the meta file has one entry per fuser key.
+- Validation (`validate_v42f`, at the start of every pass): None, or an int or float >= 0 or inf (not a bool, text or
+  nan), on a particle fused head; anything else stops the pass.
+- Head names and table labels write K exactly (`kappa_tag`: k0, k2, k4, k8, kinf; the %g form only when it reads back
+  as the same number, else repr).
+What a per-head K changes, for that head only: its history prior (the tempered smoothed laws), its search-step filter
+over tau..t-1 and the reweighting after every search, hence its theta particles and weights, the theta estimate
+(theta_filt, theta_hat) and interval (th_lo90, th_hi90), its discrepancy (the particles' discrepancies follow theta
+through the resampling and are updated at the head's theta particles; every batch still adds B_t), its forecasts
+(rmse_f, ls_joint, cov90), the M1 twin's mixture weights and outputs, and its pfdiag rows. What it does not change: the
+local learner, the change detectors and detected change points, the archive, the mean curves, the search and the recall
+trigger (the rows with recall), k_t, the entrance sets and weights, the labels, the M1 start weight, the recalled
+learner's PF configuration, the grid fuser, any other head (each head has its own generator objects and reads its own
+fuser) and the number of random draws.
+
+**3. The tempered gate in the local learner**, method suffix -Gk<K> (opt-in; `calib/recall/local.py`: TGATE,
+`tgate_suffix`, `split_tgate`), for example PS-B-BRPC-F-Gk4. K as `tgate_suffix` writes it (0, 4, 0.5, inf: no leading
+zero, no trailing zero, no exponent; a number without such a form is refused); not combined with -Gate (refused).
+method_meta sets pf_theta_gate_x = (0, 1) and pf_theta_gate_kappa = K, build_cfg sets PFConfig.theta_gate_kappa = K;
+every earlier name parses as before (no such key). In `ParticleFilter.step_batch` (`calib/pf.py`; PFConfig.theta_gate_kappa
+needs theta_gate_x, else the step stops):
+
+    alpha = (q / 4) ** K,   q = quarters of [lo, hi] = theta_gate_x the batch's inputs reach (the rule of _x_gate_skip)
+    alpha = 0 (K = inf, q < 4):   the binary gate's early return, unchanged
+    alpha = 1 (q = 4, or K = 0):  the full step, unchanged
+    0 < alpha < 1:                logw <- logw + alpha * loglik, then the step goes on as an ungated step
+
+What follows alpha, exactly: the theta weight increment of the batch, nothing else. The rest mirrors the binary gate:
+- the log evidence the step returns: that of the untempered step, logsumexp(logw + loglik), as the binary gate returns;
+- the resampling rule (ESS < resample_ess_ratio * N, on the updated weights) and the move (random walk after a
+  resampling; it reads no likelihood): those of every step; under the binary gate (alpha = 0) the batch neither
+  reweights, resamples nor moves;
+- the discrepancy update (every batch, at the current theta particles, following the ancestor indices), the shared
+  hyperparameter fit and the change detectors' statistics (pre-update predictive of the state): unchanged code that
+  reads the particle filter's state, so they follow alpha only through the state, as they follow the binary gate;
+- the local learner's random numbers (torch.manual_seed(seed) at the start of the pass, whatever the method name).
+Identities (bit for bit; test_recall_v42f): K = inf = the -Gate learner and K = 0 = the learner without suffix, in every
+output of the step and its state (weights, particles, random-number state), and in passes without heads of PS-Oracle,
+PS-C and PS-B (every column of the local learner's rows, the detected change points). The name differs, so the stream
+number (theta_fuse_pf.stream_id) of a -Gk<K> pass differs from that of the -Gate pass: its fusers and heads draw other
+random numbers, and every earlier name keeps its own. A pass with a tempered local learner takes particle fused heads
+with tf_kappa only (`validate_v42f_local`, at the start of the pass): the pass-level gate that every other head reads
+(the fusers of the heads without tf_kappa, a recalled learner's own particle filter, the control learner) is defined for
+the binary gate or none. In such a pass theta_gate_x is set, so the grid diagnostics are kept for the kinf heads only.
+
+**4. Identities and common random numbers.**
+- Within a pass (every column of the raw, retrieval, label and pfdiag rows, the fuser's history rows; test_recall_v42f):
+  tf_kappa = 0 in a pass without the gate = the head without tf_kappa; tf_kappa = inf in a pass with the gate = the
+  head without tf_kappa; adding heads with tf_kappa changes no other head.
+- Across profiles: the k0 heads of p42H = the heads of p41aHn, and the kinf heads of p42Hg = the heads of p41aH, with
+  the local learner's rows, the detected change points and the fuser histories, in every column both runs write (the
+  p41a jobs also write the oracle diagnostics, 24 columns): short runs through run_job (seed 10, 100 batches, 64
+  particles; p42H reset wcusum, p42Hg random oracle; test_recall_v42f) and 400-batch prefixes of real streams (seed 10,
+  reset, oracle, 1024 particles: p42H k0 against p41aHn, p42Hg kinf against p41aH).
+- Common random numbers within a cell (the heads of one type at every K sit on the same random position: loc 84, flat
+  62, ref 60 and its M1 twin 61, hall 60): the same stream, local learner, change points, archive, mean curves,
+  searches and recall rows; head generators with the same seeds (pf_rng from the position, TAG, the stream number and
+  tf_pseed; torch from the position), each head with its own generator objects; draw counts independent of K (one
+  systematic draw per prior, the filter's resampling and move per batch, one uniform per reweighting), so the
+  generators end in the same state (checked, in a pass without the gate and in one with it); fusers with the same seed
+  and the same draws. Within a cell the theta trajectories of one type differ only through the weights.
+- Across cells: the same data streams (seed, phase, tau source; checked by the summary at every batch: theta*, n_true,
+  revisit, segment), but another local learner (rows without recall, borrowed discrepancy, hyperparameters of the
+  fresh discrepancy, M1 mixtures and, under wCUSUM and BOCPD, the detected change points) and another stream number (it
+  contains the local method): no common random numbers. With the stream number of the ungated pass forced on the gated
+  pass (theta_fuse_pf.stream_id patched; checks only), the fuser histories and the theta columns (theta_filt,
+  theta_hat, th_lo90, th_hi90) of the hard heads (ref, flat, hall, loc) at K = 0, 4 and inf are those of the ungated
+  pass on every recall row under oracle change points: on recall rows a head's theta reads the data, the segments and
+  the stream number, not the local learner. Sizes on a real stream (seed 10, reset, oracle, 400 batches), the kinf
+  heads of p42H against those of p41aH, unpatched: ref theta_filt on the recall rows mean |d| 0.0037, max 0.038 (theta
+  MAE there 0.0210 against 0.0219); on the 93 rows without recall the two local learners differ (theta MAE over all rows
+  0.0399 against 0.0260); rmse_f differs by 0.081 on average on the recall rows (the discrepancy); the M1 twin's theta
+  MAE 0.095 against 0.037 (it mixes with the local learner). This is why the gate settings of one cell are "fuser gate
+  only" contrasts and the method level compares cells (item 6).
+
+**5. Profiles p42<cell>** (runner; version "v4.2 full"; default folder figs/recall/s02/v4.2/full/<cell>, default tuned
+file figs/recall/s02/v4.1/tuned_v41a.json: no new tuned value, the K values are fixed a priori, those of the v4.2
+screen).
+- Cells (P42_CELLS): H, Hg, Hk (design H) and P, Pg, Pk (design H with MRConfig.partial_share = 1: every batch partial;
+  job field partial_share, key suffix _ps1, stream key "v41:partial_share=1.0"); the local learner of the tau source
+  (PS-Oracle-BRPC-F, PS-C-BRPC-F, PS-B-BRPC-F) without suffix (H, P), with -Gate (Hg, Pg) or with -Gk4 (Hk, Pk;
+  P42_LOCAL_KAPPA = 4). A local learner of another gate is refused.
+- Heads (`heads_v42`, 19 per job, the same in every cell): for each gate setting g in k0, k4, kinf: loc (:tfploc:g: flat
+  prior, fresh discrepancy, at every batch, nothing from history), flat (:e0.45:tfpflat:g), ref (:e0.45:tfp:g) with its
+  M1 twin (:e0.45:tfp:g:M1), hall (:e0.45:tfp:hall:g: theta prior from all candidates, discrepancy from the response
+  set; the all-history control of p4o / p41a, the cheapest one); and ref with its M1 twin at k2 and k8. Each has the
+  spec and random position of the p41a head of its type (p41aH's in Hg and Pg), plus tf_kappa; the names carry the
+  local learner's suffix after the base name (SR-B-BRPC-F-Gk4:e0.45:tfp:k4), as in heads_v41a.
+- Jobs: H and P = the p41aHn jobs for seeds 10-12, Hg and Pg = the p41aH jobs, Hk and Pk = the p41aHn jobs with the
+  local learner -Gk4 (checked), but for profile, version and oracle_diag off (the tables read no oracle column) and, in
+  P*, partial_share: seeds 10, 11, 12 (--seeds overrides), phases reset and random, tau sources oracle, wcusum and
+  bocpd: 18 jobs per profile, 108 in all; intervals, theta_ci, seg_diag.
+- In P every batch is partial: alpha_t = 0.5 ** K for every batch, and the binary gate never updates theta (the kinf
+  heads, and the local learner of Pg): kinf in P is a prior-only floor, not a method; every table marks it.
+- S6 is left out: with 6 stratified inputs on [0, 1] every batch reaches the four quarters (checked on every batch of
+  the p41aS6 streams of seeds 10-12), so alpha_t = 1 for every batch and every K gives the numbers of k0 (checked on a
+  short pass: k4 and kinf equal k0 in every column but the grid diagnostics).
+- Resumable as every profile: rerun the same command; a finished job (meta file with the same signature, all its files)
+  is skipped (the rule compares signatures, not code); profile.json records the configuration and every launch.
+
+**6. Summary** `calib/recall/summarize_v42.py --cells <name>=<folder> ...`. Strict as summarize_v41a: profile.json;
+every job finished; version "v4.2 full"; the same heads and the same local gate in every job of a cell; raw rows that
+cover every head and the local learner at every batch; the cells of a family (same design) with distinct local gates
+and the same streams; --allow_incomplete lists what it lets through. Labels from the HeadSpec fields, never from the
+names: <type>@<gate> with type ref, ref:M1, flat, hall, loc and gate k0, k2, k4, k8, kinf; PS the local learner. The
+local gate of a cell from its method suffix (none k0, -Gate kinf, -Gk<K> k<K>); the family from partial_share (H, P).
+Metrics as summarize_v41a plus th_w90: theta_err (|E[theta] - theta*_{t-1}|, the theta MAE), th_cov90 and th_w90
+(coverage and width of the central 90% theta interval), rmse_f, ls_joint, cov90 (90% predictive interval); subsets all,
+rev, rev3 (revisits with n_true 2-4), first; every tau source and pooled over them. No discrepancy error: neither the
+raw rows nor any earlier summary has one (the discrepancy enters through the forecast metrics only). Change-point
+detection of the local learners, as summarize_s2.run_rows (the true change points before the job's last batch):
+n_detected, det_within2 (share of the true change points detected within 2 batches after them), false_alarm (share of
+the detections more than 2 batches from every true change point). Aggregation: per stream the mean over its batches,
+per seed the mean over its streams (pooled over the tau sources: every stream of the seed, so the seeds weigh equally),
+then the mean and a 95% t interval over the seeds (one seed: the mean alone, marked).
+- Method level (method.md, answers.md first): per family, method <type>@K = head <type>@K of the cell with the local gate
+  K, PS@K = that cell's local learner; levels; differences A - B (k4 - kinf, k4 - k0, kinf - k0 for ref, ref:M1, PS,
+  flat, hall, loc; ref - loc, ref - flat, ref - hall at each K) paired across the cells by stream and batch, no common
+  random numbers; the detection metrics per tau source (wcusum, bocpd) and their differences.
+- Fuser gate only (gate.md; within a cell, labelled "fuser gate only (local learner: <g>)"): ref@k4 - ref@kinf, ref@k4 -
+  ref@k0, ref@kinf - ref@k0, ref@k8 - ref@k4, ref@k2 - ref@k4 (and the M1 twins), ref - loc / flat / hall at each K, and
+  as context the controls across K: the same stream, local learner, change points, archive and random numbers, only the
+  head's theta likelihood differs. Rows without recall and the M1 mixtures carry the cell's local learner and archive,
+  so rmse_f, ls_joint, cov90 and every M1 line are marked "not method-level".
+- Never pooled: no line pools two cells, and the families H and P are never pooled with each other (in P the binary gate
+  never updates theta, so pooling would make "K = 4 better than kinf" by construction). kinf in family P is marked
+  "prior-only floor" in every table and answer.
+- Coverage (th_cov90, cov90) against the nominal 0.9 (the answer gives both levels), not called by the sign.
+- Files: method.md, gate.md, levels.md (per cell, columns = cells), differences.md (within-cell pairs), answers.md and
+  answers.csv (section, family, cells, question, pair, metric, subset, mean, lo, hi, n_seeds, value, call, note: method
+  level first, then fuser gate only; theta_err all and rev3, rmse_f, th_cov90 and cov90 all), checks.md and checks.csv
+  (per stream: recall on the same rows and the same search steps at every gate setting within a cell; the same data
+  stream in every cell of a family; 0 expected), runtime.md (wall, local learner, fuser per K, per head),
+  v42_tables.csv, v42_streams.csv.gz.
+
+**7. Checks** (`python -m calib.recall.test_recall_v42f`, about 3 min; test_recall_v4, test_recall_v4o,
+test_recall_v41a, test_recall_v41g, test_theta_gate_v42, test_theta_fuse_pf, test_theta_fuse, test_quick_theta_screen,
+test_tf_report and calib.test_multidim_y pass unchanged):
+- options and runner: accepted and refused tf_kappa values and heads (also by run_pass), retrieval keys, fuser keys,
+  grid_matches, kappa_tag; the suffix -Gk<K> (accepted and refused forms, method_meta and build_cfg equal those of -Gate
+  but for the kappa; every earlier local method name without it); validate_v42f_local (also by run_pass); the 1020 heads
+  of the p4, p4o and p41a profiles have tf_kappa None, no "v42f" in their retrieval key, no tf_kappa in their signature;
+  the heads of the six p42 profiles (spec of the p41a head of the type plus tf_kappa, the local suffix in the names;
+  share keys) and jobs (item 5); a local learner of another gate refused in every cell;
+- defaults bit-identical: sha256 digests pinned with the code before v4.2 full: the job keys and signatures of every
+  job of the p4, p4o and p41a profiles, and short runs through run_job (100 batches, 64 particles) of one job each of
+  p41aH, p41aS6 and p41aHn (raw, retrieval, label and pfdiag rows, signature, detected change points; numpy 2.4.6,
+  scipy 1.17.1, torch 2.13.0+cpu, pandas 3.0.3, skipped with a note under other versions);
+- the tempered local learner: one particle filter step with a fixed log-likelihood on batches reaching 2, 3 and 4
+  quarters (K = inf = -Gate and K = 0 = no gate in every output and the state; K = 4 on two quarters: weights from
+  0.0625 * loglik, the untempered evidence; alpha per batch; the full step on four quarters at every K; K without
+  theta_gate_x refused); passes without heads of PS-Oracle, PS-C and PS-B (design H, 100 batches): -Gkinf = -Gate and
+  -Gk0 = the learner without suffix in every column and the change points, -Gk4 different from both;
+- short real stream (design H, K = 5, 120 batches, 64 particles), the four head types and the M1 twin at K None, 0, 4,
+  inf: item 4's identities within a pass, the generators' end states, the same search steps and recall rows at every K
+  (in a pass without the gate and in one with it), K = 4 and inf differ from 0 on recall rows while the hard heads
+  equal each other on the rows without recall, the grid diagnostics only where the likelihoods agree; across the passes
+  with the patched stream number, the fuser histories and the hard heads' theta on every recall row at K = 0, 4, inf;
+- profile identities through run_job (item 4);
+- S6 and the quarters: every batch of the p41aS6 streams of seeds 10-12 reaches 4 quarters, those of p42H 2 or 4 and of
+  p42P 2 (alpha_t = 0.5 ** K); on an S6 pass K = 4 and inf equal K = 0;
+- runner: a p42Pk job through main (40 batches): files, meta (version, partial_share, the local learner -Gk4, heads with
+  tf_kappa and the suffix, a fuser per K), every batch partial, profile.json, and a second launch skips the finished job;
+- summarize_v42 on synthetic folders of the six cells with known effects of the head's gate, the head type and the
+  cell's local learner: the method-level differences carry the cell's effect and the fuser-gate-only ones do not; no
+  pooled line; the floor marks; the detection metrics; coverage against 0.9; pooling over the tau sources weighs the
+  seeds (streams of one seed with different effects and every seed the same mean give an interval of width 0); a gate
+  check and a data stream check that are not 0 are reported; it stops on a folder without profile.json, a missing
+  file, another version, a missing head, raw rows with a gap, two cells of a family with the same local gate and a
+  stream missing in a cell of the family, and --allow_incomplete lists them.
+
+**8. Real streams** (seed 10, 1024 particles; one seed and one stream per cell: no interval, indications only).
+- Existing profiles unchanged: 400-batch prefixes of p41aH (random, oracle) and p41aS6 (reset, bocpd) run with the code
+  before and after this change: every raw, retrieval, label and pfdiag file identical, and the same meta key, job,
+  signature and change points.
+- 400-batch prefixes (reset, oracle; 85-101 s per stream with four processes at a time), method level, K = 0 / 4 / inf
+  (the cells H / Hk / Hg and P / Pk / Pg; * prior-only floor):
+
+| family, head | theta_err all | theta_err rev3 | rmse_f all | th_cov90 all |
+|---|---|---|---|---|
+| H, PS | 0.139 / 0.046 / 0.047 | 0.163 / 0.075 / 0.131 | 0.325 / 0.299 / 0.268 | 0.82 / 0.97 / 0.99 |
+| H, ref | 0.089 / 0.028 / 0.026 | 0.075 / 0.023 / 0.034 | 0.313 / 0.298 / 0.280 | 0.78 / 0.97 / 0.99 |
+| H, ref:M1 | 0.125 / 0.037 / 0.037 | 0.141 / 0.054 / 0.084 | 0.295 / 0.270 / 0.252 | 0.83 / 0.97 / 1.00 |
+| H, loc | 0.100 / 0.035 / 0.044 | 0.104 / 0.110 / 0.131 | 0.322 / 0.291 / 0.267 | 0.74 / 0.99 / 1.00 |
+| P, PS | 0.217 / 0.116 / 0.325* | 0.306 / 0.189 / 0.335* | 0.400 / 0.333 / 0.279* | 0.55 / 0.76 / 1.00* |
+| P, ref | 0.187 / 0.097 / 0.330* | 0.230 / 0.134 / 0.332* | 0.385 / 0.299 / 0.241* | 0.44 / 0.83 / 1.00* |
+
+  Fuser gate only, ref at K = 0 / 2 / 4 / 8 / inf, theta_err all: H 0.089 / 0.051 / 0.040 / 0.040 / 0.040, Hg 0.074 /
+  0.037 / 0.026 / 0.026 / 0.026, Hk 0.076 / 0.041 / 0.028 / 0.028 / 0.028, P 0.187 / 0.147 / 0.116 / 0.109 / 0.238*, Pg
+  0.272 / 0.230 / 0.198 / 0.192 / 0.330*, Pk 0.159 / 0.124 / 0.097 / 0.091 / 0.223*. Every check 0 (search steps and
+  recall rows at every K within a cell, the same data stream across the cells).
+- Full length (T = 1134; random, bocpd; H, Hg, Hk, P, Pk), method level, K = 0 / 4 / inf: H ref theta_err all 0.108 /
+  0.039 / 0.037, rev3 0.112 / 0.072 / 0.078, rmse_f all 0.240 / 0.206 / 0.200, th_cov90 0.77 / 0.96 / 0.96; PS theta_err
+  all 0.140 / 0.056 / 0.060; detection (79 true change points): n_detected 168 / 132 / 141, det_within2 0.886 / 0.772 /
+  0.873, false_alarm 0.446 / 0.402 / 0.397. P (K = 0 / 4): ref theta_err all 0.231 / 0.096, rev3 0.218 / 0.140, rmse_f
+  all 0.399 / 0.304; PS 0.373 / 0.185; n_detected 221 / 183, det_within2 0.835 / 0.785, false_alarm 0.584 / 0.590.
+- Time (full length, three or four processes at a time): per stream (random, bocpd) H 376 s, Hg 390 s, Hk 384 s, P 336
+  s, Pk 354 s; (reset, oracle) H 339 s; in each the local learner 5 s (oracle) to 26 s, each of the five fusers 12-14 s, each ref,
+  flat or hall head 18-27 s, each loc 4-7 s, each M1 twin about 1 s; peak memory 0.71-0.76 GB per process. 18 jobs per
+  profile with 6 workers: three rounds of about 6-7 min, about 20-25 min per profile, 2-2.5 h for the six profiles
+  (more on a loaded machine; 6 workers need about 4.6 GB of memory).
+
+**9. Commands** (repository root, bash; the H cells first, then the P cells):
+
+    export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=""
+    python -m calib.recall.test_recall_v42f                                           # checks, about 3 min
+    python -m calib.run_recall_multiregime --profile p42H --workers 6                  # seeds 10-12, 18 jobs each
+    python -m calib.run_recall_multiregime --profile p42Hg --workers 6
+    python -m calib.run_recall_multiregime --profile p42Hk --workers 6
+    python -m calib.run_recall_multiregime --profile p42P --workers 6
+    python -m calib.run_recall_multiregime --profile p42Pg --workers 6
+    python -m calib.run_recall_multiregime --profile p42Pk --workers 6
+    # resume after an interruption: the same command again (finished jobs are skipped)
+    python -m calib.recall.summarize_v42 --cells H=figs/recall/s02/v4.2/full/H Hg=figs/recall/s02/v4.2/full/Hg \
+        Hk=figs/recall/s02/v4.2/full/Hk P=figs/recall/s02/v4.2/full/P Pg=figs/recall/s02/v4.2/full/Pg \
+        Pk=figs/recall/s02/v4.2/full/Pk --out figs/recall/s02/v4.2/full/summary
+
+**Limits.** The method-level differences compare cells: the same data streams, but other local learners, change points
+and random numbers, so their intervals over three seeds are wider than those of the within-cell contrasts; the
+within-cell contrasts are clean but fuser gate only. The tempered local learner tempers the theta weights only; its
+discrepancy, hyperparameters and detectors follow through the state (item 3), as with the binary gate. kinf in P is a
+prior-only floor. No discrepancy-error metric. K = 2 and 8 only for ref and its M1 twin, and in the heads only (the
+local learner at K = 4). The pinned run digests depend on the numpy, scipy, torch and pandas versions (and the
+platform's floating point); under other versions only the job signatures and the version-independent identities are
+checked. Item 8 is one seed: no interval; seeds 10-12 (three tau sources, two phases) are the evidence.

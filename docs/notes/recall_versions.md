@@ -359,3 +359,67 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   the gate off to K = 4 and is below the gate on's (design H 0.192 / 0.127 / 0.037 / 0.056 at K = 0 / 1 / 4 / inf;
   partial_width 0.75 0.066 / 0.052 / 0.028 / 0.050; alpha-oracle 0.031 / 0.017); first visits best at K = 2; 90%
   coverage rises with K (0.77 to 0.98 in design H). About 25 s per stream and K value (8 sources, 1024 particles).
+
+## v4.2 full: no gate, the tempered gate and the binary gate, in the heads and in the local learner (2026-12-13; on top of v4.2 screen)
+
+- Purpose: full passes (detected change points, theta, discrepancy and forecasts scored) that answer the method-level
+  question of the v4.2 screen: no gate, the tempered gate K = 4 or the binary gate everywhere (local learner, change
+  detection, archive and heads). Workdoc section "v4.2 full".
+- Head option (opt-in; default None = the pass decides, as before): `HeadSpec.tf_kappa = K` (a number >= 0 or inf) on a
+  particle fused head (th_fuse hist / flat, tf_rep particle, R1 without control learner): the head reads its theta
+  likelihood from its own fuser ParticleThetaFuser(kappa=K, gate=False), batch t entering as L_t ** alpha_t, alpha_t =
+  (q_t / 4) ** K, q_t the quarters of [0, 1] its inputs reach, whatever the pass's gate (design H partial batches: two
+  quarters, alpha_t = 0.5 ** K). Fuser key (q, h, M, tf_pseed, K), seed of the fuser without K (fusers that differ only
+  in K draw the same numbers); retrieval key group ("v42f", K); left out of the job signature while None; grid
+  diagnostics only where the likelihoods agree (K = 0 without the gate, K = inf with it); history rows carry kappa.
+  It changes the head's history prior, search-step filter and reweighting, hence its theta, theta interval,
+  discrepancy (follows its theta particles), forecasts, M1 twin and pfdiag; not the local learner, change points,
+  archive, mean curves, search, recall rows, k_t, labels, M1 start weight, other heads or draw counts.
+- Local learner option (opt-in): method suffix `-Gk<K>` (calib/recall/local.py: tgate_suffix, split_tgate; not combined
+  with -Gate) sets `PFConfig.theta_gate_x = (0, 1)` and `PFConfig.theta_gate_kappa = K` (calib/configs.py, default None;
+  needs theta_gate_x). In ParticleFilter.step_batch (calib/pf.py) the batch's theta log-likelihood enters the weights
+  as alpha * loglik, alpha = (q / 4) ** K (alpha 0: the binary gate's early return; alpha 1: the full step). Only the
+  theta weight increment follows alpha; the returned evidence (untempered), the resampling rule and the random-walk move
+  are those of every step, and the discrepancy update, hyperparameter fit and change detectors read the filter's state,
+  as with the binary gate. K = inf = -Gate and K = 0 = no suffix, bit for bit (step outputs and state; passes of
+  PS-Oracle, PS-C, PS-B: every column and the change points). A pass with a tempered local learner takes particle fused
+  heads with tf_kappa only (validate_v42f_local).
+- Identities: K = 0 without the gate and K = inf with the gate = the head without K, bit for bit; the k0 heads of p42H =
+  the p41aHn heads and the kinf heads of p42Hg = the p41aH heads, with the local learner and change points, in every
+  column both write (p41a also writes oracle diagnostics; short runs and 400-batch real prefixes).
+- Profiles p42H, p42Hg, p42Hk (design H) and p42P, p42Pg, p42Pk (design H, partial_share = 1: every batch partial; key
+  suffix _ps1); local learner without the gate (H, P), with -Gate (Hg, Pg) or with -Gk4 (Hk, Pk; another gate refused);
+  19 heads in every cell: loc, flat, ref, ref:M1, hall (theta from all candidates, discrepancy from the response set)
+  at k0, k4, kinf, ref and ref:M1 at k2, k8, each the p41a head of its type plus tf_kappa, names with the local suffix;
+  seeds 10-12, reset / random, oracle / wcusum / bocpd (18 jobs per profile, 108 in all), intervals, theta_ci,
+  seg_diag, no oracle_diag, version "v4.2 full", folder figs/recall/s02/v4.2/full/<cell>, tuned file
+  figs/recall/s02/v4.1/tuned_v41a.json. In P the binary gate never updates theta: kinf there is a prior-only floor. S6
+  left out: every batch reaches the four quarters, so K has no effect there (checked).
+- Summary `calib/recall/summarize_v42.py` (strict as summarize_v41a; cells grouped into families by design, one cell per
+  local gate): method level (method <type>@K = head <type>@K of the cell with the local gate K, PS@K its local learner;
+  differences paired across the cells by stream and batch, no common random numbers; k4 - kinf, k4 - k0, kinf - k0 for
+  ref, ref:M1, PS, flat, hall, loc; ref - controls at each K; detection of the local learners: n_detected,
+  det_within2, false_alarm) and fuser gate only (within a cell, labelled with its local gate; rmse_f, ls_joint, cov90
+  and M1 lines marked not method-level). No line pools two cells or the two families; kinf in P marked as a prior-only
+  floor; coverage against 0.9. Metrics theta_err (theta MAE), th_cov90, th_w90, rmse_f, ls_joint, cov90 on all / rev /
+  rev3 / first, per tau source and pooled (seeds weigh equally); 95% t intervals over seeds; checks (search steps and
+  recall rows at every K, the same data stream across the cells). No discrepancy-error metric exists in the raw rows.
+- Code: calib/pf.py, calib/configs.py, calib/recall/local.py, calib/recall/driver.py, calib/recall/theta_fuse_pf.py,
+  calib/run_recall_multiregime.py, calib/recall/summarize_v42.py (new), calib/recall/test_recall_v42f.py (new).
+- Unchanged: every earlier head, local method, profile and output (400-batch prefixes of p41aH and p41aS6 identical
+  before and after; digests of short p41aH / p41aS6 / p41aHn runs and of every p4 / p4o / p41a job signature pinned),
+  the earlier tests.
+- Checks: test_recall_v42f (about 3 min).
+- Time (full length, T = 1134, 1024 particles, three or four processes at a time): 336-390 s per stream; 18 jobs per
+  profile with 6 workers about 20-25 min, the six profiles 2-2.5 h; about 0.76 GB per worker.
+- Commands (H cells first, then P cells):
+
+      python -m calib.run_recall_multiregime --profile p42H --workers 6     # again to resume
+      python -m calib.run_recall_multiregime --profile p42Hg --workers 6
+      python -m calib.run_recall_multiregime --profile p42Hk --workers 6
+      python -m calib.run_recall_multiregime --profile p42P --workers 6
+      python -m calib.run_recall_multiregime --profile p42Pg --workers 6
+      python -m calib.run_recall_multiregime --profile p42Pk --workers 6
+      python -m calib.recall.summarize_v42 --cells H=figs/recall/s02/v4.2/full/H Hg=figs/recall/s02/v4.2/full/Hg \
+          Hk=figs/recall/s02/v4.2/full/Hk P=figs/recall/s02/v4.2/full/P Pg=figs/recall/s02/v4.2/full/Pg \
+          Pk=figs/recall/s02/v4.2/full/Pk --out figs/recall/s02/v4.2/full/summary
