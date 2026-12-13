@@ -1,0 +1,395 @@
+quick theta screen: figs/recall/s02/v4o/tuned_v4o.json (e0.45: eps=0.45, beta=1.0, m=6; q=0.05, h=0.02, w_flat=0.02), seeds [1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009], phases ['reset', 'random'], MRConfig {'design': 'H', 'partial_share': 1.0}
+
+=== kappa = 0
+sources: distance, all, flat, pop-fallback; obs sources: not listed (22508 of 22508 batches miss a quarter of [0, 1])
+seed=1000 phase=reset design=H kappa=0 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.704), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 33.0 s
+seed=1000 phase=random design=H kappa=0 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.519), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 33.1 s
+seed=1001 phase=reset design=H kappa=0 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 32.6 s
+seed=1001 phase=random design=H kappa=0 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.556), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 31.6 s
+seed=1002 phase=reset design=H kappa=0 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.741), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 34.5 s
+seed=1002 phase=random design=H kappa=0 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 34.5 s
+seed=1003 phase=reset design=H kappa=0 M=1024: T=1111, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 32.1 s
+seed=1003 phase=random design=H kappa=0 M=1024: T=1111, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.889), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 31.5 s
+seed=1004 phase=reset design=H kappa=0 M=1024: T=1087, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.704), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 30.8 s
+seed=1004 phase=random design=H kappa=0 M=1024: T=1087, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.778), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 30.5 s
+seed=1005 phase=reset design=H kappa=0 M=1024: T=1113, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 32.1 s
+seed=1005 phase=random design=H kappa=0 M=1024: T=1113, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 32.0 s
+seed=1006 phase=reset design=H kappa=0 M=1024: T=1165, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.519), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 33.2 s
+seed=1006 phase=random design=H kappa=0 M=1024: T=1165, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 33.6 s
+seed=1007 phase=reset design=H kappa=0 M=1024: T=1106, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.852), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 31.8 s
+seed=1007 phase=random design=H kappa=0 M=1024: T=1106, 80 segments, revisit queries 210 (grid match 0.986), first-visit queries 27 (grid match 0.889), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 31.9 s
+seed=1008 phase=reset design=H kappa=0 M=1024: T=1112, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 31.6 s
+seed=1008 phase=random design=H kappa=0 M=1024: T=1112, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.778), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 31.8 s
+seed=1009 phase=reset design=H kappa=0 M=1024: T=1122, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.667), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 32.2 s
+seed=1009 phase=random design=H kappa=0 M=1024: T=1122, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.667), batches missing a quarter 1.000: mean alpha 1.000, alpha 0 0.000, 32.2 s
+
+=== kappa = 2
+sources: distance, all, flat, pop-fallback; obs sources: not listed (22508 of 22508 batches miss a quarter of [0, 1])
+seed=1000 phase=reset design=H kappa=2 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.704), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 32.6 s
+seed=1000 phase=random design=H kappa=2 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.519), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 32.2 s
+seed=1001 phase=reset design=H kappa=2 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 31.2 s
+seed=1001 phase=random design=H kappa=2 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.556), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 32.1 s
+seed=1002 phase=reset design=H kappa=2 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.741), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 34.7 s
+seed=1002 phase=random design=H kappa=2 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 34.8 s
+seed=1003 phase=reset design=H kappa=2 M=1024: T=1111, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 31.2 s
+seed=1003 phase=random design=H kappa=2 M=1024: T=1111, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.889), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 31.5 s
+seed=1004 phase=reset design=H kappa=2 M=1024: T=1087, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.704), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 30.9 s
+seed=1004 phase=random design=H kappa=2 M=1024: T=1087, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.778), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 30.6 s
+seed=1005 phase=reset design=H kappa=2 M=1024: T=1113, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 32.3 s
+seed=1005 phase=random design=H kappa=2 M=1024: T=1113, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 30.0 s
+seed=1006 phase=reset design=H kappa=2 M=1024: T=1165, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.519), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 28.7 s
+seed=1006 phase=random design=H kappa=2 M=1024: T=1165, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 29.0 s
+seed=1007 phase=reset design=H kappa=2 M=1024: T=1106, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.852), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 27.0 s
+seed=1007 phase=random design=H kappa=2 M=1024: T=1106, 80 segments, revisit queries 210 (grid match 0.986), first-visit queries 27 (grid match 0.889), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 27.0 s
+seed=1008 phase=reset design=H kappa=2 M=1024: T=1112, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 27.2 s
+seed=1008 phase=random design=H kappa=2 M=1024: T=1112, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.778), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 27.4 s
+seed=1009 phase=reset design=H kappa=2 M=1024: T=1122, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.667), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 27.8 s
+seed=1009 phase=random design=H kappa=2 M=1024: T=1122, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.667), batches missing a quarter 1.000: mean alpha 0.250, alpha 0 0.000, 27.9 s
+
+=== kappa = 4
+sources: distance, all, flat, pop-fallback; obs sources: not listed (22508 of 22508 batches miss a quarter of [0, 1])
+seed=1000 phase=reset design=H kappa=4 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.704), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 28.3 s
+seed=1000 phase=random design=H kappa=4 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.519), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 28.2 s
+seed=1001 phase=reset design=H kappa=4 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 27.5 s
+seed=1001 phase=random design=H kappa=4 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.556), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 27.8 s
+seed=1002 phase=reset design=H kappa=4 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.741), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 30.0 s
+seed=1002 phase=random design=H kappa=4 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 30.1 s
+seed=1003 phase=reset design=H kappa=4 M=1024: T=1111, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 27.4 s
+seed=1003 phase=random design=H kappa=4 M=1024: T=1111, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.889), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 27.2 s
+seed=1004 phase=reset design=H kappa=4 M=1024: T=1087, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.704), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 26.8 s
+seed=1004 phase=random design=H kappa=4 M=1024: T=1087, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.778), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 27.2 s
+seed=1005 phase=reset design=H kappa=4 M=1024: T=1113, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 27.9 s
+seed=1005 phase=random design=H kappa=4 M=1024: T=1113, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 27.9 s
+seed=1006 phase=reset design=H kappa=4 M=1024: T=1165, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.519), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 29.1 s
+seed=1006 phase=random design=H kappa=4 M=1024: T=1165, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 29.0 s
+seed=1007 phase=reset design=H kappa=4 M=1024: T=1106, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.852), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 27.5 s
+seed=1007 phase=random design=H kappa=4 M=1024: T=1106, 80 segments, revisit queries 210 (grid match 0.986), first-visit queries 27 (grid match 0.889), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 27.2 s
+seed=1008 phase=reset design=H kappa=4 M=1024: T=1112, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 27.6 s
+seed=1008 phase=random design=H kappa=4 M=1024: T=1112, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.778), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 27.7 s
+seed=1009 phase=reset design=H kappa=4 M=1024: T=1122, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.667), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 28.2 s
+seed=1009 phase=random design=H kappa=4 M=1024: T=1122, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.667), batches missing a quarter 1.000: mean alpha 0.062, alpha 0 0.000, 28.1 s
+
+=== kappa = 8
+sources: distance, all, flat, pop-fallback; obs sources: not listed (22508 of 22508 batches miss a quarter of [0, 1])
+seed=1000 phase=reset design=H kappa=8 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.704), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 30.2 s
+seed=1000 phase=random design=H kappa=8 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.519), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 30.3 s
+seed=1001 phase=reset design=H kappa=8 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 29.6 s
+seed=1001 phase=random design=H kappa=8 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.556), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 30.0 s
+seed=1002 phase=reset design=H kappa=8 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.741), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 31.7 s
+seed=1002 phase=random design=H kappa=8 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 32.0 s
+seed=1003 phase=reset design=H kappa=8 M=1024: T=1111, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 28.7 s
+seed=1003 phase=random design=H kappa=8 M=1024: T=1111, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.889), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 28.6 s
+seed=1004 phase=reset design=H kappa=8 M=1024: T=1087, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.704), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 29.2 s
+seed=1004 phase=random design=H kappa=8 M=1024: T=1087, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.778), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 28.9 s
+seed=1005 phase=reset design=H kappa=8 M=1024: T=1113, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 30.4 s
+seed=1005 phase=random design=H kappa=8 M=1024: T=1113, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 30.0 s
+seed=1006 phase=reset design=H kappa=8 M=1024: T=1165, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.519), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 31.3 s
+seed=1006 phase=random design=H kappa=8 M=1024: T=1165, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 31.1 s
+seed=1007 phase=reset design=H kappa=8 M=1024: T=1106, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.852), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 29.3 s
+seed=1007 phase=random design=H kappa=8 M=1024: T=1106, 80 segments, revisit queries 210 (grid match 0.986), first-visit queries 27 (grid match 0.889), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 29.3 s
+seed=1008 phase=reset design=H kappa=8 M=1024: T=1112, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 29.7 s
+seed=1008 phase=random design=H kappa=8 M=1024: T=1112, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.778), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 29.7 s
+seed=1009 phase=reset design=H kappa=8 M=1024: T=1122, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.667), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 30.6 s
+seed=1009 phase=random design=H kappa=8 M=1024: T=1122, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.667), batches missing a quarter 1.000: mean alpha 0.004, alpha 0 0.000, 30.9 s
+
+=== kappa = inf
+sources: distance, all, flat, pop-fallback; obs sources: not listed (22508 of 22508 batches miss a quarter of [0, 1])
+seed=1000 phase=reset design=H kappa=inf M=1024: T=1133, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.704), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 29.9 s
+seed=1000 phase=random design=H kappa=inf M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.519), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 30.1 s
+seed=1001 phase=reset design=H kappa=inf M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 29.4 s
+seed=1001 phase=random design=H kappa=inf M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.556), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 29.6 s
+seed=1002 phase=reset design=H kappa=inf M=1024: T=1197, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.741), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 32.0 s
+seed=1002 phase=random design=H kappa=inf M=1024: T=1197, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 32.0 s
+seed=1003 phase=reset design=H kappa=inf M=1024: T=1111, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 29.1 s
+seed=1003 phase=random design=H kappa=inf M=1024: T=1111, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.889), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 29.0 s
+seed=1004 phase=reset design=H kappa=inf M=1024: T=1087, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.704), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 28.3 s
+seed=1004 phase=random design=H kappa=inf M=1024: T=1087, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.778), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 28.1 s
+seed=1005 phase=reset design=H kappa=inf M=1024: T=1113, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 29.2 s
+seed=1005 phase=random design=H kappa=inf M=1024: T=1113, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 29.3 s
+seed=1006 phase=reset design=H kappa=inf M=1024: T=1165, 80 segments, revisit queries 210 (grid match 0.990), first-visit queries 27 (grid match 0.519), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 30.7 s
+seed=1006 phase=random design=H kappa=inf M=1024: T=1165, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.593), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 31.1 s
+seed=1007 phase=reset design=H kappa=inf M=1024: T=1106, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.852), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 29.2 s
+seed=1007 phase=random design=H kappa=inf M=1024: T=1106, 80 segments, revisit queries 210 (grid match 0.986), first-visit queries 27 (grid match 0.889), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 27.6 s
+seed=1008 phase=reset design=H kappa=inf M=1024: T=1112, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.815), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 18.7 s
+seed=1008 phase=random design=H kappa=inf M=1024: T=1112, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.778), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 13.9 s
+seed=1009 phase=reset design=H kappa=inf M=1024: T=1122, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.667), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 12.8 s
+seed=1009 phase=random design=H kappa=inf M=1024: T=1122, 80 segments, revisit queries 210 (grid match 1.000), first-visit queries 27 (grid match 0.667), batches missing a quarter 1.000: mean alpha 0.000, alpha 0 1.000, 12.7 s
+
+wrote figs/recall/s02/v4.2/screen10/ps100.json
+
+=== kappa = 0
+
+revisits (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = 0: 4200 queries, 0 without a theta update yet; grid rule match rate 0.996
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.996   24.3  0.2411       -  0.2411  0.0711  0.458  0.98   0.0000 [+0.0000, +0.0000]   0.0019 [-0.0032, +0.0069]
+  all                  grid    0.996  401.8  0.2430       -  0.2430  0.2827  0.113  1.00  -0.0019 [-0.0069, +0.0032]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.996      -  0.2516       -  0.2516       -      -     -  -0.0105 [-0.0188, -0.0022]  -0.0086 [-0.0156, -0.0017]
+  pop-fallback         always  1.000   24.6  0.2405       -  0.2405  0.0719  0.457  0.98   0.0001 [-0.0001, +0.0002]   0.0019 [-0.0031, +0.0069]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.2406  0.482  0.295   0.481   0.294      -      -  -0.0001 [-0.0002, +0.0001]
+  all                   0.2424  0.497  0.323   0.496   0.323      -      -  -0.0019 [-0.0069, +0.0031]
+  flat                  0.2510  0.493  0.362   0.492   0.362      -      -  -0.0105 [-0.0188, -0.0023]
+  pop-fallback          0.2405  0.482  0.294   0.482   0.294  0.977  0.003   0.0000 [+0.0000, +0.0000]
+
+first visits (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = 0: 540 queries, 0 without a theta update yet; grid rule match rate 0.704
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.704    8.7  0.2461       -  0.2461  0.1275  0.000  0.00   0.0000 [+0.0000, +0.0000]   0.0013 [-0.0048, +0.0074]
+  all                  grid    0.704   97.4  0.2478       -  0.2478  0.2893  0.000  0.00  -0.0013 [-0.0074, +0.0048]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.704      -  0.2827       -  0.2827       -      -     -  -0.0265 [-0.0434, -0.0097]  -0.0252 [-0.0461, -0.0044]
+  pop-fallback         always  1.000   16.0  0.2194       -  0.2194  0.2107  0.000  0.00   0.0063 [-0.0024, +0.0150]   0.0076 [-0.0055, +0.0206]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.2257  0.480  0.281   0.431   0.274      -      -  -0.0063 [-0.0150, +0.0024]
+  all                   0.2270  0.494  0.305   0.451   0.308      -      -  -0.0076 [-0.0206, +0.0055]
+  flat                  0.2522  0.489  0.331   0.446   0.342      -      -  -0.0328 [-0.0492, -0.0164]
+  pop-fallback          0.2194  0.456  0.282   0.456   0.282  0.690  0.290   0.0000 [+0.0000, +0.0000]
+
+all queries (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = 0: 4740 queries, 0 without a theta update yet; grid rule match rate 0.963
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.963   23.0  0.2415       -  0.2415  0.0758  0.421  0.90   0.0000 [+0.0000, +0.0000]   0.0018 [-0.0029, +0.0065]
+  all                  grid    0.963  376.5  0.2434       -  0.2434  0.2833  0.103  0.92  -0.0018 [-0.0065, +0.0029]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.963      -  0.2543       -  0.2543       -      -     -  -0.0123 [-0.0197, -0.0049]  -0.0105 [-0.0173, -0.0037]
+  pop-fallback         always  1.000   23.6  0.2381       -  0.2381  0.0877  0.405  0.87   0.0008 [-0.0002, +0.0017]   0.0026 [-0.0024, +0.0076]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.2389  0.481  0.293   0.476   0.293      -      -  -0.0008 [-0.0017, +0.0002]
+  all                   0.2407  0.497  0.321   0.492   0.322      -      -  -0.0026 [-0.0076, +0.0024]
+  flat                  0.2512  0.492  0.359   0.488   0.361      -      -  -0.0131 [-0.0200, -0.0062]
+  pop-fallback          0.2381  0.479  0.293   0.479   0.293  0.944  0.036   0.0000 [+0.0000, +0.0000]
+
+  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.
+  v4.2: MAE all = mean error over all queries (local where P does not fire); cov90 / width: share of queries with theta*_t in the 90% interval [Q(0.05), Q(0.95)] of the filtered particles after batch t (lower weighted quantiles) and its mean width, all queries (local interval where P does not fire); cov90 m / width m: queries where P fires; w_rec / w_pop: mean layer weights (three-layer sources); popfb - P = error(pop-fallback) - error(P) over all queries, negative: pop-fallback has the smaller error.
+
+=== kappa = 2
+
+revisits (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = 2: 4200 queries, 0 without a theta update yet; grid rule match rate 0.996
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.996   24.3  0.1405       -  0.1405  0.0711  0.458  0.98   0.0000 [+0.0000, +0.0000]   0.0039 [-0.0037, +0.0115]
+  all                  grid    0.996  401.8  0.1444       -  0.1444  0.2827  0.113  1.00  -0.0039 [-0.0115, +0.0037]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.996      -  0.1907       -  0.1907       -      -     -  -0.0500 [-0.0641, -0.0360]  -0.0462 [-0.0567, -0.0356]
+  pop-fallback         always  1.000   24.6  0.1401       -  0.1401  0.0719  0.457  0.98   0.0003 [-0.0001, +0.0007]   0.0041 [-0.0032, +0.0115]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.1404  0.724  0.352   0.723   0.351      -      -  -0.0003 [-0.0007, +0.0001]
+  all                   0.1443  0.738  0.415   0.737   0.415      -      -  -0.0041 [-0.0115, +0.0032]
+  flat                  0.1904  0.770  0.740   0.769   0.740      -      -  -0.0503 [-0.0642, -0.0364]
+  pop-fallback          0.1401  0.724  0.351   0.724   0.351  0.977  0.003   0.0000 [+0.0000, +0.0000]
+
+first visits (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = 2: 540 queries, 0 without a theta update yet; grid rule match rate 0.704
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.704    8.7  0.1412       -  0.1412  0.1275  0.000  0.00   0.0000 [+0.0000, +0.0000]   0.0052 [-0.0025, +0.0128]
+  all                  grid    0.704   97.4  0.1489       -  0.1489  0.2893  0.000  0.00  -0.0052 [-0.0128, +0.0025]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.704      -  0.2050       -  0.2050       -      -     -  -0.0454 [-0.0770, -0.0138]  -0.0402 [-0.0675, -0.0129]
+  pop-fallback         always  1.000   16.0  0.1362       -  0.1362  0.2107  0.000  0.00  -0.0006 [-0.0102, +0.0090]   0.0046 [-0.0053, +0.0145]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.1356  0.700  0.386   0.634   0.317      -      -   0.0006 [-0.0090, +0.0102]
+  all                   0.1408  0.720  0.428   0.668   0.377      -      -  -0.0046 [-0.0145, +0.0053]
+  flat                  0.1810  0.774  0.736   0.739   0.810      -      -  -0.0448 [-0.0728, -0.0168]
+  pop-fallback          0.1362  0.670  0.323   0.670   0.323  0.690  0.290   0.0000 [+0.0000, +0.0000]
+
+all queries (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = 2: 4740 queries, 0 without a theta update yet; grid rule match rate 0.963
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.963   23.0  0.1404       -  0.1404  0.0758  0.421  0.90   0.0000 [+0.0000, +0.0000]   0.0040 [-0.0032, +0.0112]
+  all                  grid    0.963  376.5  0.1446       -  0.1446  0.2833  0.103  0.92  -0.0040 [-0.0112, +0.0032]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.963      -  0.1918       -  0.1918       -      -     -  -0.0495 [-0.0651, -0.0339]  -0.0455 [-0.0577, -0.0332]
+  pop-fallback         always  1.000   23.6  0.1397       -  0.1397  0.0877  0.405  0.87   0.0002 [-0.0010, +0.0013]   0.0042 [-0.0024, +0.0108]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.1398  0.722  0.356   0.716   0.348      -      -  -0.0002 [-0.0013, +0.0010]
+  all                   0.1439  0.736  0.417   0.732   0.411      -      -  -0.0042 [-0.0108, +0.0024]
+  flat                  0.1893  0.770  0.739   0.767   0.746      -      -  -0.0497 [-0.0645, -0.0349]
+  pop-fallback          0.1397  0.718  0.347   0.718   0.347  0.944  0.036   0.0000 [+0.0000, +0.0000]
+
+  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.
+  v4.2: MAE all = mean error over all queries (local where P does not fire); cov90 / width: share of queries with theta*_t in the 90% interval [Q(0.05), Q(0.95)] of the filtered particles after batch t (lower weighted quantiles) and its mean width, all queries (local interval where P does not fire); cov90 m / width m: queries where P fires; w_rec / w_pop: mean layer weights (three-layer sources); popfb - P = error(pop-fallback) - error(P) over all queries, negative: pop-fallback has the smaller error.
+
+=== kappa = 4
+
+revisits (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = 4: 4200 queries, 0 without a theta update yet; grid rule match rate 0.996
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.996   24.3  0.0813       -  0.0813  0.0711  0.458  0.98   0.0000 [+0.0000, +0.0000]   0.0328 [+0.0250, +0.0406]
+  all                  grid    0.996  401.8  0.1142       -  0.1142  0.2827  0.113  1.00  -0.0328 [-0.0406, -0.0250]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.996      -  0.1836       -  0.1836       -      -     -  -0.1020 [-0.1256, -0.0783]  -0.0692 [-0.0905, -0.0479]
+  pop-fallback         always  1.000   24.6  0.0812       -  0.0812  0.0719  0.457  0.98   0.0006 [-0.0000, +0.0012]   0.0334 [+0.0256, +0.0412]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.0818  0.919  0.392   0.918   0.387      -      -  -0.0006 [-0.0012, +0.0000]
+  all                   0.1146  0.914  0.537   0.914   0.532      -      -  -0.0334 [-0.0412, -0.0256]
+  flat                  0.1838  0.970  1.563   0.970   1.562      -      -  -0.1025 [-0.1260, -0.0790]
+  pop-fallback          0.0812  0.919  0.387   0.919   0.387  0.977  0.003   0.0000 [+0.0000, +0.0000]
+
+first visits (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = 4: 540 queries, 0 without a theta update yet; grid rule match rate 0.704
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.704    8.7  0.1106       -  0.1106  0.1275  0.000  0.00   0.0000 [+0.0000, +0.0000]   0.0169 [+0.0060, +0.0278]
+  all                  grid    0.704   97.4  0.1349       -  0.1349  0.2893  0.000  0.00  -0.0169 [-0.0278, -0.0060]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.704      -  0.1901       -  0.1901       -      -     -  -0.0550 [-0.0899, -0.0201]  -0.0381 [-0.0697, -0.0065]
+  pop-fallback         always  1.000   16.0  0.1373       -  0.1373  0.2107  0.000  0.00  -0.0121 [-0.0365, +0.0122]   0.0048 [-0.0174, +0.0270]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.1252  0.859  0.640   0.814   0.389      -      -   0.0121 [-0.0122, +0.0365]
+  all                   0.1422  0.881  0.728   0.846   0.518      -      -  -0.0048 [-0.0270, +0.0174]
+  flat                  0.1802  0.956  1.491   0.947   1.602      -      -  -0.0429 [-0.0735, -0.0123]
+  pop-fallback          0.1373  0.787  0.440   0.787   0.440  0.690  0.290   0.0000 [+0.0000, +0.0000]
+
+all queries (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = 4: 4740 queries, 0 without a theta update yet; grid rule match rate 0.963
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.963   23.0  0.0837       -  0.0837  0.0758  0.421  0.90   0.0000 [+0.0000, +0.0000]   0.0310 [+0.0241, +0.0379]
+  all                  grid    0.963  376.5  0.1159       -  0.1159  0.2833  0.103  0.92  -0.0310 [-0.0379, -0.0241]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.963      -  0.1841       -  0.1841       -      -     -  -0.0966 [-0.1199, -0.0734]  -0.0656 [-0.0866, -0.0447]
+  pop-fallback         always  1.000   23.6  0.0876       -  0.0876  0.0877  0.405  0.87  -0.0009 [-0.0037, +0.0020]   0.0301 [+0.0232, +0.0371]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.0868  0.912  0.420   0.910   0.387      -      -   0.0009 [-0.0020, +0.0037]
+  all                   0.1177  0.910  0.559   0.908   0.531      -      -  -0.0301 [-0.0371, -0.0232]
+  flat                  0.1834  0.968  1.555   0.968   1.565      -      -  -0.0957 [-0.1192, -0.0723]
+  pop-fallback          0.0876  0.904  0.393   0.904   0.393  0.944  0.036   0.0000 [+0.0000, +0.0000]
+
+  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.
+  v4.2: MAE all = mean error over all queries (local where P does not fire); cov90 / width: share of queries with theta*_t in the 90% interval [Q(0.05), Q(0.95)] of the filtered particles after batch t (lower weighted quantiles) and its mean width, all queries (local interval where P does not fire); cov90 m / width m: queries where P fires; w_rec / w_pop: mean layer weights (three-layer sources); popfb - P = error(pop-fallback) - error(P) over all queries, negative: pop-fallback has the smaller error.
+
+=== kappa = 8
+
+revisits (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = 8: 4200 queries, 0 without a theta update yet; grid rule match rate 0.996
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.996   24.3  0.1504       -  0.1504  0.0711  0.458  0.98   0.0000 [+0.0000, +0.0000]   0.0626 [+0.0493, +0.0760]
+  all                  grid    0.996  401.8  0.2133       -  0.2133  0.2827  0.113  1.00  -0.0626 [-0.0760, -0.0493]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.996      -  0.3285       -  0.3285       -      -     -  -0.1775 [-0.2202, -0.1348]  -0.1149 [-0.1574, -0.0723]
+  pop-fallback         always  1.000   24.6  0.1507       -  0.1507  0.0719  0.457  0.98   0.0006 [+0.0002, +0.0010]   0.0633 [+0.0499, +0.0766]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.1513  1.000  2.264   1.000   2.262      -      -  -0.0006 [-0.0010, -0.0002]
+  all                   0.2140  1.000  2.464   1.000   2.463      -      -  -0.0633 [-0.0766, -0.0499]
+  flat                  0.3288  1.000  2.701   1.000   2.701      -      -  -0.1781 [-0.2207, -0.1356]
+  pop-fallback          0.1507  1.000  2.263   1.000   2.263  0.977  0.003   0.0000 [+0.0000, +0.0000]
+
+first visits (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = 8: 540 queries, 0 without a theta update yet; grid rule match rate 0.704
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.704    8.7  0.1701       -  0.1701  0.1275  0.000  0.00   0.0000 [+0.0000, +0.0000]   0.0327 [+0.0182, +0.0471]
+  all                  grid    0.704   97.4  0.2158       -  0.2158  0.2893  0.000  0.00  -0.0327 [-0.0471, -0.0182]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.704      -  0.3360       -  0.3360       -      -     -  -0.1140 [-0.1551, -0.0728]  -0.0813 [-0.1249, -0.0377]
+  pop-fallback         always  1.000   16.0  0.1876       -  0.1876  0.2107  0.000  0.00   0.0073 [-0.0074, +0.0221]   0.0400 [+0.0237, +0.0563]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.1949  0.998  2.410   0.997   2.303      -      -  -0.0073 [-0.0221, +0.0074]
+  all                   0.2276  1.000  2.535   1.000   2.473      -      -  -0.0400 [-0.0563, -0.0237]
+  flat                  0.3089  1.000  2.702   1.000   2.702      -      -  -0.1213 [-0.1645, -0.0781]
+  pop-fallback          0.1876  0.998  2.353   0.998   2.353  0.690  0.290   0.0000 [+0.0000, +0.0000]
+
+all queries (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = 8: 4740 queries, 0 without a theta update yet; grid rule match rate 0.963
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.963   23.0  0.1521       -  0.1521  0.0758  0.421  0.90   0.0000 [+0.0000, +0.0000]   0.0592 [+0.0461, +0.0724]
+  all                  grid    0.963  376.5  0.2136       -  0.2136  0.2833  0.103  0.92  -0.0592 [-0.0724, -0.0461]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.963      -  0.3291       -  0.3291       -      -     -  -0.1703 [-0.2121, -0.1285]  -0.1111 [-0.1530, -0.0691]
+  pop-fallback         always  1.000   23.6  0.1549       -  0.1549  0.0877  0.405  0.87   0.0014 [-0.0005, +0.0033]   0.0606 [+0.0476, +0.0737]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.1563  1.000  2.280   1.000   2.265      -      -  -0.0014 [-0.0033, +0.0005]
+  all                   0.2155  1.000  2.472   1.000   2.464      -      -  -0.0606 [-0.0737, -0.0476]
+  flat                  0.3266  1.000  2.701   1.000   2.701      -      -  -0.1717 [-0.2134, -0.1299]
+  pop-fallback          0.1549  1.000  2.273   1.000   2.273  0.944  0.036   0.0000 [+0.0000, +0.0000]
+
+  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.
+  v4.2: MAE all = mean error over all queries (local where P does not fire); cov90 / width: share of queries with theta*_t in the 90% interval [Q(0.05), Q(0.95)] of the filtered particles after batch t (lower weighted quantiles) and its mean width, all queries (local interval where P does not fire); cov90 m / width m: queries where P fires; w_rec / w_pop: mean layer weights (three-layer sources); popfb - P = error(pop-fallback) - error(P) over all queries, negative: pop-fallback has the smaller error.
+
+=== kappa = inf
+
+revisits (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = inf: 4200 queries, 4200 without a theta update yet; grid rule match rate 0.996
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.996   24.3  0.3660  0.3660       -  0.0711  0.458  0.98   0.0000 [+0.0000, +0.0000]  -0.0003 [-0.0013, +0.0007]
+  all                  grid    0.996  401.8  0.3656  0.3656       -  0.2827  0.113  1.00   0.0003 [-0.0007, +0.0013]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.996      -  0.3664  0.3664       -       -      -     -  -0.0004 [-0.0013, +0.0004]  -0.0007 [-0.0016, +0.0002]
+  pop-fallback         always  1.000   24.6  0.3662  0.3662       -  0.0719  0.457  0.98   0.0000 [-0.0000, +0.0001]  -0.0003 [-0.0013, +0.0008]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.3662  1.000  2.689   1.000   2.689      -      -  -0.0000 [-0.0001, +0.0000]
+  all                   0.3659  1.000  2.688   1.000   2.688      -      -   0.0003 [-0.0008, +0.0013]
+  flat                  0.3666  1.000  2.697   1.000   2.697      -      -  -0.0004 [-0.0013, +0.0004]
+  pop-fallback          0.3662  1.000  2.689   1.000   2.689  0.977  0.003   0.0000 [+0.0000, +0.0000]
+
+first visits (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = inf: 540 queries, 540 without a theta update yet; grid rule match rate 0.704
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.704    8.7  0.3781  0.3781       -  0.1275  0.000  0.00   0.0000 [+0.0000, +0.0000]  -0.0005 [-0.0019, +0.0010]
+  all                  grid    0.704   97.4  0.3774  0.3774       -  0.2893  0.000  0.00   0.0005 [-0.0010, +0.0019]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.704      -  0.3791  0.3791       -       -      -     -  -0.0007 [-0.0026, +0.0013]  -0.0011 [-0.0024, +0.0002]
+  pop-fallback         always  1.000   16.0  0.3438  0.3438       -  0.2107  0.000  0.00   0.0009 [-0.0000, +0.0018]   0.0005 [-0.0012, +0.0021]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.3447  1.000  2.690   1.000   2.687      -      -  -0.0009 [-0.0018, +0.0000]
+  all                   0.3442  1.000  2.690   1.000   2.688      -      -  -0.0005 [-0.0021, +0.0012]
+  flat                  0.3454  1.000  2.697   1.000   2.698      -      -  -0.0016 [-0.0040, +0.0009]
+  pop-fallback          0.3438  1.000  2.687   1.000   2.687  0.690  0.290   0.0000 [+0.0000, +0.0000]
+
+all queries (n = 1..3), mean over 10 seeds [paired 95% t interval over seeds]; kappa = inf: 4740 queries, 4740 without a theta update yet; grid rule match rate 0.963
+  source        flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance             grid    0.963   23.0  0.3668  0.3668       -  0.0758  0.421  0.90   0.0000 [+0.0000, +0.0000]  -0.0003 [-0.0012, +0.0005]
+  all                  grid    0.963  376.5  0.3664  0.3664       -  0.2833  0.103  0.92   0.0003 [-0.0005, +0.0012]   0.0000 [+0.0000, +0.0000]
+  flat                 grid    0.963      -  0.3672  0.3672       -       -      -     -  -0.0005 [-0.0013, +0.0004]  -0.0008 [-0.0016, +0.0001]
+  pop-fallback         always  1.000   23.6  0.3636  0.3636       -  0.0877  0.405  0.87   0.0001 [+0.0000, +0.0002]  -0.0002 [-0.0010, +0.0006]
+  v4.2: source         MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance              0.3638  1.000  2.689   1.000   2.689      -      -  -0.0001 [-0.0002, -0.0000]
+  all                   0.3634  1.000  2.688   1.000   2.688      -      -   0.0002 [-0.0006, +0.0010]
+  flat                  0.3642  1.000  2.697   1.000   2.697      -      -  -0.0006 [-0.0014, +0.0003]
+  pop-fallback          0.3636  1.000  2.689   1.000   2.689  0.944  0.036   0.0000 [+0.0000, +0.0000]
+
+  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.
+  v4.2: MAE all = mean error over all queries (local where P does not fire); cov90 / width: share of queries with theta*_t in the 90% interval [Q(0.05), Q(0.95)] of the filtered particles after batch t (lower weighted quantiles) and its mean width, all queries (local interval where P does not fire); cov90 m / width m: queries where P fires; w_rec / w_pop: mean layer weights (three-layer sources); popfb - P = error(pop-fallback) - error(P) over all queries, negative: pop-fallback has the smaller error.
+
+grid kappa: revisits (n = 1..3); distance - P, mean over seeds [paired 95% t interval]
+  kappa        queries  match MAE dist  all                         flat                        pop-fallback                
+  0               4200  0.996   0.2411  -0.0019 [-0.0069, +0.0032]  -0.0105 [-0.0188, -0.0022]   0.0001 [-0.0001, +0.0002]  
+  2               4200  0.996   0.1405  -0.0039 [-0.0115, +0.0037]  -0.0500 [-0.0641, -0.0360]   0.0003 [-0.0001, +0.0007]  
+  4               4200  0.996   0.0813  -0.0328 [-0.0406, -0.0250]  -0.1020 [-0.1256, -0.0783]   0.0006 [-0.0000, +0.0012]  
+  8               4200  0.996   0.1504  -0.0626 [-0.0760, -0.0493]  -0.1775 [-0.2202, -0.1348]   0.0006 [+0.0002, +0.0010]  
+  inf             4200  0.996   0.3660   0.0003 [-0.0007, +0.0013]  -0.0004 [-0.0013, +0.0004]   0.0000 [-0.0000, +0.0001]  
+
+v4.2 grid kappa: revisits (n = 1..3); pop-fallback - P, mean over seeds [paired 95% t interval]
+  kappa        queries  distance                    all                         flat                        
+  0               4200  -0.0001 [-0.0002, +0.0001]  -0.0019 [-0.0069, +0.0031]  -0.0105 [-0.0188, -0.0023]  
+  2               4200  -0.0003 [-0.0007, +0.0001]  -0.0041 [-0.0115, +0.0032]  -0.0503 [-0.0642, -0.0364]  
+  4               4200  -0.0006 [-0.0012, +0.0000]  -0.0334 [-0.0412, -0.0256]  -0.1025 [-0.1260, -0.0790]  
+  8               4200  -0.0006 [-0.0010, -0.0002]  -0.0633 [-0.0766, -0.0499]  -0.1781 [-0.2207, -0.1356]  
+  inf             4200  -0.0000 [-0.0001, +0.0000]   0.0003 [-0.0008, +0.0013]  -0.0004 [-0.0013, +0.0004]  
+
+v4.2 grid kappa: revisits (n = 1..3); MAE over all queries / cov90 / width of the 90% interval, mean over seeds
+  kappa        queries  distance             all                  flat                 pop-fallback         
+  0               4200  0.2406 0.482 0.295   0.2424 0.497 0.323   0.2510 0.493 0.362   0.2405 0.482 0.294   
+  2               4200  0.1404 0.724 0.352   0.1443 0.738 0.415   0.1904 0.770 0.740   0.1401 0.724 0.351   
+  4               4200  0.0818 0.919 0.392   0.1146 0.914 0.537   0.1838 0.970 1.563   0.0812 0.919 0.387   
+  8               4200  0.1513 1.000 2.264   0.2140 1.000 2.464   0.3288 1.000 2.701   0.1507 1.000 2.263   
+  inf             4200  0.3662 1.000 2.689   0.3659 1.000 2.688   0.3666 1.000 2.697   0.3662 1.000 2.689   
+
+grid kappa: first visits (n = 1..3); distance - P, mean over seeds [paired 95% t interval]
+  kappa        queries  match MAE dist  all                         flat                        pop-fallback                
+  0                540  0.704   0.2461  -0.0013 [-0.0074, +0.0048]  -0.0265 [-0.0434, -0.0097]   0.0063 [-0.0024, +0.0150]  
+  2                540  0.704   0.1412  -0.0052 [-0.0128, +0.0025]  -0.0454 [-0.0770, -0.0138]  -0.0006 [-0.0102, +0.0090]  
+  4                540  0.704   0.1106  -0.0169 [-0.0278, -0.0060]  -0.0550 [-0.0899, -0.0201]  -0.0121 [-0.0365, +0.0122]  
+  8                540  0.704   0.1701  -0.0327 [-0.0471, -0.0182]  -0.1140 [-0.1551, -0.0728]   0.0073 [-0.0074, +0.0221]  
+  inf              540  0.704   0.3781   0.0005 [-0.0010, +0.0019]  -0.0007 [-0.0026, +0.0013]   0.0009 [-0.0000, +0.0018]  
+
+v4.2 grid kappa: first visits (n = 1..3); pop-fallback - P, mean over seeds [paired 95% t interval]
+  kappa        queries  distance                    all                         flat                        
+  0                540  -0.0063 [-0.0150, +0.0024]  -0.0076 [-0.0206, +0.0055]  -0.0328 [-0.0492, -0.0164]  
+  2                540   0.0006 [-0.0090, +0.0102]  -0.0046 [-0.0145, +0.0053]  -0.0448 [-0.0728, -0.0168]  
+  4                540   0.0121 [-0.0122, +0.0365]  -0.0048 [-0.0270, +0.0174]  -0.0429 [-0.0735, -0.0123]  
+  8                540  -0.0073 [-0.0221, +0.0074]  -0.0400 [-0.0563, -0.0237]  -0.1213 [-0.1645, -0.0781]  
+  inf              540  -0.0009 [-0.0018, +0.0000]  -0.0005 [-0.0021, +0.0012]  -0.0016 [-0.0040, +0.0009]  
+
+v4.2 grid kappa: first visits (n = 1..3); MAE over all queries / cov90 / width of the 90% interval, mean over seeds
+  kappa        queries  distance             all                  flat                 pop-fallback         
+  0                540  0.2257 0.480 0.281   0.2270 0.494 0.305   0.2522 0.489 0.331   0.2194 0.456 0.282   
+  2                540  0.1356 0.700 0.386   0.1408 0.720 0.428   0.1810 0.774 0.736   0.1362 0.670 0.323   
+  4                540  0.1252 0.859 0.640   0.1422 0.881 0.728   0.1802 0.956 1.491   0.1373 0.787 0.440   
+  8                540  0.1949 0.998 2.410   0.2276 1.000 2.535   0.3089 1.000 2.702   0.1876 0.998 2.353   
+  inf              540  0.3447 1.000 2.690   0.3442 1.000 2.690   0.3454 1.000 2.697   0.3438 1.000 2.687   
+
+grid kappa: all queries (n = 1..3); distance - P, mean over seeds [paired 95% t interval]
+  kappa        queries  match MAE dist  all                         flat                        pop-fallback                
+  0               4740  0.963   0.2415  -0.0018 [-0.0065, +0.0029]  -0.0123 [-0.0197, -0.0049]   0.0008 [-0.0002, +0.0017]  
+  2               4740  0.963   0.1404  -0.0040 [-0.0112, +0.0032]  -0.0495 [-0.0651, -0.0339]   0.0002 [-0.0010, +0.0013]  
+  4               4740  0.963   0.0837  -0.0310 [-0.0379, -0.0241]  -0.0966 [-0.1199, -0.0734]  -0.0009 [-0.0037, +0.0020]  
+  8               4740  0.963   0.1521  -0.0592 [-0.0724, -0.0461]  -0.1703 [-0.2121, -0.1285]   0.0014 [-0.0005, +0.0033]  
+  inf             4740  0.963   0.3668   0.0003 [-0.0005, +0.0012]  -0.0005 [-0.0013, +0.0004]   0.0001 [+0.0000, +0.0002]  
+
+v4.2 grid kappa: all queries (n = 1..3); pop-fallback - P, mean over seeds [paired 95% t interval]
+  kappa        queries  distance                    all                         flat                        
+  0               4740  -0.0008 [-0.0017, +0.0002]  -0.0026 [-0.0076, +0.0024]  -0.0131 [-0.0200, -0.0062]  
+  2               4740  -0.0002 [-0.0013, +0.0010]  -0.0042 [-0.0108, +0.0024]  -0.0497 [-0.0645, -0.0349]  
+  4               4740   0.0009 [-0.0020, +0.0037]  -0.0301 [-0.0371, -0.0232]  -0.0957 [-0.1192, -0.0723]  
+  8               4740  -0.0014 [-0.0033, +0.0005]  -0.0606 [-0.0737, -0.0476]  -0.1717 [-0.2134, -0.1299]  
+  inf             4740  -0.0001 [-0.0002, -0.0000]   0.0002 [-0.0006, +0.0010]  -0.0006 [-0.0014, +0.0003]  
+
+v4.2 grid kappa: all queries (n = 1..3); MAE over all queries / cov90 / width of the 90% interval, mean over seeds
+  kappa        queries  distance             all                  flat                 pop-fallback         
+  0               4740  0.2389 0.481 0.293   0.2407 0.497 0.321   0.2512 0.492 0.359   0.2381 0.479 0.293   
+  2               4740  0.1398 0.722 0.356   0.1439 0.736 0.417   0.1893 0.770 0.739   0.1397 0.718 0.347   
+  4               4740  0.0868 0.912 0.420   0.1177 0.910 0.559   0.1834 0.968 1.555   0.0876 0.904 0.393   
+  8               4740  0.1563 1.000 2.280   0.2155 1.000 2.472   0.3266 1.000 2.701   0.1549 1.000 2.273   
+  inf             4740  0.3638 1.000 2.689   0.3634 1.000 2.688   0.3642 1.000 2.697   0.3636 1.000 2.689   

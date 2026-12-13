@@ -1,0 +1,611 @@
+quick theta screen: figs/recall/s02/v4o/tuned_v4o.json (e0.45: eps=0.45, beta=1.0, m=6; q=0.05, h=0.02, w_flat=0.02), seeds [1000, 1001, 1002], phases ['reset', 'random'], MRConfig {'design': 'H', 'partial_width': 0.25}
+
+=== kappa = 0
+sources: distance, all, flat, pop-fallback, three-layer:0.1, three-layer:0.3, pop-only, three-layer-vh:0.01; obs sources: not listed (3355 of 6876 batches miss a quarter of [0, 1])
+seed=1000 phase=reset design=H kappa=0 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.986), first-visit queries 27 (grid match 0.667), batches missing a quarter 0.507: mean alpha 1.000, alpha 0 0.000, 35.9 s
+seed=1000 phase=random design=H kappa=0 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.981), first-visit queries 27 (grid match 0.519), batches missing a quarter 0.470: mean alpha 1.000, alpha 0 0.000, 36.4 s
+seed=1001 phase=reset design=H kappa=0 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.962), first-visit queries 27 (grid match 0.407), batches missing a quarter 0.480: mean alpha 1.000, alpha 0 0.000, 35.1 s
+seed=1001 phase=random design=H kappa=0 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.933), first-visit queries 27 (grid match 0.519), batches missing a quarter 0.462: mean alpha 1.000, alpha 0 0.000, 35.2 s
+seed=1002 phase=reset design=H kappa=0 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 0.976), first-visit queries 27 (grid match 0.630), batches missing a quarter 0.511: mean alpha 1.000, alpha 0 0.000, 38.5 s
+seed=1002 phase=random design=H kappa=0 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.704), batches missing a quarter 0.495: mean alpha 1.000, alpha 0 0.000, 38.5 s
+
+=== kappa = 1
+sources: distance, all, flat, pop-fallback, three-layer:0.1, three-layer:0.3, pop-only, three-layer-vh:0.01; obs sources: not listed (3355 of 6876 batches miss a quarter of [0, 1])
+seed=1000 phase=reset design=H kappa=1 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.986), first-visit queries 27 (grid match 0.667), batches missing a quarter 0.507: mean alpha 0.250, alpha 0 0.000, 35.7 s
+seed=1000 phase=random design=H kappa=1 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.981), first-visit queries 27 (grid match 0.519), batches missing a quarter 0.470: mean alpha 0.250, alpha 0 0.000, 35.7 s
+seed=1001 phase=reset design=H kappa=1 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.962), first-visit queries 27 (grid match 0.407), batches missing a quarter 0.480: mean alpha 0.250, alpha 0 0.000, 35.3 s
+seed=1001 phase=random design=H kappa=1 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.933), first-visit queries 27 (grid match 0.519), batches missing a quarter 0.462: mean alpha 0.250, alpha 0 0.000, 35.2 s
+seed=1002 phase=reset design=H kappa=1 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 0.976), first-visit queries 27 (grid match 0.630), batches missing a quarter 0.511: mean alpha 0.250, alpha 0 0.000, 38.2 s
+seed=1002 phase=random design=H kappa=1 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.704), batches missing a quarter 0.495: mean alpha 0.250, alpha 0 0.000, 37.5 s
+
+=== kappa = 2
+sources: distance, all, flat, pop-fallback, three-layer:0.1, three-layer:0.3, pop-only, three-layer-vh:0.01; obs sources: not listed (3355 of 6876 batches miss a quarter of [0, 1])
+seed=1000 phase=reset design=H kappa=2 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.986), first-visit queries 27 (grid match 0.667), batches missing a quarter 0.507: mean alpha 0.062, alpha 0 0.000, 35.8 s
+seed=1000 phase=random design=H kappa=2 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.981), first-visit queries 27 (grid match 0.519), batches missing a quarter 0.470: mean alpha 0.062, alpha 0 0.000, 36.7 s
+seed=1001 phase=reset design=H kappa=2 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.962), first-visit queries 27 (grid match 0.407), batches missing a quarter 0.480: mean alpha 0.062, alpha 0 0.000, 38.1 s
+seed=1001 phase=random design=H kappa=2 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.933), first-visit queries 27 (grid match 0.519), batches missing a quarter 0.462: mean alpha 0.062, alpha 0 0.000, 38.1 s
+seed=1002 phase=reset design=H kappa=2 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 0.976), first-visit queries 27 (grid match 0.630), batches missing a quarter 0.511: mean alpha 0.062, alpha 0 0.000, 37.8 s
+seed=1002 phase=random design=H kappa=2 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.704), batches missing a quarter 0.495: mean alpha 0.062, alpha 0 0.000, 36.9 s
+
+=== kappa = 4
+sources: distance, all, flat, pop-fallback, three-layer:0.1, three-layer:0.3, pop-only, three-layer-vh:0.01; obs sources: not listed (3355 of 6876 batches miss a quarter of [0, 1])
+seed=1000 phase=reset design=H kappa=4 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.986), first-visit queries 27 (grid match 0.667), batches missing a quarter 0.507: mean alpha 0.004, alpha 0 0.000, 34.0 s
+seed=1000 phase=random design=H kappa=4 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.981), first-visit queries 27 (grid match 0.519), batches missing a quarter 0.470: mean alpha 0.004, alpha 0 0.000, 34.3 s
+seed=1001 phase=reset design=H kappa=4 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.962), first-visit queries 27 (grid match 0.407), batches missing a quarter 0.480: mean alpha 0.004, alpha 0 0.000, 33.8 s
+seed=1001 phase=random design=H kappa=4 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.933), first-visit queries 27 (grid match 0.519), batches missing a quarter 0.462: mean alpha 0.004, alpha 0 0.000, 33.8 s
+seed=1002 phase=reset design=H kappa=4 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 0.976), first-visit queries 27 (grid match 0.630), batches missing a quarter 0.511: mean alpha 0.004, alpha 0 0.000, 37.0 s
+seed=1002 phase=random design=H kappa=4 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.704), batches missing a quarter 0.495: mean alpha 0.004, alpha 0 0.000, 36.6 s
+
+=== kappa = 8
+sources: distance, all, flat, pop-fallback, three-layer:0.1, three-layer:0.3, pop-only, three-layer-vh:0.01; obs sources: not listed (3355 of 6876 batches miss a quarter of [0, 1])
+seed=1000 phase=reset design=H kappa=8 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.986), first-visit queries 27 (grid match 0.667), batches missing a quarter 0.507: mean alpha 0.000, alpha 0 0.000, 35.1 s
+seed=1000 phase=random design=H kappa=8 M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.981), first-visit queries 27 (grid match 0.519), batches missing a quarter 0.470: mean alpha 0.000, alpha 0 0.000, 34.0 s
+seed=1001 phase=reset design=H kappa=8 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.962), first-visit queries 27 (grid match 0.407), batches missing a quarter 0.480: mean alpha 0.000, alpha 0 0.000, 33.3 s
+seed=1001 phase=random design=H kappa=8 M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.933), first-visit queries 27 (grid match 0.519), batches missing a quarter 0.462: mean alpha 0.000, alpha 0 0.000, 33.6 s
+seed=1002 phase=reset design=H kappa=8 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 0.976), first-visit queries 27 (grid match 0.630), batches missing a quarter 0.511: mean alpha 0.000, alpha 0 0.000, 39.3 s
+seed=1002 phase=random design=H kappa=8 M=1024: T=1197, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.704), batches missing a quarter 0.495: mean alpha 0.000, alpha 0 0.000, 40.8 s
+
+=== kappa = inf
+sources: distance, all, flat, pop-fallback, three-layer:0.1, three-layer:0.3, pop-only, three-layer-vh:0.01; obs sources: not listed (3355 of 6876 batches miss a quarter of [0, 1])
+seed=1000 phase=reset design=H kappa=inf M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.986), first-visit queries 27 (grid match 0.667), batches missing a quarter 0.507: mean alpha 0.000, alpha 0 1.000, 36.7 s
+seed=1000 phase=random design=H kappa=inf M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.981), first-visit queries 27 (grid match 0.519), batches missing a quarter 0.470: mean alpha 0.000, alpha 0 1.000, 36.7 s
+seed=1001 phase=reset design=H kappa=inf M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.962), first-visit queries 27 (grid match 0.407), batches missing a quarter 0.480: mean alpha 0.000, alpha 0 1.000, 33.6 s
+seed=1001 phase=random design=H kappa=inf M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.933), first-visit queries 27 (grid match 0.519), batches missing a quarter 0.462: mean alpha 0.000, alpha 0 1.000, 40.5 s
+seed=1002 phase=reset design=H kappa=inf M=1024: T=1197, 80 segments, revisit queries 210 (grid match 0.976), first-visit queries 27 (grid match 0.630), batches missing a quarter 0.511: mean alpha 0.000, alpha 0 1.000, 51.2 s
+seed=1002 phase=random design=H kappa=inf M=1024: T=1197, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.704), batches missing a quarter 0.495: mean alpha 0.000, alpha 0 1.000, 49.0 s
+
+=== kappa = alpha-oracle:0.05
+sources: distance, all, flat, pop-fallback, three-layer:0.1, three-layer:0.3, pop-only, three-layer-vh:0.01; obs sources: not listed (3355 of 6876 batches miss a quarter of [0, 1])
+seed=1000 phase=reset design=H kappa=alpha-oracle:0.05 (ORACLE gate) M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.986), first-visit queries 27 (grid match 0.667), batches missing a quarter 0.507: mean alpha 0.148, alpha 0 0.852, 52.0 s
+seed=1000 phase=random design=H kappa=alpha-oracle:0.05 (ORACLE gate) M=1024: T=1133, 80 segments, revisit queries 210 (grid match 0.981), first-visit queries 27 (grid match 0.519), batches missing a quarter 0.470: mean alpha 0.145, alpha 0 0.855, 49.3 s
+seed=1001 phase=reset design=H kappa=alpha-oracle:0.05 (ORACLE gate) M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.962), first-visit queries 27 (grid match 0.407), batches missing a quarter 0.480: mean alpha 0.154, alpha 0 0.846, 47.3 s
+seed=1001 phase=random design=H kappa=alpha-oracle:0.05 (ORACLE gate) M=1024: T=1108, 80 segments, revisit queries 210 (grid match 0.933), first-visit queries 27 (grid match 0.519), batches missing a quarter 0.462: mean alpha 0.139, alpha 0 0.861, 46.8 s
+seed=1002 phase=reset design=H kappa=alpha-oracle:0.05 (ORACLE gate) M=1024: T=1197, 80 segments, revisit queries 210 (grid match 0.976), first-visit queries 27 (grid match 0.630), batches missing a quarter 0.511: mean alpha 0.193, alpha 0 0.807, 48.9 s
+seed=1002 phase=random design=H kappa=alpha-oracle:0.05 (ORACLE gate) M=1024: T=1197, 80 segments, revisit queries 210 (grid match 0.995), first-visit queries 27 (grid match 0.704), batches missing a quarter 0.495: mean alpha 0.164, alpha 0 0.836, 36.3 s
+
+wrote C:/Users/qin79/Desktop/Online_Bayesian_Experiment/BRPC/figs/recall/s02/v4.2/screen3/pw25.json
+
+=== kappa = 0
+
+revisits (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 0: 1260 queries, 0 without a theta update yet; grid rule match rate 0.972
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.972   20.2  0.3863       -  0.3863  0.0644  0.506  0.95   0.0000 [+0.0000, +0.0000]   0.0059 [-0.0035, +0.0152]
+  all                        grid    0.972  421.6  0.3924       -  0.3924  0.2655  0.111  1.00  -0.0059 [-0.0152, +0.0035]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.972      -  0.4056       -  0.4056       -      -     -  -0.0186 [-0.0342, -0.0031]  -0.0128 [-0.0191, -0.0064]
+  pop-fallback               always  1.000   25.2  0.3884       -  0.3884  0.0719  0.496  0.95   0.0017 [-0.0045, +0.0080]   0.0076 [-0.0072, +0.0224]
+  three-layer:0.1            always  1.000  435.4  0.3910       -  0.3910  0.0918  0.456  1.00  -0.0009 [-0.0119, +0.0101]   0.0050 [-0.0153, +0.0253]
+  three-layer:0.3            always  1.000  435.4  0.3888       -  0.3888  0.1316  0.378  1.00   0.0013 [-0.0047, +0.0074]   0.0072 [-0.0067, +0.0211]
+  pop-only                   always  1.000  415.7  0.3943       -  0.3943  0.2669  0.113  1.00  -0.0042 [-0.0098, +0.0015]   0.0017 [-0.0045, +0.0080]
+  three-layer-vh:0.01        always  1.000  429.9  0.3892       -  0.3892  0.1921  0.270  0.99   0.0009 [-0.0064, +0.0082]   0.0068 [-0.0041, +0.0177]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.3901  0.543  0.264   0.548   0.261      -      -  -0.0017 [-0.0080, +0.0045]
+  all                     0.3960  0.549  0.302   0.554   0.300      -      -  -0.0076 [-0.0224, +0.0072]
+  flat                    0.4087  0.545  0.328   0.550   0.326      -      -  -0.0204 [-0.0409, +0.0002]
+  pop-fallback            0.3884  0.544  0.262   0.544   0.262  0.953  0.027   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.3910  0.541  0.264   0.541   0.264  0.856  0.124  -0.0026 [-0.0089, +0.0037]
+  three-layer:0.3         0.3888  0.547  0.272   0.547   0.272  0.661  0.319  -0.0004 [-0.0021, +0.0012]
+  pop-only                0.3943  0.550  0.300   0.550   0.300      -      -  -0.0059 [-0.0152, +0.0035]
+  three-layer-vh:0.01     0.3892  0.550  0.282   0.550   0.282  0.306  0.674  -0.0008 [-0.0079, +0.0063]
+
+first visits (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 0: 162 queries, 0 without a theta update yet; grid rule match rate 0.574
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.574    6.6  0.5135       -  0.5135  0.1243  0.000  0.00   0.0000 [+0.0000, +0.0000]   0.0011 [-0.0050, +0.0073]
+  all                        grid    0.574   97.7  0.5154       -  0.5154  0.2260  0.000  0.00  -0.0011 [-0.0073, +0.0050]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.574      -  0.5194       -  0.5194       -      -     -  -0.0031 [-0.0180, +0.0119]  -0.0019 [-0.0126, +0.0088]
+  pop-fallback               always  1.000   23.1  0.5022       -  0.5022  0.2405  0.000  0.00  -0.0411 [-0.0771, -0.0050]  -0.0399 [-0.0811, +0.0013]
+  three-layer:0.1            always  1.000   76.9  0.4980       -  0.4980  0.2462  0.000  0.00  -0.0369 [-0.0860, +0.0122]  -0.0357 [-0.0905, +0.0191]
+  three-layer:0.3            always  1.000   76.9  0.5022       -  0.5022  0.2576  0.000  0.00  -0.0411 [-0.0742, -0.0080]  -0.0399 [-0.0777, -0.0022]
+  pop-only                   always  1.000   73.2  0.5033       -  0.5033  0.2963  0.000  0.00  -0.0422 [-0.0735, -0.0110]  -0.0411 [-0.0771, -0.0050]
+  three-layer-vh:0.01        always  1.000   69.8  0.5011       -  0.5011  0.2674  0.000  0.00  -0.0400 [-0.0766, -0.0034]  -0.0389 [-0.0797, +0.0020]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.4611  0.432  0.241   0.395   0.202      -      -   0.0411 [+0.0050, +0.0771]
+  all                     0.4623  0.444  0.271   0.416   0.258      -      -   0.0399 [-0.0013, +0.0811]
+  flat                    0.4642  0.457  0.290   0.440   0.290      -      -   0.0380 [-0.0051, +0.0811]
+  pop-fallback            0.5022  0.420  0.288   0.420   0.288  0.563  0.417   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.4980  0.432  0.289   0.432   0.289  0.505  0.475   0.0042 [-0.0113, +0.0197]
+  three-layer:0.3         0.5022  0.420  0.292   0.420   0.292  0.390  0.590  -0.0000 [-0.0063, +0.0062]
+  pop-only                0.5033  0.432  0.319   0.432   0.319      -      -  -0.0011 [-0.0073, +0.0050]
+  three-layer-vh:0.01     0.5011  0.426  0.314   0.426   0.314  0.315  0.665   0.0011 [-0.0078, +0.0099]
+
+all queries (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 0: 1422 queries, 0 without a theta update yet; grid rule match rate 0.927
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.927   19.2  0.3953       -  0.3953  0.0686  0.471  0.88   0.0000 [+0.0000, +0.0000]   0.0053 [-0.0030, +0.0137]
+  all                        grid    0.927  398.4  0.4011       -  0.4011  0.2627  0.103  0.93  -0.0053 [-0.0137, +0.0030]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.927      -  0.4136       -  0.4136       -      -     -  -0.0169 [-0.0320, -0.0017]  -0.0115 [-0.0184, -0.0047]
+  pop-fallback               always  1.000   25.0  0.4013       -  0.4013  0.0912  0.439  0.84  -0.0032 [-0.0057, -0.0006]   0.0022 [-0.0088, +0.0131]
+  three-layer:0.1            always  1.000  394.6  0.4032       -  0.4032  0.1094  0.404  0.89  -0.0050 [-0.0141, +0.0041]   0.0003 [-0.0168, +0.0175]
+  three-layer:0.3            always  1.000  394.6  0.4017       -  0.4017  0.1460  0.335  0.89  -0.0035 [-0.0051, -0.0019]   0.0018 [-0.0076, +0.0113]
+  pop-only                   always  1.000  376.7  0.4067       -  0.4067  0.2703  0.100  0.89  -0.0085 [-0.0143, -0.0027]  -0.0032 [-0.0057, -0.0006]
+  three-layer-vh:0.01        always  1.000  388.9  0.4019       -  0.4019  0.2007  0.239  0.88  -0.0038 [-0.0088, +0.0013]   0.0016 [-0.0037, +0.0068]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.3982  0.530  0.261   0.537   0.257      -      -   0.0032 [+0.0006, +0.0057]
+  all                     0.4035  0.537  0.298   0.545   0.297      -      -  -0.0022 [-0.0131, +0.0088]
+  flat                    0.4151  0.535  0.323   0.543   0.324      -      -  -0.0137 [-0.0314, +0.0040]
+  pop-fallback            0.4013  0.530  0.265   0.530   0.265  0.908  0.072   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.4032  0.529  0.267   0.529   0.267  0.816  0.164  -0.0018 [-0.0085, +0.0048]
+  three-layer:0.3         0.4017  0.532  0.274   0.532   0.274  0.630  0.350  -0.0004 [-0.0025, +0.0018]
+  pop-only                0.4067  0.537  0.303   0.537   0.303      -      -  -0.0053 [-0.0137, +0.0030]
+  three-layer-vh:0.01     0.4019  0.536  0.286   0.536   0.286  0.307  0.673  -0.0006 [-0.0079, +0.0067]
+
+  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.
+  v4.2: MAE all = mean error over all queries (local where P does not fire); cov90 / width: share of queries with theta*_t in the 90% interval [Q(0.05), Q(0.95)] of the filtered particles after batch t (lower weighted quantiles) and its mean width, all queries (local interval where P does not fire); cov90 m / width m: queries where P fires; w_rec / w_pop: mean layer weights (three-layer sources); popfb - P = error(pop-fallback) - error(P) over all queries, negative: pop-fallback has the smaller error.
+
+=== kappa = 1
+
+revisits (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 1: 1260 queries, 0 without a theta update yet; grid rule match rate 0.972
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.972   20.2  0.3430       -  0.3430  0.0644  0.506  0.95   0.0000 [+0.0000, +0.0000]   0.0051 [-0.0041, +0.0144]
+  all                        grid    0.972  421.6  0.3483       -  0.3483  0.2655  0.111  1.00  -0.0051 [-0.0144, +0.0041]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.972      -  0.3721       -  0.3721       -      -     -  -0.0283 [-0.0397, -0.0168]  -0.0231 [-0.0293, -0.0170]
+  pop-fallback               always  1.000   25.2  0.3416       -  0.3416  0.0719  0.496  0.95   0.0016 [-0.0046, +0.0078]   0.0067 [-0.0086, +0.0220]
+  three-layer:0.1            always  1.000  435.4  0.3415       -  0.3415  0.0918  0.456  1.00   0.0016 [-0.0067, +0.0099]   0.0067 [-0.0107, +0.0242]
+  three-layer:0.3            always  1.000  435.4  0.3418       -  0.3418  0.1316  0.378  1.00   0.0013 [-0.0033, +0.0060]   0.0065 [-0.0074, +0.0204]
+  pop-only                   always  1.000  415.7  0.3467       -  0.3467  0.2669  0.113  1.00  -0.0036 [-0.0070, -0.0001]   0.0016 [-0.0046, +0.0078]
+  three-layer-vh:0.01        always  1.000  429.9  0.3418       -  0.3418  0.1854  0.287  0.99   0.0013 [+0.0009, +0.0016]   0.0064 [-0.0028, +0.0157]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.3431  0.673  0.348   0.674   0.342      -      -  -0.0016 [-0.0078, +0.0046]
+  all                     0.3483  0.689  0.404   0.691   0.400      -      -  -0.0067 [-0.0220, +0.0086]
+  flat                    0.3714  0.678  0.455   0.679   0.452      -      -  -0.0298 [-0.0463, -0.0134]
+  pop-fallback            0.3416  0.671  0.348   0.671   0.348  0.953  0.027   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.3415  0.668  0.347   0.668   0.347  0.856  0.124   0.0000 [-0.0021, +0.0022]
+  three-layer:0.3         0.3418  0.672  0.358   0.672   0.358  0.661  0.319  -0.0003 [-0.0022, +0.0017]
+  pop-only                0.3467  0.687  0.404   0.687   0.404      -      -  -0.0051 [-0.0144, +0.0041]
+  three-layer-vh:0.01     0.3418  0.682  0.380   0.682   0.380  0.323  0.657  -0.0003 [-0.0064, +0.0058]
+
+first visits (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 1: 162 queries, 0 without a theta update yet; grid rule match rate 0.574
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.574    6.6  0.4446       -  0.4446  0.1243  0.000  0.00   0.0000 [+0.0000, +0.0000]  -0.0069 [-0.0545, +0.0407]
+  all                        grid    0.574   97.7  0.4349       -  0.4349  0.2260  0.000  0.00   0.0069 [-0.0407, +0.0545]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.574      -  0.4667       -  0.4667       -      -     -  -0.0111 [-0.0909, +0.0688]  -0.0180 [-0.0548, +0.0189]
+  pop-fallback               always  1.000   23.1  0.4441       -  0.4441  0.2405  0.000  0.00  -0.0394 [-0.0799, +0.0011]  -0.0463 [-0.1069, +0.0143]
+  three-layer:0.1            always  1.000   76.9  0.4518       -  0.4518  0.2462  0.000  0.00  -0.0472 [-0.0896, -0.0047]  -0.0541 [-0.0643, -0.0439]
+  three-layer:0.3            always  1.000   76.9  0.4384       -  0.4384  0.2576  0.000  0.00  -0.0337 [-0.0847, +0.0172]  -0.0406 [-0.0894, +0.0082]
+  pop-only                   always  1.000   73.2  0.4372       -  0.4372  0.2963  0.000  0.00  -0.0325 [-0.0968, +0.0319]  -0.0394 [-0.0799, +0.0011]
+  three-layer-vh:0.01        always  1.000   69.8  0.4397       -  0.4397  0.2679  0.000  0.00  -0.0350 [-0.0886, +0.0186]  -0.0419 [-0.0878, +0.0039]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.4047  0.611  0.383   0.596   0.352      -      -   0.0394 [-0.0011, +0.0799]
+  all                     0.3978  0.617  0.401   0.608   0.388      -      -   0.0463 [-0.0143, +0.1069]
+  flat                    0.4157  0.623  0.453   0.614   0.481      -      -   0.0283 [-0.0691, +0.1258]
+  pop-fallback            0.4441  0.599  0.442   0.599   0.442  0.563  0.417   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.4518  0.605  0.442   0.605   0.442  0.505  0.475  -0.0078 [-0.0584, +0.0429]
+  three-layer:0.3         0.4384  0.605  0.443   0.605   0.443  0.390  0.590   0.0057 [-0.0182, +0.0296]
+  pop-only                0.4372  0.605  0.460   0.605   0.460      -      -   0.0069 [-0.0407, +0.0545]
+  three-layer-vh:0.01     0.4397  0.593  0.458   0.593   0.458  0.311  0.669   0.0044 [-0.0252, +0.0339]
+
+all queries (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 1: 1422 queries, 0 without a theta update yet; grid rule match rate 0.927
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.927   19.2  0.3501       -  0.3501  0.0686  0.471  0.88   0.0000 [+0.0000, +0.0000]   0.0038 [-0.0065, +0.0141]
+  all                        grid    0.927  398.4  0.3543       -  0.3543  0.2627  0.103  0.93  -0.0038 [-0.0141, +0.0065]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.927      -  0.3786       -  0.3786       -      -     -  -0.0263 [-0.0340, -0.0186]  -0.0225 [-0.0252, -0.0199]
+  pop-fallback               always  1.000   25.0  0.3532       -  0.3532  0.0912  0.439  0.84  -0.0031 [-0.0047, -0.0015]   0.0007 [-0.0110, +0.0124]
+  three-layer:0.1            always  1.000  394.6  0.3541       -  0.3541  0.1094  0.404  0.89  -0.0040 [-0.0107, +0.0028]  -0.0002 [-0.0149, +0.0145]
+  three-layer:0.3            always  1.000  394.6  0.3528       -  0.3528  0.1460  0.335  0.89  -0.0027 [-0.0054, +0.0000]   0.0011 [-0.0071, +0.0093]
+  pop-only                   always  1.000  376.7  0.3570       -  0.3570  0.2703  0.100  0.89  -0.0069 [-0.0158, +0.0021]  -0.0031 [-0.0047, -0.0015]
+  three-layer-vh:0.01        always  1.000  388.9  0.3530       -  0.3530  0.1948  0.254  0.88  -0.0029 [-0.0088, +0.0031]   0.0009 [-0.0035, +0.0053]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.3501  0.666  0.352   0.669   0.344      -      -   0.0031 [+0.0015, +0.0047]
+  all                     0.3539  0.681  0.404   0.685   0.400      -      -  -0.0007 [-0.0124, +0.0110]
+  flat                    0.3764  0.672  0.455   0.675   0.455      -      -  -0.0232 [-0.0323, -0.0141]
+  pop-fallback            0.3532  0.663  0.358   0.663   0.358  0.908  0.072   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.3541  0.661  0.358   0.661   0.358  0.816  0.164  -0.0009 [-0.0079, +0.0062]
+  three-layer:0.3         0.3528  0.665  0.367   0.665   0.367  0.630  0.350   0.0004 [-0.0039, +0.0047]
+  pop-only                0.3570  0.678  0.410   0.678   0.410      -      -  -0.0038 [-0.0141, +0.0065]
+  three-layer-vh:0.01     0.3530  0.672  0.389   0.672   0.389  0.321  0.659   0.0002 [-0.0071, +0.0076]
+
+  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.
+  v4.2: MAE all = mean error over all queries (local where P does not fire); cov90 / width: share of queries with theta*_t in the 90% interval [Q(0.05), Q(0.95)] of the filtered particles after batch t (lower weighted quantiles) and its mean width, all queries (local interval where P does not fire); cov90 m / width m: queries where P fires; w_rec / w_pop: mean layer weights (three-layer sources); popfb - P = error(pop-fallback) - error(P) over all queries, negative: pop-fallback has the smaller error.
+
+=== kappa = 2
+
+revisits (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 2: 1260 queries, 0 without a theta update yet; grid rule match rate 0.972
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.972   20.2  0.2379       -  0.2379  0.0644  0.506  0.95   0.0000 [+0.0000, +0.0000]  -0.0053 [-0.0160, +0.0054]
+  all                        grid    0.972  421.6  0.2324       -  0.2324  0.2655  0.111  1.00   0.0053 [-0.0054, +0.0160]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.972      -  0.2894       -  0.2894       -      -     -  -0.0501 [-0.0579, -0.0424]  -0.0555 [-0.0701, -0.0408]
+  pop-fallback               always  1.000   25.2  0.2357       -  0.2357  0.0719  0.496  0.95   0.0028 [-0.0064, +0.0121]  -0.0025 [-0.0168, +0.0119]
+  three-layer:0.1            always  1.000  435.4  0.2368       -  0.2368  0.0918  0.456  1.00   0.0017 [-0.0091, +0.0126]  -0.0036 [-0.0217, +0.0145]
+  three-layer:0.3            always  1.000  435.4  0.2363       -  0.2363  0.1316  0.378  1.00   0.0022 [-0.0079, +0.0123]  -0.0031 [-0.0196, +0.0134]
+  pop-only                   always  1.000  415.7  0.2303       -  0.2303  0.2669  0.113  1.00   0.0082 [-0.0057, +0.0221]   0.0028 [-0.0064, +0.0121]
+  three-layer-vh:0.01        always  1.000  429.9  0.2211       -  0.2211  0.1587  0.345  0.99   0.0174 [+0.0009, +0.0339]   0.0121 [+0.0018, +0.0224]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.2385  0.872  0.452   0.873   0.445      -      -  -0.0028 [-0.0121, +0.0064]
+  all                     0.2332  0.889  0.557   0.890   0.552      -      -   0.0025 [-0.0119, +0.0168]
+  flat                    0.2886  0.875  0.712   0.875   0.712      -      -  -0.0530 [-0.0554, -0.0506]
+  pop-fallback            0.2357  0.875  0.450   0.875   0.450  0.953  0.027   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.2368  0.874  0.457   0.874   0.457  0.856  0.124  -0.0011 [-0.0053, +0.0031]
+  three-layer:0.3         0.2363  0.879  0.474   0.879   0.474  0.661  0.319  -0.0006 [-0.0030, +0.0017]
+  pop-only                0.2303  0.892  0.555   0.892   0.555      -      -   0.0053 [-0.0054, +0.0160]
+  three-layer-vh:0.01     0.2211  0.896  0.508   0.896   0.508  0.434  0.546   0.0146 [+0.0011, +0.0281]
+
+first visits (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 2: 162 queries, 0 without a theta update yet; grid rule match rate 0.574
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.574    6.6  0.3433       -  0.3433  0.1243  0.000  0.00   0.0000 [+0.0000, +0.0000]  -0.0230 [-0.0629, +0.0170]
+  all                        grid    0.574   97.7  0.3055       -  0.3055  0.2260  0.000  0.00   0.0230 [-0.0170, +0.0629]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.574      -  0.3583       -  0.3583       -      -     -  -0.0075 [-0.0774, +0.0624]  -0.0305 [-0.0811, +0.0201]
+  pop-fallback               always  1.000   23.1  0.3160       -  0.3160  0.2405  0.000  0.00  -0.0230 [-0.0813, +0.0353]  -0.0460 [-0.1439, +0.0519]
+  three-layer:0.1            always  1.000   76.9  0.3188       -  0.3188  0.2462  0.000  0.00  -0.0257 [-0.0867, +0.0352]  -0.0487 [-0.1461, +0.0487]
+  three-layer:0.3            always  1.000   76.9  0.3137       -  0.3137  0.2576  0.000  0.00  -0.0207 [-0.0731, +0.0318]  -0.0436 [-0.1338, +0.0465]
+  pop-only                   always  1.000   73.2  0.2931       -  0.2931  0.2963  0.000  0.00  -0.0000 [-0.0205, +0.0205]  -0.0230 [-0.0813, +0.0353]
+  three-layer-vh:0.01        always  1.000   69.8  0.3015       -  0.3015  0.2650  0.000  0.00  -0.0084 [-0.0465, +0.0297]  -0.0314 [-0.1089, +0.0461]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.2930  0.846  0.593   0.779   0.472      -      -   0.0230 [-0.0353, +0.0813]
+  all                     0.2701  0.895  0.656   0.870   0.593      -      -   0.0460 [-0.0519, +0.1439]
+  flat                    0.3005  0.901  0.802   0.874   0.843      -      -   0.0155 [-0.0977, +0.1287]
+  pop-fallback            0.3160  0.815  0.592   0.815   0.592  0.563  0.417   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.3188  0.815  0.610   0.815   0.610  0.505  0.475  -0.0027 [-0.0239, +0.0184]
+  three-layer:0.3         0.3137  0.833  0.628   0.833   0.628  0.390  0.590   0.0024 [-0.0131, +0.0178]
+  pop-only                0.2931  0.864  0.655   0.864   0.655      -      -   0.0230 [-0.0170, +0.0629]
+  three-layer-vh:0.01     0.3015  0.840  0.634   0.840   0.634  0.319  0.661   0.0146 [-0.0058, +0.0350]
+
+all queries (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 2: 1422 queries, 0 without a theta update yet; grid rule match rate 0.927
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.927   19.2  0.2450       -  0.2450  0.0686  0.471  0.88   0.0000 [+0.0000, +0.0000]  -0.0073 [-0.0139, -0.0007]
+  all                        grid    0.927  398.4  0.2371       -  0.2371  0.2627  0.103  0.93   0.0073 [+0.0007, +0.0139]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.927      -  0.2938       -  0.2938       -      -     -  -0.0453 [-0.0575, -0.0331]  -0.0526 [-0.0713, -0.0339]
+  pop-fallback               always  1.000   25.0  0.2448       -  0.2448  0.0912  0.439  0.84  -0.0001 [-0.0140, +0.0138]  -0.0074 [-0.0237, +0.0088]
+  three-layer:0.1            always  1.000  394.6  0.2461       -  0.2461  0.1094  0.404  0.89  -0.0014 [-0.0168, +0.0140]  -0.0087 [-0.0284, +0.0110]
+  three-layer:0.3            always  1.000  394.6  0.2451       -  0.2451  0.1460  0.335  0.89  -0.0004 [-0.0145, +0.0137]  -0.0077 [-0.0256, +0.0102]
+  pop-only                   always  1.000  376.7  0.2375       -  0.2375  0.2703  0.100  0.89   0.0072 [-0.0072, +0.0216]  -0.0001 [-0.0140, +0.0138]
+  three-layer-vh:0.01        always  1.000  388.9  0.2302       -  0.2302  0.1708  0.305  0.88   0.0145 [-0.0044, +0.0333]   0.0071 [-0.0102, +0.0245]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.2447  0.869  0.468   0.866   0.447      -      -   0.0001 [-0.0138, +0.0140]
+  all                     0.2374  0.890  0.568   0.888   0.555      -      -   0.0074 [-0.0088, +0.0237]
+  flat                    0.2900  0.878  0.722   0.875   0.721      -      -  -0.0452 [-0.0600, -0.0304]
+  pop-fallback            0.2448  0.868  0.466   0.868   0.466  0.908  0.072   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.2461  0.867  0.474   0.867   0.474  0.816  0.164  -0.0013 [-0.0073, +0.0047]
+  three-layer:0.3         0.2451  0.874  0.492   0.874   0.492  0.630  0.350  -0.0003 [-0.0042, +0.0036]
+  pop-only                0.2375  0.889  0.566   0.889   0.566      -      -   0.0073 [+0.0007, +0.0139]
+  three-layer-vh:0.01     0.2302  0.890  0.523   0.890   0.523  0.421  0.559   0.0146 [+0.0042, +0.0249]
+
+  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.
+  v4.2: MAE all = mean error over all queries (local where P does not fire); cov90 / width: share of queries with theta*_t in the 90% interval [Q(0.05), Q(0.95)] of the filtered particles after batch t (lower weighted quantiles) and its mean width, all queries (local interval where P does not fire); cov90 m / width m: queries where P fires; w_rec / w_pop: mean layer weights (three-layer sources); popfb - P = error(pop-fallback) - error(P) over all queries, negative: pop-fallback has the smaller error.
+
+=== kappa = 4
+
+revisits (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 4: 1260 queries, 0 without a theta update yet; grid rule match rate 0.972
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.972   20.2  0.0484       -  0.0484  0.0644  0.506  0.95   0.0000 [+0.0000, +0.0000]   0.0228 [-0.0154, +0.0611]
+  all                        grid    0.972  421.6  0.0721       -  0.0721  0.2655  0.111  1.00  -0.0228 [-0.0611, +0.0154]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.972      -  0.1612       -  0.1612       -      -     -  -0.1096 [-0.1892, -0.0299]  -0.0867 [-0.1792, +0.0057]
+  pop-fallback               always  1.000   25.2  0.0500       -  0.0500  0.0719  0.496  0.95   0.0006 [-0.0019, +0.0032]   0.0235 [-0.0172, +0.0642]
+  three-layer:0.1            always  1.000  435.4  0.0510       -  0.0510  0.0918  0.456  1.00  -0.0003 [-0.0018, +0.0011]   0.0225 [-0.0169, +0.0619]
+  three-layer:0.3            always  1.000  435.4  0.0543       -  0.0543  0.1316  0.378  1.00  -0.0037 [-0.0086, +0.0013]   0.0192 [-0.0141, +0.0525]
+  pop-only                   always  1.000  415.7  0.0729       -  0.0729  0.2669  0.113  1.00  -0.0222 [-0.0579, +0.0136]   0.0006 [-0.0019, +0.0032]
+  three-layer-vh:0.01        always  1.000  429.9  0.0541       -  0.0541  0.1185  0.421  0.99  -0.0034 [-0.0170, +0.0101]   0.0194 [-0.0069, +0.0457]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.0507  0.989  0.353   0.989   0.327      -      -  -0.0006 [-0.0032, +0.0019]
+  all                     0.0735  0.986  0.445   0.985   0.423      -      -  -0.0235 [-0.0642, +0.0172]
+  flat                    0.1602  0.993  1.080   0.993   1.076      -      -  -0.1102 [-0.1903, -0.0301]
+  pop-fallback            0.0500  0.988  0.332   0.988   0.332  0.953  0.027   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.0510  0.989  0.348   0.989   0.348  0.856  0.124  -0.0010 [-0.0023, +0.0004]
+  three-layer:0.3         0.0543  0.990  0.375   0.990   0.375  0.661  0.319  -0.0043 [-0.0118, +0.0032]
+  pop-only                0.0729  0.985  0.425   0.985   0.425      -      -  -0.0228 [-0.0611, +0.0154]
+  three-layer-vh:0.01     0.0541  0.990  0.358   0.990   0.358  0.654  0.326  -0.0041 [-0.0197, +0.0116]
+
+first visits (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 4: 162 queries, 0 without a theta update yet; grid rule match rate 0.574
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.574    6.6  0.1010       -  0.1010  0.1243  0.000  0.00   0.0000 [+0.0000, +0.0000]   0.0027 [-0.0252, +0.0305]
+  all                        grid    0.574   97.7  0.1076       -  0.1076  0.2260  0.000  0.00  -0.0027 [-0.0305, +0.0252]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.574      -  0.1803       -  0.1803       -      -     -  -0.0443 [-0.0870, -0.0016]  -0.0416 [-0.0711, -0.0122]
+  pop-fallback               always  1.000   23.1  0.1096       -  0.1096  0.2405  0.000  0.00  -0.0061 [-0.0479, +0.0357]  -0.0034 [-0.0722, +0.0653]
+  three-layer:0.1            always  1.000   76.9  0.1109       -  0.1109  0.2462  0.000  0.00  -0.0074 [-0.0403, +0.0255]  -0.0048 [-0.0652, +0.0557]
+  three-layer:0.3            always  1.000   76.9  0.1114       -  0.1114  0.2576  0.000  0.00  -0.0080 [-0.0289, +0.0130]  -0.0053 [-0.0541, +0.0435]
+  pop-only                   always  1.000   73.2  0.1122       -  0.1122  0.2963  0.000  0.00  -0.0088 [-0.0264, +0.0089]  -0.0061 [-0.0479, +0.0357]
+  three-layer-vh:0.01        always  1.000   69.8  0.1086       -  0.1086  0.2549  0.000  0.00  -0.0051 [-0.0380, +0.0277]  -0.0025 [-0.0598, +0.0548]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.1035  0.932  0.626   0.884   0.359      -      -   0.0061 [-0.0357, +0.0479]
+  all                     0.1061  0.969  0.676   0.947   0.445      -      -   0.0034 [-0.0653, +0.0722]
+  flat                    0.1478  1.000  1.133   1.000   1.232      -      -  -0.0382 [-0.1206, +0.0443]
+  pop-fallback            0.1096  0.889  0.431   0.889   0.431  0.563  0.417   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.1109  0.914  0.443   0.914   0.443  0.505  0.475  -0.0013 [-0.0113, +0.0087]
+  three-layer:0.3         0.1114  0.920  0.462   0.920   0.462  0.390  0.590  -0.0018 [-0.0244, +0.0207]
+  pop-only                0.1122  0.926  0.481   0.926   0.481      -      -  -0.0027 [-0.0305, +0.0252]
+  three-layer-vh:0.01     0.1086  0.907  0.449   0.907   0.449  0.412  0.568   0.0010 [-0.0149, +0.0168]
+
+all queries (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 4: 1422 queries, 0 without a theta update yet; grid rule match rate 0.927
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.927   19.2  0.0522       -  0.0522  0.0686  0.471  0.88   0.0000 [+0.0000, +0.0000]   0.0205 [-0.0144, +0.0555]
+  all                        grid    0.927  398.4  0.0747       -  0.0747  0.2627  0.103  0.93  -0.0205 [-0.0555, +0.0144]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.927      -  0.1626       -  0.1626       -      -     -  -0.1021 [-0.1773, -0.0269]  -0.0816 [-0.1663, +0.0031]
+  pop-fallback               always  1.000   25.0  0.0568       -  0.0568  0.0912  0.439  0.84  -0.0001 [-0.0059, +0.0057]   0.0204 [-0.0175, +0.0584]
+  three-layer:0.1            always  1.000  394.6  0.0578       -  0.0578  0.1094  0.404  0.89  -0.0011 [-0.0059, +0.0036]   0.0194 [-0.0177, +0.0564]
+  three-layer:0.3            always  1.000  394.6  0.0608       -  0.0608  0.1460  0.335  0.89  -0.0041 [-0.0082, -0.0001]   0.0164 [-0.0151, +0.0479]
+  pop-only                   always  1.000  376.7  0.0774       -  0.0774  0.2703  0.100  0.89  -0.0207 [-0.0534, +0.0121]  -0.0001 [-0.0059, +0.0057]
+  three-layer-vh:0.01        always  1.000  388.9  0.0603       -  0.0603  0.1340  0.373  0.88  -0.0036 [-0.0185, +0.0112]   0.0169 [-0.0082, +0.0420]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.0567  0.982  0.384   0.981   0.330      -      -   0.0001 [-0.0057, +0.0059]
+  all                     0.0772  0.984  0.472   0.982   0.425      -      -  -0.0204 [-0.0584, +0.0175]
+  flat                    0.1588  0.994  1.086   0.993   1.088      -      -  -0.1020 [-0.1823, -0.0217]
+  pop-fallback            0.0568  0.977  0.343   0.977   0.343  0.908  0.072   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.0578  0.980  0.359   0.980   0.359  0.816  0.164  -0.0010 [-0.0021, +0.0001]
+  three-layer:0.3         0.0608  0.982  0.385   0.982   0.385  0.630  0.350  -0.0040 [-0.0110, +0.0029]
+  pop-only                0.0774  0.978  0.431   0.978   0.431      -      -  -0.0205 [-0.0555, +0.0144]
+  three-layer-vh:0.01     0.0603  0.981  0.368   0.981   0.368  0.626  0.354  -0.0035 [-0.0183, +0.0113]
+
+  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.
+  v4.2: MAE all = mean error over all queries (local where P does not fire); cov90 / width: share of queries with theta*_t in the 90% interval [Q(0.05), Q(0.95)] of the filtered particles after batch t (lower weighted quantiles) and its mean width, all queries (local interval where P does not fire); cov90 m / width m: queries where P fires; w_rec / w_pop: mean layer weights (three-layer sources); popfb - P = error(pop-fallback) - error(P) over all queries, negative: pop-fallback has the smaller error.
+
+=== kappa = 8
+
+revisits (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 8: 1260 queries, 0 without a theta update yet; grid rule match rate 0.972
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.972   20.2  0.0489       -  0.0489  0.0644  0.506  0.95   0.0000 [+0.0000, +0.0000]   0.0301 [-0.0138, +0.0739]
+  all                        grid    0.972  421.6  0.0801       -  0.0801  0.2655  0.111  1.00  -0.0301 [-0.0739, +0.0138]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.972      -  0.1634       -  0.1634       -      -     -  -0.1112 [-0.1889, -0.0334]  -0.0811 [-0.1792, +0.0169]
+  pop-fallback               always  1.000   25.2  0.0512       -  0.0512  0.0719  0.496  0.95   0.0006 [-0.0023, +0.0034]   0.0306 [-0.0143, +0.0756]
+  three-layer:0.1            always  1.000  435.4  0.0530       -  0.0530  0.0918  0.456  1.00  -0.0012 [-0.0045, +0.0021]   0.0288 [-0.0140, +0.0717]
+  three-layer:0.3            always  1.000  435.4  0.0580       -  0.0580  0.1316  0.378  1.00  -0.0062 [-0.0157, +0.0032]   0.0238 [-0.0120, +0.0596]
+  pop-only                   always  1.000  415.7  0.0812       -  0.0812  0.2669  0.113  1.00  -0.0295 [-0.0723, +0.0134]   0.0006 [-0.0023, +0.0034]
+  three-layer-vh:0.01        always  1.000  429.9  0.0575       -  0.0575  0.1185  0.420  0.99  -0.0058 [-0.0210, +0.0095]   0.0243 [-0.0044, +0.0530]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.0518  0.990  0.360   0.989   0.335      -      -  -0.0006 [-0.0034, +0.0023]
+  all                     0.0818  0.987  0.462   0.987   0.440      -      -  -0.0306 [-0.0756, +0.0143]
+  flat                    0.1629  0.992  1.104   0.992   1.100      -      -  -0.1118 [-0.1866, -0.0369]
+  pop-fallback            0.0512  0.987  0.340   0.987   0.340  0.953  0.027   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.0530  0.989  0.365   0.989   0.365  0.856  0.124  -0.0018 [-0.0040, +0.0004]
+  three-layer:0.3         0.0580  0.989  0.396   0.989   0.396  0.661  0.319  -0.0068 [-0.0164, +0.0027]
+  pop-only                0.0812  0.985  0.441   0.985   0.441      -      -  -0.0301 [-0.0739, +0.0138]
+  three-layer-vh:0.01     0.0575  0.990  0.373   0.990   0.373  0.654  0.326  -0.0063 [-0.0231, +0.0104]
+
+first visits (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 8: 162 queries, 0 without a theta update yet; grid rule match rate 0.574
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.574    6.6  0.1105       -  0.1105  0.1243  0.000  0.00   0.0000 [+0.0000, +0.0000]  -0.0028 [-0.0385, +0.0328]
+  all                        grid    0.574   97.7  0.1079       -  0.1079  0.2260  0.000  0.00   0.0028 [-0.0328, +0.0385]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.574      -  0.1893       -  0.1893       -      -     -  -0.0434 [-0.0878, +0.0010]  -0.0462 [-0.1115, +0.0190]
+  pop-fallback               always  1.000   23.1  0.1217       -  0.1217  0.2405  0.000  0.00  -0.0182 [-0.0421, +0.0058]  -0.0210 [-0.0642, +0.0221]
+  three-layer:0.1            always  1.000   76.9  0.1192       -  0.1192  0.2462  0.000  0.00  -0.0157 [-0.0395, +0.0081]  -0.0185 [-0.0559, +0.0189]
+  three-layer:0.3            always  1.000   76.9  0.1191       -  0.1191  0.2576  0.000  0.00  -0.0157 [-0.0288, -0.0025]  -0.0185 [-0.0514, +0.0144]
+  pop-only                   always  1.000   73.2  0.1188       -  0.1188  0.2963  0.000  0.00  -0.0154 [-0.0581, +0.0274]  -0.0182 [-0.0421, +0.0058]
+  three-layer-vh:0.01        always  1.000   69.8  0.1214       -  0.1214  0.2550  0.000  0.00  -0.0179 [-0.0394, +0.0036]  -0.0208 [-0.0522, +0.0107]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.1035  0.932  0.654   0.884   0.378      -      -   0.0182 [-0.0058, +0.0421]
+  all                     0.1006  0.969  0.706   0.947   0.466      -      -   0.0210 [-0.0221, +0.0642]
+  flat                    0.1469  1.000  1.162   1.000   1.249      -      -  -0.0252 [-0.0927, +0.0423]
+  pop-fallback            0.1217  0.877  0.422   0.877   0.422  0.563  0.417   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.1192  0.901  0.436   0.901   0.436  0.505  0.475   0.0025 [-0.0039, +0.0089]
+  three-layer:0.3         0.1191  0.907  0.455   0.907   0.455  0.390  0.590   0.0025 [-0.0104, +0.0155]
+  pop-only                0.1188  0.914  0.474   0.914   0.474      -      -   0.0028 [-0.0328, +0.0385]
+  three-layer-vh:0.01     0.1214  0.895  0.448   0.895   0.448  0.411  0.569   0.0003 [-0.0116, +0.0121]
+
+all queries (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = 8: 1422 queries, 0 without a theta update yet; grid rule match rate 0.927
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.927   19.2  0.0534       -  0.0534  0.0686  0.471  0.88   0.0000 [+0.0000, +0.0000]   0.0263 [-0.0166, +0.0692]
+  all                        grid    0.927  398.4  0.0821       -  0.0821  0.2627  0.103  0.93  -0.0263 [-0.0692, +0.0166]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.927      -  0.1653       -  0.1653       -      -     -  -0.1035 [-0.1774, -0.0295]  -0.0771 [-0.1714, +0.0171]
+  pop-fallback               always  1.000   25.0  0.0592       -  0.0592  0.0912  0.439  0.84  -0.0016 [-0.0027, -0.0004]   0.0248 [-0.0192, +0.0687]
+  three-layer:0.1            always  1.000  394.6  0.0605       -  0.0605  0.1094  0.404  0.89  -0.0029 [-0.0045, -0.0013]   0.0235 [-0.0178, +0.0647]
+  three-layer:0.3            always  1.000  394.6  0.0650       -  0.0650  0.1460  0.335  0.89  -0.0073 [-0.0156, +0.0010]   0.0190 [-0.0161, +0.0541]
+  pop-only                   always  1.000  376.7  0.0855       -  0.0855  0.2703  0.100  0.89  -0.0279 [-0.0697, +0.0140]  -0.0016 [-0.0027, -0.0004]
+  three-layer-vh:0.01        always  1.000  388.9  0.0648       -  0.0648  0.1341  0.372  0.88  -0.0071 [-0.0221, +0.0078]   0.0192 [-0.0094, +0.0477]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.0576  0.983  0.394   0.982   0.338      -      -   0.0016 [+0.0004, +0.0027]
+  all                     0.0840  0.985  0.490   0.984   0.442      -      -  -0.0248 [-0.0687, +0.0192]
+  flat                    0.1611  0.993  1.111   0.992   1.111      -      -  -0.1019 [-0.1759, -0.0279]
+  pop-fallback            0.0592  0.975  0.349   0.975   0.349  0.908  0.072   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.0605  0.979  0.373   0.979   0.373  0.816  0.164  -0.0013 [-0.0040, +0.0014]
+  three-layer:0.3         0.0650  0.980  0.403   0.980   0.403  0.630  0.350  -0.0058 [-0.0152, +0.0037]
+  pop-only                0.0855  0.977  0.445   0.977   0.445      -      -  -0.0263 [-0.0692, +0.0166]
+  three-layer-vh:0.01     0.0648  0.980  0.381   0.980   0.381  0.626  0.354  -0.0056 [-0.0215, +0.0103]
+
+  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.
+  v4.2: MAE all = mean error over all queries (local where P does not fire); cov90 / width: share of queries with theta*_t in the 90% interval [Q(0.05), Q(0.95)] of the filtered particles after batch t (lower weighted quantiles) and its mean width, all queries (local interval where P does not fire); cov90 m / width m: queries where P fires; w_rec / w_pop: mean layer weights (three-layer sources); popfb - P = error(pop-fallback) - error(P) over all queries, negative: pop-fallback has the smaller error.
+
+=== kappa = inf
+
+revisits (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = inf: 1260 queries, 353 without a theta update yet; grid rule match rate 0.972
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.972   20.2  0.0489  0.0937  0.0321  0.0644  0.506  0.95   0.0000 [+0.0000, +0.0000]   0.0301 [-0.0147, +0.0748]
+  all                        grid    0.972  421.6  0.0801  0.1964  0.0359  0.2655  0.111  1.00  -0.0301 [-0.0748, +0.0147]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.972      -  0.1633  0.3357  0.0977       -      -     -  -0.1110 [-0.1899, -0.0322]  -0.0810 [-0.1805, +0.0186]
+  pop-fallback               always  1.000   25.2  0.0513  0.1013  0.0320  0.0719  0.496  0.95   0.0005 [-0.0024, +0.0033]   0.0306 [-0.0153, +0.0764]
+  three-layer:0.1            always  1.000  435.4  0.0531  0.1080  0.0319  0.0918  0.456  1.00  -0.0013 [-0.0049, +0.0022]   0.0288 [-0.0151, +0.0726]
+  three-layer:0.3            always  1.000  435.4  0.0583  0.1256  0.0324  0.1316  0.378  1.00  -0.0066 [-0.0158, +0.0026]   0.0235 [-0.0134, +0.0604]
+  pop-only                   always  1.000  415.7  0.0814  0.1990  0.0357  0.2669  0.113  1.00  -0.0296 [-0.0735, +0.0142]   0.0005 [-0.0024, +0.0033]
+  three-layer-vh:0.01        always  1.000  429.9  0.0582  0.1307  0.0302  0.1185  0.420  0.99  -0.0064 [-0.0236, +0.0108]   0.0237 [-0.0039, +0.0512]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.0518  0.988  0.357   0.988   0.331      -      -  -0.0005 [-0.0033, +0.0024]
+  all                     0.0818  0.989  0.466   0.989   0.444      -      -  -0.0306 [-0.0764, +0.0153]
+  flat                    0.1628  0.992  1.103   0.992   1.099      -      -  -0.1115 [-0.1875, -0.0355]
+  pop-fallback            0.0513  0.986  0.337   0.986   0.337  0.953  0.027   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.0531  0.989  0.363   0.989   0.363  0.856  0.124  -0.0018 [-0.0039, +0.0004]
+  three-layer:0.3         0.0583  0.990  0.396   0.990   0.396  0.661  0.319  -0.0070 [-0.0163, +0.0022]
+  pop-only                0.0814  0.987  0.445   0.987   0.445      -      -  -0.0301 [-0.0748, +0.0147]
+  three-layer-vh:0.01     0.0582  0.990  0.369   0.990   0.369  0.654  0.326  -0.0069 [-0.0254, +0.0116]
+
+first visits (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = inf: 162 queries, 49 without a theta update yet; grid rule match rate 0.574
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.574    6.6  0.1048  0.1740  0.0698  0.1243  0.000  0.00   0.0000 [+0.0000, +0.0000]   0.0022 [-0.0209, +0.0254]
+  all                        grid    0.574   97.7  0.1108  0.1867  0.0736  0.2260  0.000  0.00  -0.0022 [-0.0254, +0.0209]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.574      -  0.1901  0.2996  0.1401       -      -     -  -0.0473 [-0.1055, +0.0109]  -0.0451 [-0.1098, +0.0197]
+  pop-fallback               always  1.000   23.1  0.1178  0.2189  0.0753  0.2405  0.000  0.00  -0.0175 [-0.0424, +0.0074]  -0.0152 [-0.0567, +0.0262]
+  three-layer:0.1            always  1.000   76.9  0.1175  0.2156  0.0765  0.2462  0.000  0.00  -0.0172 [-0.0355, +0.0011]  -0.0150 [-0.0515, +0.0216]
+  three-layer:0.3            always  1.000   76.9  0.1154  0.2112  0.0754  0.2576  0.000  0.00  -0.0150 [-0.0281, -0.0020]  -0.0128 [-0.0408, +0.0152]
+  pop-only                   always  1.000   73.2  0.1201  0.2227  0.0776  0.2963  0.000  0.00  -0.0197 [-0.0441, +0.0047]  -0.0175 [-0.0424, +0.0074]
+  three-layer-vh:0.01        always  1.000   69.8  0.1175  0.2189  0.0752  0.2550  0.000  0.00  -0.0172 [-0.0398, +0.0054]  -0.0150 [-0.0467, +0.0168]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.1003  0.932  0.654   0.884   0.378      -      -   0.0175 [-0.0074, +0.0424]
+  all                     0.1026  0.969  0.707   0.947   0.467      -      -   0.0152 [-0.0262, +0.0567]
+  flat                    0.1476  0.988  1.161   0.979   1.248      -      -  -0.0298 [-0.1098, +0.0501]
+  pop-fallback            0.1178  0.864  0.420   0.864   0.420  0.563  0.417   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.1175  0.889  0.435   0.889   0.435  0.505  0.475   0.0003 [-0.0066, +0.0071]
+  three-layer:0.3         0.1154  0.895  0.454   0.895   0.454  0.390  0.590   0.0024 [-0.0112, +0.0161]
+  pop-only                0.1201  0.901  0.473   0.901   0.473      -      -  -0.0022 [-0.0254, +0.0209]
+  three-layer-vh:0.01     0.1175  0.883  0.446   0.883   0.446  0.411  0.569   0.0003 [-0.0127, +0.0133]
+
+all queries (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = inf: 1422 queries, 402 without a theta update yet; grid rule match rate 0.927
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance                   grid    0.927   19.2  0.0530  0.1005  0.0347  0.0686  0.471  0.88   0.0000 [+0.0000, +0.0000]   0.0269 [-0.0152, +0.0690]
+  all                        grid    0.927  398.4  0.0824  0.1956  0.0386  0.2627  0.103  0.93  -0.0269 [-0.0690, +0.0152]   0.0000 [+0.0000, +0.0000]
+  flat                       grid    0.927      -  0.1653  0.3324  0.1006       -      -     -  -0.1038 [-0.1801, -0.0275]  -0.0769 [-0.1724, +0.0187]
+  pop-fallback               always  1.000   25.0  0.0589  0.1154  0.0368  0.0912  0.439  0.84  -0.0016 [-0.0029, -0.0003]   0.0253 [-0.0180, +0.0687]
+  three-layer:0.1            always  1.000  394.6  0.0604  0.1209  0.0368  0.1094  0.404  0.89  -0.0031 [-0.0042, -0.0020]   0.0238 [-0.0178, +0.0654]
+  three-layer:0.3            always  1.000  394.6  0.0648  0.1358  0.0371  0.1460  0.335  0.89  -0.0075 [-0.0154, +0.0004]   0.0194 [-0.0152, +0.0540]
+  pop-only                   always  1.000  376.7  0.0858  0.2017  0.0403  0.2703  0.100  0.89  -0.0285 [-0.0694, +0.0124]  -0.0016 [-0.0029, -0.0003]
+  three-layer-vh:0.01        always  1.000  388.9  0.0649  0.1412  0.0351  0.1341  0.372  0.88  -0.0076 [-0.0242, +0.0089]   0.0193 [-0.0069, +0.0454]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.0573  0.982  0.391   0.980   0.335      -      -   0.0016 [+0.0003, +0.0029]
+  all                     0.0842  0.987  0.493   0.986   0.445      -      -  -0.0253 [-0.0687, +0.0180]
+  flat                    0.1611  0.992  1.110   0.991   1.111      -      -  -0.1022 [-0.1786, -0.0258]
+  pop-fallback            0.0589  0.972  0.346   0.972   0.346  0.908  0.072   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.0604  0.977  0.371   0.977   0.371  0.816  0.164  -0.0016 [-0.0038, +0.0007]
+  three-layer:0.3         0.0648  0.979  0.402   0.979   0.402  0.630  0.350  -0.0060 [-0.0152, +0.0033]
+  pop-only                0.0858  0.977  0.449   0.977   0.449      -      -  -0.0269 [-0.0690, +0.0152]
+  three-layer-vh:0.01     0.0649  0.978  0.377   0.978   0.377  0.626  0.354  -0.0061 [-0.0238, +0.0117]
+
+  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.
+  v4.2: MAE all = mean error over all queries (local where P does not fire); cov90 / width: share of queries with theta*_t in the 90% interval [Q(0.05), Q(0.95)] of the filtered particles after batch t (lower weighted quantiles) and its mean width, all queries (local interval where P does not fire); cov90 m / width m: queries where P fires; w_rec / w_pop: mean layer weights (three-layer sources); popfb - P = error(pop-fallback) - error(P) over all queries, negative: pop-fallback has the smaller error.
+
+=== kappa = alpha-oracle:0.05
+
+revisits (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = alpha-oracle:0.05 (ORACLE gate: every source reads the truth): 1260 queries, 290 without a theta update yet; grid rule match rate 0.972
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance            oracle grid    0.972   20.2  0.0484  0.1032  0.0321  0.0644  0.506  0.95   0.0000 [+0.0000, +0.0000]   0.0234 [-0.0105, +0.0573]
+  all                 oracle grid    0.972  421.6  0.0727  0.1975  0.0360  0.2655  0.111  1.00  -0.0234 [-0.0573, +0.0105]   0.0000 [+0.0000, +0.0000]
+  flat                oracle grid    0.972      -  0.1630  0.3790  0.0994       -      -     -  -0.1112 [-0.1981, -0.0242]  -0.0878 [-0.1852, +0.0096]
+  pop-fallback        oracle always  1.000   25.2  0.0505  0.1115  0.0321  0.0719  0.496  0.95   0.0010 [-0.0005, +0.0025]   0.0244 [-0.0094, +0.0582]
+  three-layer:0.1     oracle always  1.000  435.4  0.0523  0.1177  0.0326  0.0918  0.456  1.00  -0.0009 [-0.0045, +0.0028]   0.0225 [-0.0082, +0.0533]
+  three-layer:0.3     oracle always  1.000  435.4  0.0561  0.1341  0.0326  0.1316  0.378  1.00  -0.0046 [-0.0107, +0.0014]   0.0188 [-0.0092, +0.0467]
+  pop-only            oracle always  1.000  415.7  0.0739  0.2009  0.0357  0.2669  0.113  1.00  -0.0224 [-0.0565, +0.0117]   0.0010 [-0.0005, +0.0025]
+  three-layer-vh:0.01 oracle always  1.000  429.9  0.0565  0.1419  0.0308  0.1184  0.420  0.99  -0.0051 [-0.0203, +0.0102]   0.0183 [-0.0004, +0.0371]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.0514  0.966  0.337   0.965   0.314      -      -  -0.0010 [-0.0025, +0.0005]
+  all                     0.0748  0.962  0.410   0.961   0.389      -      -  -0.0244 [-0.0582, +0.0094]
+  flat                    0.1626  0.967  0.971   0.966   0.967      -      -  -0.1121 [-0.1976, -0.0267]
+  pop-fallback            0.0505  0.963  0.318   0.963   0.318  0.953  0.027   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.0523  0.964  0.339   0.964   0.339  0.856  0.124  -0.0018 [-0.0049, +0.0012]
+  three-layer:0.3         0.0561  0.963  0.360   0.963   0.360  0.661  0.319  -0.0056 [-0.0114, +0.0003]
+  pop-only                0.0739  0.960  0.391   0.960   0.391      -      -  -0.0234 [-0.0573, +0.0105]
+  three-layer-vh:0.01     0.0565  0.967  0.341   0.967   0.341  0.653  0.327  -0.0060 [-0.0213, +0.0093]
+
+first visits (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = alpha-oracle:0.05 (ORACLE gate: every source reads the truth): 162 queries, 29 without a theta update yet; grid rule match rate 0.574
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance            oracle grid    0.574    6.6  0.0996  0.1915  0.0723  0.1243  0.000  0.00   0.0000 [+0.0000, +0.0000]  -0.0056 [-0.0346, +0.0233]
+  all                 oracle grid    0.574   97.7  0.0917  0.1695  0.0680  0.2260  0.000  0.00   0.0056 [-0.0233, +0.0346]   0.0000 [+0.0000, +0.0000]
+  flat                oracle grid    0.574      -  0.1789  0.3583  0.1251       -      -     -  -0.0434 [-0.0857, -0.0011]  -0.0490 [-0.1024, +0.0044]
+  pop-fallback        oracle always  1.000   23.1  0.0971  0.1932  0.0771  0.2405  0.000  0.00  -0.0018 [-0.0568, +0.0532]  -0.0074 [-0.0742, +0.0594]
+  three-layer:0.1     oracle always  1.000   76.9  0.0953  0.1902  0.0755  0.2462  0.000  0.00   0.0000 [-0.0576, +0.0576]  -0.0056 [-0.0723, +0.0611]
+  three-layer:0.3     oracle always  1.000   76.9  0.0957  0.1849  0.0772  0.2576  0.000  0.00  -0.0003 [-0.0513, +0.0507]  -0.0060 [-0.0678, +0.0559]
+  pop-only            oracle always  1.000   73.2  0.0915  0.1749  0.0744  0.2963  0.000  0.00   0.0039 [-0.0532, +0.0610]  -0.0018 [-0.0568, +0.0532]
+  three-layer-vh:0.01 oracle always  1.000   69.8  0.0961  0.1859  0.0772  0.2549  0.000  0.00  -0.0008 [-0.0465, +0.0449]  -0.0064 [-0.0596, +0.0468]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.0953  0.895  0.473   0.855   0.347      -      -   0.0018 [-0.0532, +0.0568]
+  all                     0.0897  0.920  0.495   0.897   0.387      -      -   0.0074 [-0.0594, +0.0742]
+  flat                    0.1387  0.951  0.833   0.954   0.980      -      -  -0.0416 [-0.1379, +0.0547]
+  pop-fallback            0.0971  0.870  0.362   0.870   0.362  0.563  0.417   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.0953  0.895  0.370   0.895   0.370  0.505  0.475   0.0018 [-0.0045, +0.0081]
+  three-layer:0.3         0.0957  0.895  0.377   0.895   0.377  0.390  0.590   0.0014 [-0.0036, +0.0065]
+  pop-only                0.0915  0.895  0.385   0.895   0.385      -      -   0.0056 [-0.0233, +0.0346]
+  three-layer-vh:0.01     0.0961  0.889  0.375   0.889   0.375  0.411  0.569   0.0010 [-0.0136, +0.0156]
+
+all queries (n = 1..3), mean over 3 seeds [paired 95% t interval over seeds]; kappa = alpha-oracle:0.05 (ORACLE gate: every source reads the truth): 1422 queries, 319 without a theta update yet; grid rule match rate 0.927
+  source              flag   trig    match      k     MAE  no-upd     upd d_theta w_true   has  dist - P                  all - P                 
+  distance            oracle grid    0.927   19.2  0.0521  0.1097  0.0351  0.0686  0.471  0.88   0.0000 [+0.0000, +0.0000]   0.0201 [-0.0132, +0.0534]
+  all                 oracle grid    0.927  398.4  0.0741  0.1956  0.0384  0.2627  0.103  0.93  -0.0201 [-0.0534, +0.0132]   0.0000 [+0.0000, +0.0000]
+  flat                oracle grid    0.927      -  0.1642  0.3776  0.1013       -      -     -  -0.1035 [-0.1853, -0.0216]  -0.0834 [-0.1755, +0.0088]
+  pop-fallback        oracle always  1.000   25.0  0.0558  0.1186  0.0375  0.0912  0.439  0.84   0.0007 [-0.0043, +0.0056]   0.0207 [-0.0132, +0.0547]
+  three-layer:0.1     oracle always  1.000  394.6  0.0572  0.1240  0.0377  0.1094  0.404  0.89  -0.0008 [-0.0066, +0.0051]   0.0193 [-0.0114, +0.0500]
+  three-layer:0.3     oracle always  1.000  394.6  0.0606  0.1385  0.0379  0.1460  0.335  0.89  -0.0041 [-0.0114, +0.0032]   0.0160 [-0.0126, +0.0445]
+  pop-only            oracle always  1.000  376.7  0.0759  0.1983  0.0403  0.2703  0.100  0.89  -0.0194 [-0.0528, +0.0140]   0.0007 [-0.0043, +0.0056]
+  three-layer-vh:0.01 oracle always  1.000  388.9  0.0610  0.1457  0.0364  0.1339  0.372  0.88  -0.0046 [-0.0202, +0.0111]   0.0155 [-0.0046, +0.0356]
+  v4.2: source           MAE all  cov90  width cov90 m width m  w_rec  w_pop  popfb - P               
+  distance                0.0564  0.958  0.352   0.957   0.316      -      -  -0.0007 [-0.0056, +0.0043]
+  all                     0.0765  0.957  0.419   0.956   0.389      -      -  -0.0207 [-0.0547, +0.0132]
+  flat                    0.1599  0.965  0.956   0.964   0.968      -      -  -0.1041 [-0.1908, -0.0174]
+  pop-fallback            0.0558  0.953  0.323   0.953   0.323  0.908  0.072   0.0000 [+0.0000, +0.0000]
+  three-layer:0.1         0.0572  0.956  0.342   0.956   0.342  0.816  0.164  -0.0014 [-0.0048, +0.0019]
+  three-layer:0.3         0.0606  0.956  0.362   0.956   0.362  0.630  0.350  -0.0048 [-0.0103, +0.0008]
+  pop-only                0.0759  0.952  0.390   0.952   0.390      -      -  -0.0201 [-0.0534, +0.0132]
+  three-layer-vh:0.01     0.0610  0.958  0.345   0.958   0.345  0.625  0.355  -0.0052 [-0.0199, +0.0094]
+
+  dist - P = error(distance) - error(P) over all queries (a source that does not fire keeps the local = flat estimate); negative: distance has the smaller error.  all - P: the same against all history.  MAE: queries where P fires; no-upd / upd: no theta update yet (every batch of the segment so far gated) / at least one.
+  v4.2: MAE all = mean error over all queries (local where P does not fire); cov90 / width: share of queries with theta*_t in the 90% interval [Q(0.05), Q(0.95)] of the filtered particles after batch t (lower weighted quantiles) and its mean width, all queries (local interval where P does not fire); cov90 m / width m: queries where P fires; w_rec / w_pop: mean layer weights (three-layer sources); popfb - P = error(pop-fallback) - error(P) over all queries, negative: pop-fallback has the smaller error.
+
+grid kappa: revisits (n = 1..3); distance - P, mean over seeds [paired 95% t interval]
+  kappa              queries  match MAE dist  all                         flat                        pop-fallback                three-layer:0.1             three-layer:0.3             pop-only                    three-layer-vh:0.01         
+  0                     1260  0.972   0.3863  -0.0059 [-0.0152, +0.0035]  -0.0186 [-0.0342, -0.0031]   0.0017 [-0.0045, +0.0080]  -0.0009 [-0.0119, +0.0101]   0.0013 [-0.0047, +0.0074]  -0.0042 [-0.0098, +0.0015]   0.0009 [-0.0064, +0.0082]  
+  1                     1260  0.972   0.3430  -0.0051 [-0.0144, +0.0041]  -0.0283 [-0.0397, -0.0168]   0.0016 [-0.0046, +0.0078]   0.0016 [-0.0067, +0.0099]   0.0013 [-0.0033, +0.0060]  -0.0036 [-0.0070, -0.0001]   0.0013 [+0.0009, +0.0016]  
+  2                     1260  0.972   0.2379   0.0053 [-0.0054, +0.0160]  -0.0501 [-0.0579, -0.0424]   0.0028 [-0.0064, +0.0121]   0.0017 [-0.0091, +0.0126]   0.0022 [-0.0079, +0.0123]   0.0082 [-0.0057, +0.0221]   0.0174 [+0.0009, +0.0339]  
+  4                     1260  0.972   0.0484  -0.0228 [-0.0611, +0.0154]  -0.1096 [-0.1892, -0.0299]   0.0006 [-0.0019, +0.0032]  -0.0003 [-0.0018, +0.0011]  -0.0037 [-0.0086, +0.0013]  -0.0222 [-0.0579, +0.0136]  -0.0034 [-0.0170, +0.0101]  
+  8                     1260  0.972   0.0489  -0.0301 [-0.0739, +0.0138]  -0.1112 [-0.1889, -0.0334]   0.0006 [-0.0023, +0.0034]  -0.0012 [-0.0045, +0.0021]  -0.0062 [-0.0157, +0.0032]  -0.0295 [-0.0723, +0.0134]  -0.0058 [-0.0210, +0.0095]  
+  inf                   1260  0.972   0.0489  -0.0301 [-0.0748, +0.0147]  -0.1110 [-0.1899, -0.0322]   0.0005 [-0.0024, +0.0033]  -0.0013 [-0.0049, +0.0022]  -0.0066 [-0.0158, +0.0026]  -0.0296 [-0.0735, +0.0142]  -0.0064 [-0.0236, +0.0108]  
+  alpha-oracle:0.05     1260  0.972   0.0484  -0.0234 [-0.0573, +0.0105]  -0.1112 [-0.1981, -0.0242]   0.0010 [-0.0005, +0.0025]  -0.0009 [-0.0045, +0.0028]  -0.0046 [-0.0107, +0.0014]  -0.0224 [-0.0565, +0.0117]  -0.0051 [-0.0203, +0.0102]  
+
+v4.2 grid kappa: revisits (n = 1..3); pop-fallback - P, mean over seeds [paired 95% t interval]
+  kappa              queries  distance                    all                         flat                        three-layer:0.1             three-layer:0.3             pop-only                    three-layer-vh:0.01         
+  0                     1260  -0.0017 [-0.0080, +0.0045]  -0.0076 [-0.0224, +0.0072]  -0.0204 [-0.0409, +0.0002]  -0.0026 [-0.0089, +0.0037]  -0.0004 [-0.0021, +0.0012]  -0.0059 [-0.0152, +0.0035]  -0.0008 [-0.0079, +0.0063]  
+  1                     1260  -0.0016 [-0.0078, +0.0046]  -0.0067 [-0.0220, +0.0086]  -0.0298 [-0.0463, -0.0134]   0.0000 [-0.0021, +0.0022]  -0.0003 [-0.0022, +0.0017]  -0.0051 [-0.0144, +0.0041]  -0.0003 [-0.0064, +0.0058]  
+  2                     1260  -0.0028 [-0.0121, +0.0064]   0.0025 [-0.0119, +0.0168]  -0.0530 [-0.0554, -0.0506]  -0.0011 [-0.0053, +0.0031]  -0.0006 [-0.0030, +0.0017]   0.0053 [-0.0054, +0.0160]   0.0146 [+0.0011, +0.0281]  
+  4                     1260  -0.0006 [-0.0032, +0.0019]  -0.0235 [-0.0642, +0.0172]  -0.1102 [-0.1903, -0.0301]  -0.0010 [-0.0023, +0.0004]  -0.0043 [-0.0118, +0.0032]  -0.0228 [-0.0611, +0.0154]  -0.0041 [-0.0197, +0.0116]  
+  8                     1260  -0.0006 [-0.0034, +0.0023]  -0.0306 [-0.0756, +0.0143]  -0.1118 [-0.1866, -0.0369]  -0.0018 [-0.0040, +0.0004]  -0.0068 [-0.0164, +0.0027]  -0.0301 [-0.0739, +0.0138]  -0.0063 [-0.0231, +0.0104]  
+  inf                   1260  -0.0005 [-0.0033, +0.0024]  -0.0306 [-0.0764, +0.0153]  -0.1115 [-0.1875, -0.0355]  -0.0018 [-0.0039, +0.0004]  -0.0070 [-0.0163, +0.0022]  -0.0301 [-0.0748, +0.0147]  -0.0069 [-0.0254, +0.0116]  
+  alpha-oracle:0.05     1260  -0.0010 [-0.0025, +0.0005]  -0.0244 [-0.0582, +0.0094]  -0.1121 [-0.1976, -0.0267]  -0.0018 [-0.0049, +0.0012]  -0.0056 [-0.0114, +0.0003]  -0.0234 [-0.0573, +0.0105]  -0.0060 [-0.0213, +0.0093]  
+
+v4.2 grid kappa: revisits (n = 1..3); MAE over all queries / cov90 / width of the 90% interval, mean over seeds
+  kappa              queries  distance             all                  flat                 pop-fallback         three-layer:0.1      three-layer:0.3      pop-only             three-layer-vh:0.01  
+  0                     1260  0.3901 0.543 0.264   0.3960 0.549 0.302   0.4087 0.545 0.328   0.3884 0.544 0.262   0.3910 0.541 0.264   0.3888 0.547 0.272   0.3943 0.550 0.300   0.3892 0.550 0.282   
+  1                     1260  0.3431 0.673 0.348   0.3483 0.689 0.404   0.3714 0.678 0.455   0.3416 0.671 0.348   0.3415 0.668 0.347   0.3418 0.672 0.358   0.3467 0.687 0.404   0.3418 0.682 0.380   
+  2                     1260  0.2385 0.872 0.452   0.2332 0.889 0.557   0.2886 0.875 0.712   0.2357 0.875 0.450   0.2368 0.874 0.457   0.2363 0.879 0.474   0.2303 0.892 0.555   0.2211 0.896 0.508   
+  4                     1260  0.0507 0.989 0.353   0.0735 0.986 0.445   0.1602 0.993 1.080   0.0500 0.988 0.332   0.0510 0.989 0.348   0.0543 0.990 0.375   0.0729 0.985 0.425   0.0541 0.990 0.358   
+  8                     1260  0.0518 0.990 0.360   0.0818 0.987 0.462   0.1629 0.992 1.104   0.0512 0.987 0.340   0.0530 0.989 0.365   0.0580 0.989 0.396   0.0812 0.985 0.441   0.0575 0.990 0.373   
+  inf                   1260  0.0518 0.988 0.357   0.0818 0.989 0.466   0.1628 0.992 1.103   0.0513 0.986 0.337   0.0531 0.989 0.363   0.0583 0.990 0.396   0.0814 0.987 0.445   0.0582 0.990 0.369   
+  alpha-oracle:0.05     1260  0.0514 0.966 0.337   0.0748 0.962 0.410   0.1626 0.967 0.971   0.0505 0.963 0.318   0.0523 0.964 0.339   0.0561 0.963 0.360   0.0739 0.960 0.391   0.0565 0.967 0.341   
+
+grid kappa: first visits (n = 1..3); distance - P, mean over seeds [paired 95% t interval]
+  kappa              queries  match MAE dist  all                         flat                        pop-fallback                three-layer:0.1             three-layer:0.3             pop-only                    three-layer-vh:0.01         
+  0                      162  0.574   0.5135  -0.0011 [-0.0073, +0.0050]  -0.0031 [-0.0180, +0.0119]  -0.0411 [-0.0771, -0.0050]  -0.0369 [-0.0860, +0.0122]  -0.0411 [-0.0742, -0.0080]  -0.0422 [-0.0735, -0.0110]  -0.0400 [-0.0766, -0.0034]  
+  1                      162  0.574   0.4446   0.0069 [-0.0407, +0.0545]  -0.0111 [-0.0909, +0.0688]  -0.0394 [-0.0799, +0.0011]  -0.0472 [-0.0896, -0.0047]  -0.0337 [-0.0847, +0.0172]  -0.0325 [-0.0968, +0.0319]  -0.0350 [-0.0886, +0.0186]  
+  2                      162  0.574   0.3433   0.0230 [-0.0170, +0.0629]  -0.0075 [-0.0774, +0.0624]  -0.0230 [-0.0813, +0.0353]  -0.0257 [-0.0867, +0.0352]  -0.0207 [-0.0731, +0.0318]  -0.0000 [-0.0205, +0.0205]  -0.0084 [-0.0465, +0.0297]  
+  4                      162  0.574   0.1010  -0.0027 [-0.0305, +0.0252]  -0.0443 [-0.0870, -0.0016]  -0.0061 [-0.0479, +0.0357]  -0.0074 [-0.0403, +0.0255]  -0.0080 [-0.0289, +0.0130]  -0.0088 [-0.0264, +0.0089]  -0.0051 [-0.0380, +0.0277]  
+  8                      162  0.574   0.1105   0.0028 [-0.0328, +0.0385]  -0.0434 [-0.0878, +0.0010]  -0.0182 [-0.0421, +0.0058]  -0.0157 [-0.0395, +0.0081]  -0.0157 [-0.0288, -0.0025]  -0.0154 [-0.0581, +0.0274]  -0.0179 [-0.0394, +0.0036]  
+  inf                    162  0.574   0.1048  -0.0022 [-0.0254, +0.0209]  -0.0473 [-0.1055, +0.0109]  -0.0175 [-0.0424, +0.0074]  -0.0172 [-0.0355, +0.0011]  -0.0150 [-0.0281, -0.0020]  -0.0197 [-0.0441, +0.0047]  -0.0172 [-0.0398, +0.0054]  
+  alpha-oracle:0.05      162  0.574   0.0996   0.0056 [-0.0233, +0.0346]  -0.0434 [-0.0857, -0.0011]  -0.0018 [-0.0568, +0.0532]   0.0000 [-0.0576, +0.0576]  -0.0003 [-0.0513, +0.0507]   0.0039 [-0.0532, +0.0610]  -0.0008 [-0.0465, +0.0449]  
+
+v4.2 grid kappa: first visits (n = 1..3); pop-fallback - P, mean over seeds [paired 95% t interval]
+  kappa              queries  distance                    all                         flat                        three-layer:0.1             three-layer:0.3             pop-only                    three-layer-vh:0.01         
+  0                      162   0.0411 [+0.0050, +0.0771]   0.0399 [-0.0013, +0.0811]   0.0380 [-0.0051, +0.0811]   0.0042 [-0.0113, +0.0197]  -0.0000 [-0.0063, +0.0062]  -0.0011 [-0.0073, +0.0050]   0.0011 [-0.0078, +0.0099]  
+  1                      162   0.0394 [-0.0011, +0.0799]   0.0463 [-0.0143, +0.1069]   0.0283 [-0.0691, +0.1258]  -0.0078 [-0.0584, +0.0429]   0.0057 [-0.0182, +0.0296]   0.0069 [-0.0407, +0.0545]   0.0044 [-0.0252, +0.0339]  
+  2                      162   0.0230 [-0.0353, +0.0813]   0.0460 [-0.0519, +0.1439]   0.0155 [-0.0977, +0.1287]  -0.0027 [-0.0239, +0.0184]   0.0024 [-0.0131, +0.0178]   0.0230 [-0.0170, +0.0629]   0.0146 [-0.0058, +0.0350]  
+  4                      162   0.0061 [-0.0357, +0.0479]   0.0034 [-0.0653, +0.0722]  -0.0382 [-0.1206, +0.0443]  -0.0013 [-0.0113, +0.0087]  -0.0018 [-0.0244, +0.0207]  -0.0027 [-0.0305, +0.0252]   0.0010 [-0.0149, +0.0168]  
+  8                      162   0.0182 [-0.0058, +0.0421]   0.0210 [-0.0221, +0.0642]  -0.0252 [-0.0927, +0.0423]   0.0025 [-0.0039, +0.0089]   0.0025 [-0.0104, +0.0155]   0.0028 [-0.0328, +0.0385]   0.0003 [-0.0116, +0.0121]  
+  inf                    162   0.0175 [-0.0074, +0.0424]   0.0152 [-0.0262, +0.0567]  -0.0298 [-0.1098, +0.0501]   0.0003 [-0.0066, +0.0071]   0.0024 [-0.0112, +0.0161]  -0.0022 [-0.0254, +0.0209]   0.0003 [-0.0127, +0.0133]  
+  alpha-oracle:0.05      162   0.0018 [-0.0532, +0.0568]   0.0074 [-0.0594, +0.0742]  -0.0416 [-0.1379, +0.0547]   0.0018 [-0.0045, +0.0081]   0.0014 [-0.0036, +0.0065]   0.0056 [-0.0233, +0.0346]   0.0010 [-0.0136, +0.0156]  
+
+v4.2 grid kappa: first visits (n = 1..3); MAE over all queries / cov90 / width of the 90% interval, mean over seeds
+  kappa              queries  distance             all                  flat                 pop-fallback         three-layer:0.1      three-layer:0.3      pop-only             three-layer-vh:0.01  
+  0                      162  0.4611 0.432 0.241   0.4623 0.444 0.271   0.4642 0.457 0.290   0.5022 0.420 0.288   0.4980 0.432 0.289   0.5022 0.420 0.292   0.5033 0.432 0.319   0.5011 0.426 0.314   
+  1                      162  0.4047 0.611 0.383   0.3978 0.617 0.401   0.4157 0.623 0.453   0.4441 0.599 0.442   0.4518 0.605 0.442   0.4384 0.605 0.443   0.4372 0.605 0.460   0.4397 0.593 0.458   
+  2                      162  0.2930 0.846 0.593   0.2701 0.895 0.656   0.3005 0.901 0.802   0.3160 0.815 0.592   0.3188 0.815 0.610   0.3137 0.833 0.628   0.2931 0.864 0.655   0.3015 0.840 0.634   
+  4                      162  0.1035 0.932 0.626   0.1061 0.969 0.676   0.1478 1.000 1.133   0.1096 0.889 0.431   0.1109 0.914 0.443   0.1114 0.920 0.462   0.1122 0.926 0.481   0.1086 0.907 0.449   
+  8                      162  0.1035 0.932 0.654   0.1006 0.969 0.706   0.1469 1.000 1.162   0.1217 0.877 0.422   0.1192 0.901 0.436   0.1191 0.907 0.455   0.1188 0.914 0.474   0.1214 0.895 0.448   
+  inf                    162  0.1003 0.932 0.654   0.1026 0.969 0.707   0.1476 0.988 1.161   0.1178 0.864 0.420   0.1175 0.889 0.435   0.1154 0.895 0.454   0.1201 0.901 0.473   0.1175 0.883 0.446   
+  alpha-oracle:0.05      162  0.0953 0.895 0.473   0.0897 0.920 0.495   0.1387 0.951 0.833   0.0971 0.870 0.362   0.0953 0.895 0.370   0.0957 0.895 0.377   0.0915 0.895 0.385   0.0961 0.889 0.375   
+
+grid kappa: all queries (n = 1..3); distance - P, mean over seeds [paired 95% t interval]
+  kappa              queries  match MAE dist  all                         flat                        pop-fallback                three-layer:0.1             three-layer:0.3             pop-only                    three-layer-vh:0.01         
+  0                     1422  0.927   0.3953  -0.0053 [-0.0137, +0.0030]  -0.0169 [-0.0320, -0.0017]  -0.0032 [-0.0057, -0.0006]  -0.0050 [-0.0141, +0.0041]  -0.0035 [-0.0051, -0.0019]  -0.0085 [-0.0143, -0.0027]  -0.0038 [-0.0088, +0.0013]  
+  1                     1422  0.927   0.3501  -0.0038 [-0.0141, +0.0065]  -0.0263 [-0.0340, -0.0186]  -0.0031 [-0.0047, -0.0015]  -0.0040 [-0.0107, +0.0028]  -0.0027 [-0.0054, +0.0000]  -0.0069 [-0.0158, +0.0021]  -0.0029 [-0.0088, +0.0031]  
+  2                     1422  0.927   0.2450   0.0073 [+0.0007, +0.0139]  -0.0453 [-0.0575, -0.0331]  -0.0001 [-0.0140, +0.0138]  -0.0014 [-0.0168, +0.0140]  -0.0004 [-0.0145, +0.0137]   0.0072 [-0.0072, +0.0216]   0.0145 [-0.0044, +0.0333]  
+  4                     1422  0.927   0.0522  -0.0205 [-0.0555, +0.0144]  -0.1021 [-0.1773, -0.0269]  -0.0001 [-0.0059, +0.0057]  -0.0011 [-0.0059, +0.0036]  -0.0041 [-0.0082, -0.0001]  -0.0207 [-0.0534, +0.0121]  -0.0036 [-0.0185, +0.0112]  
+  8                     1422  0.927   0.0534  -0.0263 [-0.0692, +0.0166]  -0.1035 [-0.1774, -0.0295]  -0.0016 [-0.0027, -0.0004]  -0.0029 [-0.0045, -0.0013]  -0.0073 [-0.0156, +0.0010]  -0.0279 [-0.0697, +0.0140]  -0.0071 [-0.0221, +0.0078]  
+  inf                   1422  0.927   0.0530  -0.0269 [-0.0690, +0.0152]  -0.1038 [-0.1801, -0.0275]  -0.0016 [-0.0029, -0.0003]  -0.0031 [-0.0042, -0.0020]  -0.0075 [-0.0154, +0.0004]  -0.0285 [-0.0694, +0.0124]  -0.0076 [-0.0242, +0.0089]  
+  alpha-oracle:0.05     1422  0.927   0.0521  -0.0201 [-0.0534, +0.0132]  -0.1035 [-0.1853, -0.0216]   0.0007 [-0.0043, +0.0056]  -0.0008 [-0.0066, +0.0051]  -0.0041 [-0.0114, +0.0032]  -0.0194 [-0.0528, +0.0140]  -0.0046 [-0.0202, +0.0111]  
+
+v4.2 grid kappa: all queries (n = 1..3); pop-fallback - P, mean over seeds [paired 95% t interval]
+  kappa              queries  distance                    all                         flat                        three-layer:0.1             three-layer:0.3             pop-only                    three-layer-vh:0.01         
+  0                     1422   0.0032 [+0.0006, +0.0057]  -0.0022 [-0.0131, +0.0088]  -0.0137 [-0.0314, +0.0040]  -0.0018 [-0.0085, +0.0048]  -0.0004 [-0.0025, +0.0018]  -0.0053 [-0.0137, +0.0030]  -0.0006 [-0.0079, +0.0067]  
+  1                     1422   0.0031 [+0.0015, +0.0047]  -0.0007 [-0.0124, +0.0110]  -0.0232 [-0.0323, -0.0141]  -0.0009 [-0.0079, +0.0062]   0.0004 [-0.0039, +0.0047]  -0.0038 [-0.0141, +0.0065]   0.0002 [-0.0071, +0.0076]  
+  2                     1422   0.0001 [-0.0138, +0.0140]   0.0074 [-0.0088, +0.0237]  -0.0452 [-0.0600, -0.0304]  -0.0013 [-0.0073, +0.0047]  -0.0003 [-0.0042, +0.0036]   0.0073 [+0.0007, +0.0139]   0.0146 [+0.0042, +0.0249]  
+  4                     1422   0.0001 [-0.0057, +0.0059]  -0.0204 [-0.0584, +0.0175]  -0.1020 [-0.1823, -0.0217]  -0.0010 [-0.0021, +0.0001]  -0.0040 [-0.0110, +0.0029]  -0.0205 [-0.0555, +0.0144]  -0.0035 [-0.0183, +0.0113]  
+  8                     1422   0.0016 [+0.0004, +0.0027]  -0.0248 [-0.0687, +0.0192]  -0.1019 [-0.1759, -0.0279]  -0.0013 [-0.0040, +0.0014]  -0.0058 [-0.0152, +0.0037]  -0.0263 [-0.0692, +0.0166]  -0.0056 [-0.0215, +0.0103]  
+  inf                   1422   0.0016 [+0.0003, +0.0029]  -0.0253 [-0.0687, +0.0180]  -0.1022 [-0.1786, -0.0258]  -0.0016 [-0.0038, +0.0007]  -0.0060 [-0.0152, +0.0033]  -0.0269 [-0.0690, +0.0152]  -0.0061 [-0.0238, +0.0117]  
+  alpha-oracle:0.05     1422  -0.0007 [-0.0056, +0.0043]  -0.0207 [-0.0547, +0.0132]  -0.1041 [-0.1908, -0.0174]  -0.0014 [-0.0048, +0.0019]  -0.0048 [-0.0103, +0.0008]  -0.0201 [-0.0534, +0.0132]  -0.0052 [-0.0199, +0.0094]  
+
+v4.2 grid kappa: all queries (n = 1..3); MAE over all queries / cov90 / width of the 90% interval, mean over seeds
+  kappa              queries  distance             all                  flat                 pop-fallback         three-layer:0.1      three-layer:0.3      pop-only             three-layer-vh:0.01  
+  0                     1422  0.3982 0.530 0.261   0.4035 0.537 0.298   0.4151 0.535 0.323   0.4013 0.530 0.265   0.4032 0.529 0.267   0.4017 0.532 0.274   0.4067 0.537 0.303   0.4019 0.536 0.286   
+  1                     1422  0.3501 0.666 0.352   0.3539 0.681 0.404   0.3764 0.672 0.455   0.3532 0.663 0.358   0.3541 0.661 0.358   0.3528 0.665 0.367   0.3570 0.678 0.410   0.3530 0.672 0.389   
+  2                     1422  0.2447 0.869 0.468   0.2374 0.890 0.568   0.2900 0.878 0.722   0.2448 0.868 0.466   0.2461 0.867 0.474   0.2451 0.874 0.492   0.2375 0.889 0.566   0.2302 0.890 0.523   
+  4                     1422  0.0567 0.982 0.384   0.0772 0.984 0.472   0.1588 0.994 1.086   0.0568 0.977 0.343   0.0578 0.980 0.359   0.0608 0.982 0.385   0.0774 0.978 0.431   0.0603 0.981 0.368   
+  8                     1422  0.0576 0.983 0.394   0.0840 0.985 0.490   0.1611 0.993 1.111   0.0592 0.975 0.349   0.0605 0.979 0.373   0.0650 0.980 0.403   0.0855 0.977 0.445   0.0648 0.980 0.381   
+  inf                   1422  0.0573 0.982 0.391   0.0842 0.987 0.493   0.1611 0.992 1.110   0.0589 0.972 0.346   0.0604 0.977 0.371   0.0648 0.979 0.402   0.0858 0.977 0.449   0.0649 0.978 0.377   
+  alpha-oracle:0.05     1422  0.0564 0.958 0.352   0.0765 0.957 0.419   0.1599 0.965 0.956   0.0558 0.953 0.323   0.0572 0.956 0.342   0.0606 0.956 0.362   0.0759 0.952 0.390   0.0610 0.958 0.345   

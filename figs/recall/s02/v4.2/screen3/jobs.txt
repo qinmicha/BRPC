@@ -1,0 +1,9 @@
+H|
+pw75|--cfg partial_width=0.75
+pw25|--cfg partial_width=0.25
+lam0|--cfg lam=0.0
+lam50|--cfg lam=0.5
+wide|--cfg b0_lo=3.5 b0_hi=11.5
+ps100|--cfg partial_share=1.0
+ps100pw75|--cfg partial_share=1.0 partial_width=0.75
+nr60w|--cfg no_reuse=0.6 n_segments=10 b0_lo=3.5 b0_hi=11.5
