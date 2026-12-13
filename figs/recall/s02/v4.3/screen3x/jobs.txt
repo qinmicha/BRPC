@@ -1,0 +1,7 @@
+pw25|--cfg partial_width=0.25|kappa=4,alpha-pop-exact,alpha-pop-exact-s0
+H||kappa=4,alpha-pop-exact,alpha-pop-exact-s0
+pw75|--cfg partial_width=0.75|kappa=alpha-pop-exact,alpha-pop-exact-s0
+wide|--cfg b0_lo=3.5 b0_hi=11.5|kappa=alpha-pop-exact,alpha-pop-exact-s0
+lam0|--cfg lam=0.0|kappa=alpha-pop-exact,alpha-pop-exact-s0
+ps100|--cfg partial_share=1.0|kappa=alpha-pop-exact,alpha-pop-exact-s0
+ps100pw75|--cfg partial_share=1.0 partial_width=0.75|kappa=alpha-pop-exact,alpha-pop-exact-s0

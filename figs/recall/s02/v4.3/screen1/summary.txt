@@ -1,0 +1,96 @@
+v4.3 screen summary: figs/recall/s02/v4.3/screen1; source distance; reference kappa 4; online rules alpha-pop, alpha-pop-raw, alpha-pop-exact, alpha-pop-exact-s0, alpha-match, alpha-cum, alpha-pop-s0, alpha-match-s0, alpha-opt, alpha-opt-exact, alpha-opt-exact-rob, alpha-pop-exact-rob, alpha-pop-exact-fine
+
+== H (design H): 1 seed(s), both phases pooled per seed; means over seeds; d = value - value at kappa 4 over the seeds where both are finite: mean [paired 95% t interval, not corrected for multiplicity]
+  kappa                                   MAE all MAE first   MAE rev     cov90     width   d MAE all                     d MAE first                   d cov90
+  0                                        0.1898    0.1728    0.1920    0.7658    0.3306   +0.1445                       +0.0663                       -0.2110
+  4                                        0.0453    0.1066    0.0374    0.9768    0.2735
+  8                                        0.0595    0.1237    0.0513    0.9768    0.3902   +0.0143                       +0.0172                       +0.0000
+  inf                                      0.0644    0.1312    0.0558    0.9789    0.4104   +0.0191                       +0.0246                       +0.0021
+  alpha-oracle:0.05 [ORACLE]               0.0387    0.0964    0.0313    0.9641    0.2192   -0.0065                       -0.0101                       -0.0127
+  alpha-bias-oracle [ORACLE]               0.0338    0.0970    0.0257    0.9768    0.2171   -0.0114                       -0.0095                       +0.0000
+  alpha-bias-oracle-lin [ORACLE]           0.0332    0.0950    0.0252    0.9768    0.2434   -0.0121                       -0.0116                       +0.0000
+  alpha-pop                                0.0349    0.0872    0.0282    0.9620    0.2068   -0.0104                       -0.0194                       -0.0148
+  alpha-match                              0.0523    0.0800    0.0488    0.9536    0.2349   +0.0071                       -0.0265                       -0.0232
+  alpha-cum                                0.0368    0.0972    0.0290    0.9620    0.2080   -0.0085                       -0.0094                       -0.0148
+  alpha-pop-oracle-tau [ORACLE]            0.0332    0.0897    0.0260    0.9726    0.2096   -0.0120                       -0.0168                       -0.0042
+  alpha-pop-raw                            0.0342    0.0858    0.0276    0.9705    0.1999   -0.0110                       -0.0208                       -0.0063
+  alpha-pop-oracle-tau-exact [ORACLE]      0.0334    0.0912    0.0259    0.9768    0.2041   -0.0119                       -0.0154                       +0.0000
+  alpha of the batches that miss a quarter (means over streams of per-stream numbers; clip: share of batches whose pair estimate is negative; changed: share of query-filter window weights that differ from the stored ones):
+  kappa                                   mean    q25    q50    q75   zero        [0,0.5]  [0.25,0.75]      [0.5,1]  fallback  th_err   clip  query q50  changed
+  0                                      1.000    nan    nan    nan  0.000            nan          nan          nan
+  4                                      0.062    nan    nan    nan  0.000            nan          nan          nan
+  8                                      0.004    nan    nan    nan  0.000            nan          nan          nan
+  inf                                    0.000    nan    nan    nan  1.000            nan          nan          nan
+  alpha-oracle:0.05 [ORACLE]             0.362    nan    nan    nan  0.638            nan          nan          nan
+  alpha-bias-oracle [ORACLE]             0.159  0.006  0.063  0.255  0.000          0.008        0.117        0.366
+  alpha-bias-oracle-lin [ORACLE]         0.119  0.027  0.064  0.146  0.000          0.050        0.093        0.218
+  alpha-pop                              0.351  0.117  0.271  0.559  0.000          0.164        0.383        0.519      10.5   0.046
+  alpha-match                            0.351  0.117  0.271  0.559  0.000          0.164        0.383        0.519      10.5   0.046             0.330
+  alpha-cum                              0.351  0.117  0.271  0.559  0.000          0.164        0.383        0.519      10.5   0.046             0.194
+  alpha-pop-oracle-tau [ORACLE]          0.249  0.094  0.179  0.340  0.000          0.145        0.160        0.450       0.0   0.045
+  alpha-pop-raw                          0.338  0.112  0.259  0.537  0.000          0.157        0.359        0.511      10.5   0.045
+  alpha-pop-oracle-tau-exact [ORACLE]    0.303  0.010  0.170  0.577  0.000          0.008        0.224        0.700       0.0   0.042
+
+== pw75 (--cfg partial_width=0.75): 1 seed(s), both phases pooled per seed; means over seeds; d = value - value at kappa 4 over the seeds where both are finite: mean [paired 95% t interval, not corrected for multiplicity]
+  kappa                                   MAE all MAE first   MAE rev     cov90     width   d MAE all                     d MAE first                   d cov90
+  0                                        0.0701    0.1032    0.0658    0.9198    0.2222   +0.0356                       +0.0203                       -0.0612
+  4                                        0.0344    0.0829    0.0282    0.9810    0.2242
+  8                                        0.0370    0.1042    0.0284    0.9937    0.2659   +0.0026                       +0.0213                       +0.0127
+  inf                                      0.0601    0.1416    0.0497    0.9895    0.3951   +0.0257                       +0.0587                       +0.0084
+  alpha-oracle:0.05 [ORACLE]               0.0200    0.0457    0.0167    0.9916    0.1752   -0.0144                       -0.0372                       +0.0105
+  alpha-bias-oracle [ORACLE]               0.0192    0.0422    0.0163    0.9895    0.1710   -0.0152                       -0.0406                       +0.0084
+  alpha-bias-oracle-lin [ORACLE]           0.0203    0.0442    0.0172    0.9916    0.1734   -0.0141                       -0.0386                       +0.0105
+  alpha-pop                                0.0273    0.0409    0.0255    0.9810    0.2046   -0.0071                       -0.0419                       +0.0000
+  alpha-match                              0.0305    0.0385    0.0295    0.9705    0.2086   -0.0039                       -0.0444                       -0.0105
+  alpha-cum                                0.0303    0.0667    0.0256    0.9810    0.1989   -0.0041                       -0.0162                       +0.0000
+  alpha-pop-oracle-tau [ORACLE]            0.0238    0.0516    0.0202    0.9895    0.1922   -0.0106                       -0.0313                       +0.0084
+  alpha-pop-raw                            0.0276    0.0438    0.0255    0.9831    0.2046   -0.0068                       -0.0391                       +0.0021
+  alpha-pop-oracle-tau-exact [ORACLE]      0.0197    0.0452    0.0165    0.9895    0.1753   -0.0147                       -0.0377                       +0.0084
+  alpha of the batches that miss a quarter (means over streams of per-stream numbers; clip: share of batches whose pair estimate is negative; changed: share of query-filter window weights that differ from the stored ones):
+  kappa                                   mean    q25    q50    q75   zero       [0,0.75]     [0.25,1]  fallback  th_err   clip  query q50  changed
+  0                                      1.000    nan    nan    nan  0.000            nan          nan
+  4                                      0.316    nan    nan    nan  0.000            nan          nan
+  8                                      0.100    nan    nan    nan  0.000            nan          nan
+  inf                                    0.000    nan    nan    nan  1.000            nan          nan
+  alpha-oracle:0.05 [ORACLE]             0.535    nan    nan    nan  0.465            nan          nan
+  alpha-bias-oracle [ORACLE]             0.536  0.079  0.507  0.989  0.000          0.134        0.973
+  alpha-bias-oracle-lin [ORACLE]         0.520  0.074  0.422  0.983  0.000          0.121        0.953
+  alpha-pop                              0.732  0.454  0.900  0.995  0.000          0.506        0.977      10.5   0.040
+  alpha-match                            0.732  0.454  0.900  0.995  0.000          0.506        0.977      10.5   0.040             0.937
+  alpha-cum                              0.732  0.454  0.900  0.995  0.000          0.506        0.977      10.5   0.040             0.749
+  alpha-pop-oracle-tau [ORACLE]          0.617  0.235  0.590  0.993  0.000          0.272        0.991       0.0   0.039
+  alpha-pop-raw                          0.720  0.433  0.874  0.995  0.000          0.484        0.976      10.5   0.040
+  alpha-pop-oracle-tau-exact [ORACLE]    0.484  0.009  0.040  0.996  0.000          0.012        0.995       0.0   0.038
+
+== pw25 (--cfg partial_width=0.25): 1 seed(s), both phases pooled per seed; means over seeds; d = value - value at kappa 4 over the seeds where both are finite: mean [paired 95% t interval, not corrected for multiplicity]
+  kappa                                   MAE all MAE first   MAE rev     cov90     width   d MAE all                     d MAE first                   d cov90
+  0                                        0.4077    0.4573    0.4013    0.5527    0.2970   +0.3332                       +0.3255                       -0.4241
+  4                                        0.0745    0.1319    0.0672    0.9768    0.4515
+  8                                        0.0742    0.1322    0.0667    0.9789    0.4665   -0.0003                       +0.0003                       +0.0021
+  inf                                      0.0730    0.1228    0.0666    0.9789    0.4570   -0.0015                       -0.0091                       +0.0021
+  alpha-oracle:0.05 [ORACLE]               0.0752    0.1395    0.0669    0.9620    0.4292   +0.0007                       +0.0076                       -0.0148
+  alpha-bias-oracle [ORACLE]               0.0685    0.1707    0.0553    0.9831    0.3917   -0.0061                       +0.0389                       +0.0063
+  alpha-bias-oracle-lin [ORACLE]           0.3531    0.4407    0.3418    0.8376    0.5717   +0.2786                       +0.3088                       -0.1392
+  alpha-pop                                0.3041    0.3693    0.2957    0.8270    0.5005   +0.2296                       +0.2375                       -0.1498
+  alpha-match                              0.3245    0.3755    0.3180    0.8122    0.4508   +0.2500                       +0.2436                       -0.1646
+  alpha-cum                                0.2974    0.3097    0.2958    0.8354    0.5311   +0.2229                       +0.1779                       -0.1414
+  alpha-pop-oracle-tau [ORACLE]            0.2854    0.3821    0.2730    0.8882    0.5321   +0.2109                       +0.2503                       -0.0886
+  alpha-pop-raw                            0.2945    0.3226    0.2909    0.8502    0.4889   +0.2200                       +0.1907                       -0.1266
+  alpha-pop-oracle-tau-exact [ORACLE]      0.0641    0.0820    0.0618    0.9747    0.3659   -0.0104                       -0.0498                       -0.0021
+  alpha of the batches that miss a quarter (means over streams of per-stream numbers; clip: share of batches whose pair estimate is negative; changed: share of query-filter window weights that differ from the stored ones):
+  kappa                                   mean    q25    q50    q75   zero       [0,0.25]   [0.25,0.5]   [0.5,0.75]     [0.75,1]  fallback  th_err   clip  query q50  changed
+  0                                      1.000    nan    nan    nan  0.000            nan          nan          nan          nan
+  4                                      0.004    nan    nan    nan  0.000            nan          nan          nan          nan
+  8                                      0.000    nan    nan    nan  0.000            nan          nan          nan          nan
+  inf                                    0.000    nan    nan    nan  1.000            nan          nan          nan          nan
+  alpha-oracle:0.05 [ORACLE]             0.146    nan    nan    nan  0.854            nan          nan          nan          nan
+  alpha-bias-oracle [ORACLE]             0.088  0.006  0.016  0.057  0.000          0.015        0.015        0.235        0.097
+  alpha-bias-oracle-lin [ORACLE]         0.136  0.016  0.042  0.119  0.000          0.269        0.035        0.184        0.049
+  alpha-pop                              0.175  0.031  0.085  0.228  0.000          0.150        0.061        0.178        0.325      10.5   0.271
+  alpha-match                            0.175  0.031  0.085  0.228  0.000          0.150        0.061        0.178        0.325      10.5   0.271             0.120
+  alpha-cum                              0.175  0.031  0.085  0.228  0.000          0.150        0.061        0.178        0.325      10.5   0.271             0.081
+  alpha-pop-oracle-tau [ORACLE]          0.118  0.032  0.068  0.135  0.000          0.095        0.043        0.158        0.183       0.0   0.206
+  alpha-pop-raw                          0.144  0.026  0.069  0.174  0.000          0.114        0.051        0.143        0.281      10.5   0.257
+  alpha-pop-oracle-tau-exact [ORACLE]    0.062  0.006  0.016  0.044  0.000          0.015        0.024        0.207        0.004       0.0   0.056
+
+paired 95% t intervals against kappa 4 (over the seeds, not corrected for multiplicity): 0 of the online rules, 0 of the other non-oracle rows

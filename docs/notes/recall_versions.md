@@ -443,3 +443,77 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   retr/, labels/, pfdiag/, meta/ per job, profile.json. Summary flags: --cells name=folder ... and --out (required),
   --workers (4) and --allow_incomplete (optional); outputs method.md, gate.md, levels.md, differences.md, answers.md /
   .csv, checks.md / .csv, runtime.md, v42_tables.csv, v42_streams.csv.gz (workdoc section "v4.2 full", item 6).
+
+## v4.3 screen: likelihood weights from the partial-projection bias in the fast screen (2026-12-13; on top of v4.2)
+
+- Purpose: a screen-only question on the theta side of the particle fused head (no head, profile or full run uses
+  it): weight the theta likelihood of a batch that misses a quarter of [0, 1] by a weight derived from the bias b_I
+  that its partial input interval puts into theta, instead of the fixed (q / 4) ** K. Workdoc section "v4.3 screen".
+  The repository's guardrail keeps PF weighting discrepancy-free unless a change introduces and documents another
+  design; this one is documented there and confined to the screen.
+- Weight: the fuser weights a batch by exp(-alpha SSE / (2 s_t^2)) with its batch scale s_t^2 = max(sigma_eps^2,
+  min SSE / n), not the noise variance sigma^2. Under the linear model with a calibrated prior the mean-squared-error
+  optimum is alpha* = min(1, s_t^2 / (sigma^2 + G b_I^2)), G = sum g(x_i)^2 (tau_I^2 = E b_I^2 for an unknown bias).
+  The first round used alpha = 1 / (1 + J tau^2) with J on s_t^2 (online) or on the true noise (oracles), which is
+  alpha* only where s_t^2 = sigma^2; the first-round oracles' weight is sigma^2 / s_t^2 times the uncapped alpha*
+  (s_t^2 / sigma^2 averages 5.0 to 7.5 per stream in design H), so their gain over K = 4 is not the room of the
+  derived optimum (second round: alpha-opt-*). alpha* is a one-batch optimum; n batches sharing one bias call for an
+  n times smaller weight where the bias dominates.
+- Screen option (opt-in): `--kappa <rule>` (also `--grid kappa=...`), alpha passed with every batch to the unchanged
+  fuser (`ParticleThetaFuser(kappa="given")`), on the random numbers of every finite K. Online rules (data, inputs,
+  closed segments; first round): alpha-pop (tau^2 = the pair estimate over the history of the linearised bias that
+  the batch's quarters would have under each historical batch's discrepancy estimate; J_t = sum g(x_i; theta_cur)^2 /
+  s_t^2 with a running filtered theta estimate), alpha-match (in every filter of a matched query the window's batches
+  get tau^2 from the grid rule's retained entrances, q-weighted), alpha-cum (one alpha per query for the window's
+  partial batches from the pooled bias of their intervals), alpha-pop-s0 / alpha-match-s0 (J on sigma_eps^2),
+  alpha-pop-exact / alpha-pop-exact-s0 (the exact interval projection of each historical curve; post hoc, chosen after
+  a look at seed 1000), alpha-pop-raw (raw second moment, a control); second round: alpha-opt (alpha* with alpha-pop's
+  tau^2), alpha-opt-exact (with alpha-pop-exact's), alpha-pop-exact-rob / alpha-opt-exact-rob (tau^2 = max(pair
+  estimate, m2 - nu): the raw second moment of the exact biases minus a bootstrap estimate of its noise part),
+  alpha-pop-exact-fine (the exact projection on 100 instead of 25 points per quarter). ORACLE diagnostics (flagged like
+  the alpha-oracle): alpha-bias-oracle (exact projection bias, true theta*, true noise sd), alpha-bias-oracle-lin,
+  alpha-bias-oracle-lin-s2, alpha-pop-oracle-tau, alpha-pop-oracle-tau-exact (true per-type tau^2); second round
+  alpha-opt-oracle (alpha* with the true bias), alpha-opt-oracle-tau (alpha* with the true per-type tau^2). No history:
+  (q / 4) ** 4.
+- What a weight reads (alpha_rules.depends, tested): the stored alphas of the online rules are causal (nothing after
+  batch t); every online rule except the -s0 variants uses the batch's own responses via s_t^2; the query alphas of
+  alpha-match / alpha-cum are causal as of the query and retrospective for the earlier batches of the window (they read
+  the window's later observations). No online rule reads the truth, the regime labels or list, the segment flags or
+  the interval labels.
+- Corrections to the first round: the pair estimate of tau^2 (mean of b(a) b(a + 1) over adjacent historical batches)
+  is a lag-one cross moment, not an unbiased second moment: neighbouring true biases can differ in sign (design H, seed
+  1000, batches 8 / 9 on [0, 0.5]: +0.357 / -2.194), and both residuals of a pair share the segment's smoothed theta,
+  so parity does not isolate their errors; the re-projection gives no second-order guarantee and none for the exact
+  rule. The exact projection on 25 points per quarter can pick another branch near a tie (regression case in the
+  checks: +1.400 against -0.043 on a fine grid).
+- Reports: the stream line and JSON "alpha" add the alpha distribution of the batches that miss a quarter, fallback
+  count, history size, tau^2, J, the share of negative (clipped) pair estimates, the running estimate's error
+  (evaluation), the query filters' alphas and the share of window weights they change; JSON version "v4.3 screen",
+  config v43 / alpha_rule. `calib/recall/summarize_v43.py` (new): the sweep tables (distance's MAE all / first /
+  revisits, cov90, width; paired differences against K = 4 with 95% t intervals; alpha statistics); --add merges later
+  sweeps of the same conditions and stops on another stream configuration or a duplicate row with other values.
+- Code: calib/recall/alpha_rules.py (new), calib/recall/quick_theta_screen.py, calib/recall/summarize_v43.py (new),
+  calib/recall/test_alpha_rules_v43.py (new). theta_fuse_pf.py, driver.py and every other module unchanged.
+- Unchanged: a screen run without a rule computes, prints and writes exactly the v4.2 output (pinned digests computed
+  with the code before v4.3; the v4.2 and v4.1 checks pass unchanged); every first-round rule gives its first-round
+  numbers (18 pinned digests).
+- Checks: test_alpha_rules_v43 (pinned outputs; alpha* as the minimum of the closed-form and of a simulated mean
+  squared error with a mis-scaled likelihood; the linearised bias as the Gauss-Newton step; the exact bias against a
+  brute-force argmin on both grids; the quadrature case; lam = 0; ORACLE flags; isolation from the truth, lam, the
+  interval labels, segment flags and regime list; the dependence sets of every rule: later inputs and responses, the
+  batch's own responses, earlier batches' query alphas (causality); the engine's parts; command line; the summary
+  tool).
+- Results (exploratory; `figs/recall/s02/v4.3/screen3/summary_r2.txt`, workdoc item 9): seeds 1000-1002 only, which
+  are among the validation seeds (1000-1009) on which the fuser was tuned; 3 seeds give 2 degrees of freedom, and the
+  273 paired intervals of the online rules are not corrected for multiplicity. alpha-pop-exact is post hoc (chosen
+  after a look at seed 1000 in pw25), and the robust variant was chosen after its ps100 seed-1000 failure was known. No
+  gain over K = 4 is significant. The derived optimum with the true bias beats K = 4 in every condition with a
+  discrepancy (MAE all -9% to -38%) but, in five of six, by less than the first round's stronger bias oracle, which
+  fits the shared-bias argument. Every linearised online rule (alpha-opt included) fails in pw25 (MAE all +0.21 to
+  +0.23 against K = 4); alpha-pop-exact, alpha-pop-exact-s0, alpha-opt-exact and alpha-pop-exact-fine fail on ps100,
+  seed 1000 (first visits 2.2 to 3.1 times K = 4's). Only alpha-pop-exact-rob and alpha-opt-exact-rob have no failing
+  seed (per-seed MAE at most 1.18 times K = 4's), and neither beats K = 4 everywhere: alpha-pop-exact-rob is lower in
+  six conditions for all queries (H a tie) and seven for first visits, and above K = 4 in pw25 (MAE all +0.0035
+  +- 0.008); its cov90 at lam0 is 0.910 against 0.944 (nominal 0.9). The exact pair estimate is negative (clipped)
+  for 0.01 to 0.04 of the batches that miss a quarter in H, wide and ps100, 0.18 to 0.19 in pw75, 0.23 in ps100pw75
+  and 0.40 at lam0. K = 4 stays the default; alpha-pop-exact-rob is the candidate for a test on held-out seeds.

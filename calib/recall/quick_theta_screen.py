@@ -126,7 +126,34 @@ the v4.1 screen did, version field "v4.1 fast screen"; workdoc section "v4.2 scr
   ("oracle"), its row in every --grid series table ("[ORACLE]", with a note in the title) and the grid JSON ("oracle":
   one flag per value, next to the config's oracle_gate).
 
-Checks: python -m calib.recall.test_quick_theta_screen; python -m calib.recall.test_theta_gate_v42
+Version "v4.3 screen" (opt-in; only a --kappa value naming a rule of calib/recall/alpha_rules.py changes anything: every
+other run computes, prints and writes exactly what v4.2 did; workdoc section "v4.3 screen"):
+  --kappa <rule>  per-batch likelihood weight alpha_t from the partial-projection bias of the batch's input interval,
+                  passed to the fuser with each batch (ParticleThetaFuser(kappa="given")):
+                  alpha_t = 1 / (1 + J_I tau_I^2) (the alpha-pop family and the alpha-bias oracles) or
+                  alpha_t = min(1, s_t^2 / (sigma_eps^2 + G_I tau_I^2)) (the alpha-opt family: the optimum for the
+                  fuser's likelihood, whose scale is s_t^2), tau_I^2 from the linearised or the exact interval
+                  projection (formulas, the exact definition of every rule and what each weight reads: the
+                  alpha_rules module text); the stream number is the ungated one (the random numbers of every
+                  finite K).  Rules: alpha-pop, alpha-match, alpha-cum, alpha-opt (online: data,
+                  inputs and closed segments only), alpha-pop-s0, alpha-match-s0 (online variants: J on the fuser's
+                  noise floor), alpha-pop-exact, alpha-pop-exact-s0, alpha-opt-exact (online variants: the exact
+                  interval projection of the historical curves instead of the linearised bias), alpha-pop-exact-rob,
+                  alpha-opt-exact-rob (tau^2 also from a bootstrap noise estimate), alpha-pop-exact-fine (the exact
+                  projection on 100 points per quarter), alpha-pop-raw (online control), alpha-bias-oracle,
+                  alpha-bias-oracle-lin, alpha-bias-oracle-lin-s2, alpha-opt-oracle, alpha-pop-oracle-tau,
+                  alpha-pop-oracle-tau-exact, alpha-opt-oracle-tau (ORACLE: flagged wherever their numbers appear).
+                  alpha-match / alpha-cum also give the window's batches query-specific alphas in every filter of a
+                  query (AlphaEngine.view: the fuser with those alphas; history keeps the stored ones).  Also in --grid
+                  kappa=...  Reports: the stream line and the JSON's "alpha" add the alpha distribution of the batches
+                  that miss a quarter (quartiles, by interval type), and for the engine rules fallback count, history
+                  size, tau^2, J, the running theta estimate's error (evaluation), the share of batches whose pair
+                  estimate of tau^2 is negative (clipped at 0: "clip"), and the query-filter alphas (with the
+                  number of window weights that differ from the stored ones).
+  version field "v4.3 screen" when a run uses a rule; config v43 / alpha_rule.
+
+Checks: python -m calib.recall.test_quick_theta_screen; python -m calib.recall.test_theta_gate_v42;
+python -m calib.recall.test_alpha_rules_v43
 """
 from __future__ import annotations
 
@@ -142,6 +169,7 @@ from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
+from . import alpha_rules as AR
 from .driver import HeadSpec, ObsDist, pair_e, quarter_mask, select_q
 from .fingerprint import FPConfig, fingerprints, fingerprints_and_states
 from .multiregime import MRConfig, make_stream, projection_bias
@@ -302,9 +330,11 @@ def layer_check(sources, S: dict) -> List[str]:
 
 def kappa_value(v):
     """--kappa / --grid kappa: None (off), a number >= 0 or inf (tempered gate), "alpha-oracle[:thr]" (ORACLE) ->
-    None | float | ("alpha-oracle", thr)."""
+    None | float | ("alpha-oracle", thr); v4.3: a rule of alpha_rules.RULES -> ("alpha-rule", name)."""
     if v is None:
         return None
+    if isinstance(v, str) and v.strip().lower() in AR.RULES:          # v4.3 (opt-in)
+        return ("alpha-rule", v.strip().lower())
     if isinstance(v, str) and v.strip().lower().startswith("alpha-oracle"):
         s = v.strip().lower()
         if s == "alpha-oracle":
@@ -321,17 +351,32 @@ def kappa_value(v):
     try:
         return parse_kappa(v)
     except ValueError:
-        raise SystemExit(f"kappa {v!r}: a number >= 0, inf or alpha-oracle[:threshold]") from None
+        raise SystemExit(f"kappa {v!r}: a number >= 0, inf, alpha-oracle[:threshold] or one of the v4.3 rules "
+                         f"{', '.join(AR.RULES)}") from None
 
 
 def kappa_label(k) -> Optional[str]:
     """The label of a kappa_value: the number ("inf" included) or "alpha-oracle:<thr>", written exactly (num_label), so
-    that kappa_value(label) is the value itself."""
+    that kappa_value(label) is the value itself; a v4.3 rule: its name."""
     if k is None:
         return None
     if isinstance(k, tuple):
+        if k[0] == "alpha-rule":
+            return k[1]
         return f"alpha-oracle:{num_label(k[1])}"
     return num_label(k)
+
+
+def kappa_rule(k) -> Optional[str]:
+    """v4.3: the rule name of a kappa_value, else None."""
+    return k[1] if isinstance(k, tuple) and k[0] == "alpha-rule" else None
+
+
+def kappa_oracle(k) -> bool:
+    """True when the kappa_value reads the truth: the alpha-oracle and the v4.3 oracle rules."""
+    if not isinstance(k, tuple):
+        return False
+    return AR.RULES[k[1]]["oracle"] if k[0] == "alpha-rule" else True
 
 
 def kappa_gate(k) -> bool:
@@ -406,16 +451,49 @@ def _add_batches(pf: ParticleThetaFuser, batches, oa) -> None:
             pf.add_batch(b["x"], b["y"], alpha=float(oa[len(pf.data)]))
 
 
+def given_alphas(st, kappa, pf=None) -> Optional[np.ndarray]:
+    """alpha_t of every batch for the kappa values that fix them in advance: the alpha-oracle and the v4.3 bias oracles
+    (both read the truth); None otherwise (a number: the fuser's own rule; a v4.3 engine rule: alpha_rules.AlphaEngine).
+    pf: the stream's fuser (its batch scale for alpha-bias-oracle-lin-s2 and alpha-opt-oracle)."""
+    if not isinstance(kappa, tuple):
+        return None
+    if kappa[0] != "alpha-rule":
+        return oracle_alphas(st, kappa[1])
+    info = AR.RULES[kappa[1]]
+    if info["kind"] == "bias":
+        if info.get("form") == "opt":       # alpha-opt-oracle: the fuser's batch scale in the numerator
+            return AR.bias_oracle_alphas(st, info["est"] == "lin", pf, form="opt")["alpha"]
+        return AR.bias_oracle_alphas(st, info["est"] == "lin", pf if info.get("scale") == "fuser" else None)["alpha"]
+    return None
+
+
+def _engine(rule: Optional[str], st, pf, S: dict, M: int, seed: int, sid: int, states=None):
+    """v4.3: the AlphaEngine of an engine rule (None for every other kappa); states: the mean curves and mean-curve
+    states of st, computed when not given."""
+    if rule is None or AR.RULES[rule]["kind"] == "bias":
+        return None
+    _, fp, W, MB = states if states is not None else fingerprints_and_states(st.batches, FPConfig())
+    return AR.AlphaEngine(rule, st, pf, S, M, seed, sid, W, MB, fp)
+
+
 def independent_history(seed: int, cfg: MRConfig, gate: bool, M: int, S: dict, kappa=None) -> SimpleNamespace:
     """The independent stream (seed + IND_OFFSET, same configuration) with every segment closed in its own fuser: its
-    entrances (a + m - 1 <= segment end) and true theta (evaluation only).  kappa (v4.2): as for the current stream."""
+    entrances (a + m - 1 <= segment end) and true theta (evaluation only).  kappa (v4.2): as for the current stream;
+    a v4.3 engine rule computes the alphas of each segment from the stream's earlier segments, as in the current one."""
     st = make_stream(int(seed) + IND_OFFSET, cfg)
-    pf = _fuser(int(seed) + IND_OFFSET, _sid(st, gate if kappa is None else kappa_gate(kappa)), S, M, gate, kappa)
-    _add_batches(pf, st.batches, oracle_alphas(st, kappa[1]) if isinstance(kappa, tuple) else None)
+    sid = _sid(st, gate if kappa is None else kappa_gate(kappa))
+    pf = _fuser(int(seed) + IND_OFFSET, sid, S, M, gate, kappa)
+    eng = _engine(kappa_rule(kappa), st, pf, S, M, int(seed) + IND_OFFSET, sid)
+    if eng is None:
+        _add_batches(pf, st.batches, given_alphas(st, kappa, pf))
     ents = []
     for seg in st.segments:
         s, e = seg["tau"], seg["tau"] + seg["len"] - 1
+        if eng is not None:
+            eng.add_segment(s, e, ents)
         pf.close_segment(s, e)
+        if eng is not None:
+            eng.close_segment(s, e)
         ents.extend(range(s, e - S["m"] + 2))
     return SimpleNamespace(pf=pf, ents=np.asarray(ents, int), th=np.array([float(b["th"]) for b in st.batches]))
 
@@ -446,6 +524,13 @@ def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -
     cur = c.reg[t]
     ereg = c.reg[ents]
     grank = g["rank"] if g is not None else response_rank(D2g, np.zeros(len(ents), bool), None)
+    # v4.3 (opt-in): alpha-match / alpha-cum give the window's batches the alphas of this query; every source's filter
+    # (and the local one) of the query then uses them; otherwise the fuser itself (its stored alphas)
+    fpf = c.pf
+    if getattr(c, "eng", None) is not None:
+        qa = c.eng.query_alphas(tau, t, ents, g)
+        if qa:
+            fpf = c.eng.view(qa)
 
     def sel_rng(p: str):
         return np.random.default_rng([c.seed, c.sid, int(t), T_SEL[p]])
@@ -460,7 +545,7 @@ def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -
             # an empty selection is U[0, 3] alone (flat_only): the same particles as the mixture with only its flat part
             # when w_flat > 0, and no mixture without components when w_flat = 0
             th0, _ = fu.prior_sample(a, w, S["wflat"], flat_only or len(a) == 0, M, rng)
-        th, wt, _ = c.pf.filter_from(th0, tau, t, rng)
+        th, wt, _ = fpf.filter_from(th0, tau, t, rng)
         if c.v42:          # v4.2: central 90% interval, lower weighted quantiles (th_lo90 / th_hi90 of a full run)
             return float(wt @ th), wquantile(th, wt, 0.05), wquantile(th, wt, 0.95)
         return float(wt @ th), None, None
@@ -568,31 +653,44 @@ def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S:
     st = make_stream(int(seed), cfg) if stream is None else stream
     v42 = bool(v42 or kappa is not None or any(is_v42_source(p) for p in priors))
     sid = _sid(st, gate if kappa is None else kappa_gate(kappa))
-    oa = oracle_alphas(st, kappa[1]) if isinstance(kappa, tuple) else None      # alpha-oracle: reads the truth
+    pf = _fuser(seed, sid, S, M, gate, kappa)
+    oa = given_alphas(st, kappa, pf)        # alpha-oracle and the v4.3 bias oracles: read the truth
+    rule = kappa_rule(kappa)                # v4.3 (opt-in)
+    use_eng = rule is not None and AR.RULES[rule]["kind"] != "bias"
     obs = any(p in OBS_PRIORS for p in priors)
     tr = SimpleNamespace()
-    if obs:
-        mu, fpo, W, MB = fingerprints_and_states(st.batches, FPConfig())
-        tr.obsd = ObsDist(fpo, W, MB, st.batches)
+    states = None
+    if obs or use_eng:      # the same mean curves (identical numbers) and the states that evaluate them at any input
+        states = fingerprints_and_states(st.batches, FPConfig())
+        mu, fpo, W, MB = states
+        if obs:
+            tr.obsd = ObsDist(fpo, W, MB, st.batches)
     else:
         mu = fingerprints(st.batches, FPConfig())
     spg = HeadSpec("screen", eps=S["eps"], beta=S["beta"], m=S["m"])         # grid rule (the method)
-    c = SimpleNamespace(S=S, M=int(M), seed=int(seed), sid=int(sid), pf=_fuser(seed, sid, S, M, gate, kappa), mu=mu, tr=tr,
+    c = SimpleNamespace(S=S, M=int(M), seed=int(seed), sid=int(sid), pf=pf, mu=mu, tr=tr,
                         spg=spg, spo=dataclasses.replace(spg, dist="obs"), obs=obs, priors=list(priors),
                         th=np.array([float(b["th"]) for b in st.batches]), reg=np.array([int(b["reg"]) for b in st.batches]),
-                        means=[], ind=None, v42=v42)
+                        means=[], ind=None, v42=v42, eng=None)
+    if use_eng:
+        c.eng = _engine(rule, st, c.pf, S, M, seed, sid, states)
     if any(p.startswith("ind-") for p in priors):
         c.ind = independent_history(seed, st.cfg, gate, M, S, kappa)
     eligible, steps, T = [], [], len(st.batches)
     for seg in st.segments:
         tau, end = seg["tau"], seg["tau"] + seg["len"] - 1
-        _add_batches(c.pf, st.batches[tau:end + 1], oa)
+        if c.eng is None:
+            _add_batches(c.pf, st.batches[tau:end + 1], oa)
+        else:                  # v4.3: alpha of batch t from batches tau..t - 1, its inputs and the closed segments
+            c.eng.add_segment(tau, end, eligible)
         if eligible:
             ents = np.asarray(eligible, int)
             for n in range(1, min(horizon, seg["len"]) + 1):
                 steps.append(_query(c, tau, n, ents, "rev" if seg["revisit"] else "first"))
         if end + 1 < T:                                  # only closed segments enter the history of later queries
             c.pf.close_segment(tau, end)
+            if c.eng is not None:
+                c.eng.close_segment(tau, end)
             eligible.extend(range(tau, end - S["m"] + 2))
             c.means.extend(float(c.pf.smo[b][1] @ c.pf.smo[b][0]) for b in range(tau, end + 1))
     out = dict(seed=int(seed), phase=st.cfg.phase_mode, sid=int(sid), T=T, n_segments=len(st.segments), steps=steps,
@@ -603,6 +701,13 @@ def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S:
         out["alpha"] = dict(partial_share=float(part.mean()), mean_partial=float(al[part].mean()) if part.any() else 1.0,
                             zero_partial=float((al[part] == 0.0).mean()) if part.any() else 0.0,
                             min_full=float(al[~part].min()) if (~part).any() else 1.0)
+        if rule is not None:       # v4.3: distribution of alpha (stored; query filters of alpha-match / alpha-cum)
+            masks = np.array([quarter_mask(b["x"]) for b in st.batches], int)
+            out["alpha"].update(rule=rule, oracle=bool(AR.RULES[rule]["oracle"]), **AR.alpha_summary(al, masks))
+            if c.eng is not None:
+                out["alpha"].update(c.eng.stats())
+                out["alpha_q"] = list(c.eng.qrec)
+            out["alpha_t"] = al
     return out
 
 
@@ -727,7 +832,7 @@ def _ci_n(d: dict, n: int) -> str:
 def print_table(title: str, agg: dict, by_n: bool = False, file=None, v42: bool = False, oracle_all: bool = False) -> None:
     """The table of one visit type.  v42 (opt-in): a second block with the v4.2 metrics (and by n with by_n);
     oracle_all: every source flagged oracle (the alpha-oracle gate reads the truth for every source), also on the
-    header and every row of the by-n and v4.2 blocks."""
+    header and every row of the by-n and v4.2 blocks (v4.3: a string, the header text of an oracle rule's run)."""
     print(f"\n{title}: {agg['n_steps']} queries, {agg['n_noupd']} without a theta update yet; grid rule match rate "
           f"{_f(agg['match_grid'], 5, 3)}", file=file)
     if not agg["priors"]:
@@ -753,7 +858,7 @@ def print_table(title: str, agg: dict, by_n: bool = False, file=None, v42: bool 
         wd = 26 if ci else 8
         print("  matched MAE by n:  " + "  ".join(f"n={k:<6}" for k in ns) + "   distance - P by n"
               + (" [paired 95% t interval]" if ci else "") + ": " + "  ".join(f"n={k:<{wd - 2}}" for k in ns)
-              + (ORACLE_HDR if oracle_all else ""), file=file)
+              + _oracle_hdr(oracle_all), file=file)
         pad = 19 + (24 if ci else 0)
         for p, d in agg["priors"].items():
             print(f"  {p:<{wn}}" + "  ".join(_f(d["mae_n"][k], 8) for k in ns) + "   " + " " * pad
@@ -761,6 +866,12 @@ def print_table(title: str, agg: dict, by_n: bool = False, file=None, v42: bool 
                   + ("  oracle" if oracle_all else ""), file=file)
     if v42 and "cov90" in next(iter(agg["priors"].values())):
         _print_v42(agg, by_n, ci, wn, file, oracle_all)
+
+
+def _oracle_hdr(oracle_all) -> str:
+    """The header mark of a run whose every source reads the truth: ORACLE_HDR (the alpha-oracle gate), or the text
+    given (v4.3 oracle rules); "" otherwise."""
+    return (oracle_all if isinstance(oracle_all, str) else ORACLE_HDR) if oracle_all else ""
 
 
 def _ci_k(d: dict, k: str, j=None) -> str:
@@ -777,7 +888,7 @@ def _print_v42(agg: dict, by_n: bool, ci: bool, wn: int, file=None, oracle_all: 
     an oracle source (every row with oracle_all: the alpha-oracle gate) ends with "oracle"; oracle_all also marks the
     headers."""
     w = 24 if ci else 8
-    hx = ORACLE_HDR if oracle_all else ""
+    hx = _oracle_hdr(oracle_all)
     print(f"  v4.2: {'source':<{wn - 4}}{'MAE all':>8}{'cov90':>7}{'width':>7}{'cov90 m':>8}{'width m':>8}{'w_rec':>7}"
           f"{'w_pop':>7}  {'popfb - P':<{w}}" + hx, file=file)
     for p, d in agg["priors"].items():
@@ -814,8 +925,12 @@ LEGEND42 = ("  v4.2: MAE all = mean error over all queries (local where P does n
 # v4.2: the alpha-oracle gate reads the truth for every source: the headers of the blocks of such a run, its row in a
 # --grid series table, and the note in the title of every series table that has such a row
 ORACLE_HDR = "  [ORACLE gate: every source reads the truth]"
+ORACLE_HDR43 = "  [ORACLE alphas: every source reads the truth through the fuser's weights]"     # v4.3 oracle rules
 ORACLE_ROW = "[ORACLE]"
 ORACLE_NOTE = "; rows marked [ORACLE]: alpha-oracle gate, every source reads the truth (evaluation only)"
+# v4.3 (a run with a rule): the oracle rows' alphas read the truth, so every source's estimate does
+ORACLE_NOTE43 = ("; rows marked [ORACLE]: alphas that read the truth (the alpha-oracle gate or an alpha_rules oracle), "
+                 "so every source's estimate does (evaluation only)")
 
 
 def gate_flag(gate, design: str) -> bool:
@@ -864,7 +979,8 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
     --grid: before the first run).  Sources: the listed ones and the references; by default every source except EXTRA,
     and the obs sources only when some batch of some stream misses a quarter of [0, 1] (with full coverage the
     observed-input distance is the grid distance, the obs sources equal distance).
-    v4.2 (opt-in): kappa (--kappa: a number >= 0, inf or alpha-oracle[:thr]; it replaces the gate, so gate must be auto),
+    v4.2 (opt-in): kappa (--kappa: a number >= 0, inf or alpha-oracle[:thr]; v4.3: a rule of alpha_rules.RULES; it
+    replaces the gate, so gate must be auto),
     a v4.2 run when kappa is set or a v4.2 source is listed: pop-fallback joins the references and the default list
     holds the v4.2 sources too; every three-layer source of the run (listed, the reference, the default list) is
     checked against the tuned w_flat (layer_check) before any stream is built."""
@@ -929,7 +1045,7 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
     g, M, horizon, pr, design = plan["gate"], plan["M"], plan["horizon"], plan["priors"], plan["design"]
     v42, k = bool(plan.get("v42")), plan.get("kappa")
     visits = VISITS42 if v42 else VISITS
-    orc = isinstance(k, tuple)
+    orc = kappa_oracle(k)                # the alpha-oracle and the v4.3 oracle rules read the truth
     if not quiet:
         print(f"sources: {', '.join(pr)}; {_obs_note(plan)}", flush=True)
     streams, pooled = [], {}
@@ -937,9 +1053,12 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
         r = screen_stream(seed, st.cfg, g, M, horizon, S, pr, stream=st, kappa=k, v42=v42)
         summ = {v: summarize_steps(r["steps"], pr, v, horizon, v42) for v, _ in visits}
         if not quiet:
-            gx = f"gate={'on' if g else 'off'}" if k is None else f"kappa={kappa_label(k)}" + (" (ORACLE gate)" if orc else "")
+            gx = f"gate={'on' if g else 'off'}" if k is None else f"kappa={kappa_label(k)}" + (
+                (" (ORACLE alphas)" if kappa_rule(k) is not None else " (ORACLE gate)") if orc else "")
             ax = "" if k is None else (f", batches missing a quarter {r['alpha']['partial_share']:.3f}: mean alpha "
                                        f"{r['alpha']['mean_partial']:.3f}, alpha 0 {r['alpha']['zero_partial']:.3f}")
+            if kappa_rule(k) is not None:
+                ax += alpha_line(r["alpha"])
             print(f"seed={seed} phase={ph} design={design} {gx} M={M}: T={r['T']}, "
                   f"{r['n_segments']} segments, revisit queries {summ['rev']['n_steps']} (grid match "
                   f"{_f(summ['rev']['match_grid'], 0, 3)}), first-visit queries {summ['first']['n_steps']} (grid match "
@@ -956,7 +1075,33 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
                            computed=any(p in OBS_PRIORS for p in pr)))
     if v42:       # gate: the gate flag of the stream number (with kappa: kappa = inf)
         config.update(v42=True, kappa=kappa_label(k), oracle_gate=orc)
+        if kappa_rule(k) is not None:        # v4.3 (opt-in)
+            config.update(v43=True, alpha_rule=kappa_rule(k))
     return dict(config=config, settings=S, streams=streams, seeds=seeds_out, aggregate=agg)
+
+
+def alpha_line(A: dict) -> str:
+    """v4.3: the alpha distribution of a stream for its line: stored alphas of the batches that miss a quarter
+    (quartiles, mean by interval type), fallback count and population size (engine rules), the share of batches whose
+    pair estimate of tau^2 is negative (clipped at 0), the -rob rules' share of the second-moment branch, the alphas of
+    the query filters (alpha-match / alpha-cum: quartiles, share of queries with query alphas, share of window weights
+    that differ from the stored ones)."""
+    p = A["partial"]
+    s = f"; alpha q25/q50/q75 {_f(p.get('q25'), 0, 3)}/{_f(p.get('q50'), 0, 3)}/{_f(p.get('q75'), 0, 3)}, min " \
+        f"{_f(p.get('min'), 0, 4)}; by type "
+    s += ", ".join(f"{lab} {_f(d.get('mean'), 0, 3)}" for lab, d in A["by_type"].items())
+    if "fallback" in A:
+        s += f"; fallback {A['fallback']}, history rows {A['pop']['rows']} ({A['pop']['own_full']} own full curve)"
+    if "clip" in A:
+        s += f"; pair estimate < 0 (clipped) at {_f(A['clip']['share'], 0, 3)} of {A['clip']['n']} batches"
+    if "rob" in A:
+        s += f", m2 - nu above it at {_f(A['rob']['share_m2'], 0, 3)}"
+    if "query" in A:
+        q = A["query"]["partial"]
+        s += f"; query filters: alpha q25/q50/q75 {_f(q.get('q25'), 0, 3)}/{_f(q.get('q50'), 0, 3)}/" \
+             f"{_f(q.get('q75'), 0, 3)}, query alphas at {_f(A['query']['share_override'], 0, 3)} of queries, " \
+             f"{_f(A['query']['share_changed'], 0, 3)} of window weights changed"
+    return s
 
 
 def print_screen(res: dict, by_n: bool = False, per_seed: bool = False, file=None) -> None:
@@ -967,17 +1112,19 @@ def print_screen(res: dict, by_n: bool = False, per_seed: bool = False, file=Non
     v42 = bool(c.get("v42"))
     visits = VISITS42 if v42 else VISITS
     orc = bool(c.get("oracle_gate"))
-    kx = f"; kappa = {c['kappa']}" + (" (ORACLE gate: every source reads the truth)" if orc else "") \
-        if c.get("kappa") is not None else ""
+    ox = " (ORACLE alphas: every source reads the truth through the fuser's weights)" if c.get("v43") else \
+        " (ORACLE gate: every source reads the truth)"
+    kx = f"; kappa = {c['kappa']}" + (ox if orc else "") if c.get("kappa") is not None else ""
+    oa = (ORACLE_HDR43 if c.get("v43") else True) if orc else False      # v4.3: the oracle rules' header text
     if per_seed and len(seeds) > 1:
         for s in seeds:
             for v, name in visits:
                 print_table(f"seed {s}, {name} (n = 1..{horizon}){kx}", dict(res["seeds"][str(s)][v], n_seeds=1), by_n, file,
-                            v42, orc)
+                            v42, oa)
     for v, name in visits:
         print_table(f"{name} (n = 1..{horizon}), " + (f"mean over {len(seeds)} seeds" if len(seeds) > 1 else f"seed {seeds[0]}")
                     + (" [paired 95% t interval over seeds]" if len(seeds) >= 3 else "") + kx, res["aggregate"][v], by_n, file,
-                    v42, orc)
+                    v42, oa)
     print(LEGEND, file=file)
     if v42:
         print(LEGEND42, file=file)
@@ -1050,8 +1197,8 @@ def parse_grid(spec: str) -> tuple:
         raise SystemExit(f"--grid: {e}")
     if key == "kappa":        # v4.2: canonical labels ("0", "0.5", "inf", "alpha-oracle:0.05"), every value checked here
         if any(v is None for v in vals):
-            raise SystemExit("--grid kappa: numbers >= 0, inf or alpha-oracle[:threshold] (kappa = 0 is the gate off, "
-                             "inf the gate on)")
+            raise SystemExit("--grid kappa: numbers >= 0, inf, alpha-oracle[:threshold] or v4.3 rules (kappa = 0 is "
+                             "the gate off, inf the gate on)")
         vals = [kappa_label(kappa_value(v)) for v in vals]     # exact labels: equal labels = equal values
         rep = list(dict.fromkeys(v for v in vals if vals.count(v) > 1))
         if rep:
@@ -1067,7 +1214,8 @@ def print_grid(key: str, rows: List[tuple], cols: Sequence[str], horizon: int, f
     v42 = all(res["config"].get("v42") for _, res in rows)
     orc = [bool(res["config"].get("oracle_gate")) for _, res in rows]
     labels = [str(val) + (" " + ORACLE_ROW if o else "") for (val, _), o in zip(rows, orc)]
-    ox = ORACLE_NOTE if any(orc) else ""
+    v43 = any(res["config"].get("v43") for _, res in rows)       # v4.3: the note names the oracle rules too
+    ox = (ORACLE_NOTE43 if v43 else ORACLE_NOTE) if any(orc) else ""
     for v, name in (VISITS42 if v42 else VISITS):
         aggs = [res["aggregate"][v] for _, res in rows]
         ci = max(a.get("n_seeds", 1) for a in aggs) >= 3
@@ -1111,8 +1259,9 @@ def _series(title: str, key: str, labels: List[str], aggs: List[dict], cols: Seq
 def write_json(path: str, argv, res: dict) -> None:
     runs = res["grid"]["runs"] if "grid" in res else [res]
     v42 = any(r["config"].get("v42") for r in runs)      # a run without v4.2 options writes exactly the v4.1 file
-    out = dict(tool="calib.recall.quick_theta_screen", version="v4.2 screen" if v42 else "v4.1 fast screen",
-               argv=list(argv), **res)
+    v43 = any(r["config"].get("v43") for r in runs)      # v4.3 rules (opt-in); without them the v4.2 file exactly
+    out = dict(tool="calib.recall.quick_theta_screen",
+               version="v4.3 screen" if v43 else "v4.2 screen" if v42 else "v4.1 fast screen", argv=list(argv), **res)
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(_clean(out), indent=1), encoding="utf-8")
     print(f"\nwrote {path}", flush=True)
@@ -1135,7 +1284,9 @@ def main(argv=None) -> int:
                          f"three-layer-vh[:<v0>[:<w>]]")
     ap.add_argument("--kappa", default=None, metavar="K",
                     help="v4.2 tempered coverage gate: alpha_t = (quarters reached / 4) ** K (0 = gate off, inf = gate on; "
-                         "replaces --gate) or alpha-oracle[:threshold] (ORACLE); default: --gate as in v4.1")
+                         "replaces --gate) or alpha-oracle[:threshold] (ORACLE); v4.3: a rule of alpha_t from the "
+                         f"partial-projection bias: {', '.join(AR.RULES)} (formulas: calib/recall/alpha_rules.py; the "
+                         "*oracle* ones read the truth); default: --gate as in v4.1")
     ap.add_argument("--tuned", default=TUNED)
     ap.add_argument("--alt", default="e0.45", help="search settings: the entry of tuned['alt'] with this name")
     ap.add_argument("--json", default=None, help="write everything to this file (before the tables are printed)")
@@ -1204,8 +1355,8 @@ def main(argv=None) -> int:
             kw["cfg_kw"][key] = v
         plans.append((v, plan_screen(S=S, priors=priors, **kw)))
     rows = []
-    for v, plan in plans:     # v4.2: a run with the alpha-oracle gate is marked [ORACLE] (it reads the truth)
-        print(f"\n=== {key} = {v}" + (" " + ORACLE_ROW if isinstance(plan.get("kappa"), tuple) else ""), flush=True)
+    for v, plan in plans:     # v4.2: a run with the alpha-oracle gate (v4.3: an oracle rule) is marked [ORACLE]
+        print(f"\n=== {key} = {v}" + (" " + ORACLE_ROW if kappa_oracle(plan.get("kappa")) else ""), flush=True)
         rows.append((v, run_plan(plan, S, keep_steps=a.steps)))
     if a.json:
         grid = dict(key=key, values=vals)

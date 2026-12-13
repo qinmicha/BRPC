@@ -1,0 +1,3 @@
+H|
+pw75|--cfg partial_width=0.75
+pw25|--cfg partial_width=0.25

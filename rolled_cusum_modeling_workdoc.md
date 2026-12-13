@@ -5676,3 +5676,698 @@ stream configuration, the truth columns and the stream summary, not y or x (not 
 local learner at K = 4). The pinned run digests depend on the numpy, scipy, torch and pandas versions (and the
 platform's floating point); under other versions only the job signatures and the version-independent identities are
 checked. Item 8 is one seed: no interval; seeds 10-12 (three tau sources, two phases) are the evidence.
+
+### v4.3 screen (2026-12-13): likelihood weights from the partial-projection bias in the fast screen
+
+One opt-in question about the theta side of the particle fused head, asked through the fast screen (sections "v4.1
+fast screen", "v4.2 screen"): replace the fixed tempering alpha_t = (q_t / 4) ** K of a batch that misses a quarter by
+a weight derived from the bias that a partial input interval puts into theta. Not a new method: no head, profile or full
+run uses it. Code: `calib/recall/alpha_rules.py` (new: rules, discrepancy estimates, running theta estimate),
+`calib/recall/quick_theta_screen.py` (--kappa <rule>, reports), `calib/recall/summarize_v43.py` (new: sweep tables),
+checks `calib/recall/test_alpha_rules_v43.py` (new). The fuser is unchanged: every rule passes alpha_t with the batch
+(`ParticleThetaFuser(kappa="given")`, section "v4.2 screen", item 1). A screen run without a rule computes, prints and
+writes exactly what it did before (item 8). The repository's guardrail keeps PF weighting discrepancy-free unless a
+change explicitly introduces and documents another design: these rules weight the screen's fuser by discrepancy
+estimates, this section is that documentation, and the design stays in the screen.
+
+Two rounds. The first defined the rules and swept them (item 9, first round). After two reviews the second round
+corrected the weight formula for the fuser's likelihood scale (item 1; new rules alpha-opt-*), stated and tested what
+every weight reads (item 3), corrected the claims about the pair estimate of tau^2 and added a robust variant (item 6),
+added a finer projection for a quadrature limit (item 6), made the summary tool stricter (item 7) and swept the new
+rules on the same streams (item 9, second round). Every first-round rule gives the numbers it gave before (item 8).
+
+**1. Model and weight.** A batch on the input interval I (inputs x_1..x_n): y = y_sim(x, theta*) + delta(x) + eps,
+eps ~ N(0, sigma^2), sigma = 0.2, theta* the batch's full-interval L2 projection, so <g, delta>_[0,1] = 0 with
+g(x) = d y_sim / d theta = 5 x cos(5 theta* x). The fuser weights batch t by exp(-alpha_t SSE_t(theta) / (2 s_t^2))
+with its batch scale s_t^2 = max(sigma_eps^2, min over its theta grid of SSE_t / n) (`alpha_rules.batch_s2`;
+sigma_eps = 0.2 is a setting of the fuser and equals sigma in these streams), not with sigma^2. Linearised, the
+batch's least-squares estimate is theta* + b_I + e and the tempered likelihood is normal with precision
+lambda = alpha G_I / s_t^2, where
+
+    b_I = sum_i g(x_i) delta(x_i) / G_I,    e ~ N(0, sigma^2 / G_I),    G_I = sum_i g(x_i)^2.
+
+With a calibrated prior N(theta* + e_0, 1 / P_0) (e_0 of variance 1 / P_0, independent of e) the posterior mean has
+the mean squared error (P_0 + lambda^2 (b_I^2 + sigma^2 / G_I)) / (P_0 + lambda)^2, smallest at
+lambda = G_I / (sigma^2 + G_I b_I^2) for every P_0, so
+
+    alpha* = min(1, s_t^2 / (sigma^2 + G_I b_I^2))    (a random bias of second moment tau_I^2: tau_I^2 for b_I^2)
+
+(`alpha_rules.alpha_opt`; the fuser's weights do not exceed 1). The first-round rules use alpha = 1 / (1 + J_I tau_I^2)
+with J_I = G_I / s_t^2 (online rules), G_I / 0.2^2 (bias oracles) or G_I / sigma_eps^2 (-s0 variants); that is alpha*
+only where s_t^2 = sigma^2. As s_t^2 >= sigma^2, the online form with J on s_t^2 is at most alpha*, and
+alpha-bias-oracle's sigma^2 / (sigma^2 + G_I b_I^2) is sigma^2 / s_t^2 times the uncapped alpha* with the true bias:
+where s_t^2 / sigma^2 is large (over the batches that miss a quarter, per-stream means 5.0 to 7.5 in design H and 6.5 to
+9.0 in pw75; Table E of item 9 has their means) its weight is that many times smaller than the uncapped alpha*. The room
+the first-round oracles show (their gain over K = 4) is therefore the room of that stronger tempering, not the room of
+the derived optimum; alpha-opt-oracle measures the latter. The derivation assumes the linear model, a calibrated prior
+and a fixed s_t^2. The screen's prior is the filtered law of earlier tempered batches and need not be calibrated (with
+prior error variance V_0 the optimum is lambda = P_0 V_0 / (b_I^2 + sigma^2 / G_I)), and s_t^2 depends on the batch's
+responses. A simulation of the linear model checks the formula (item 8). It is also a one-batch optimum: batches of one
+regime and interval type have nearly the same bias, and the filter adds their likelihoods; with n batches of one bias
+b_I (and the same G_I) the same algebra gives the per-batch optimum min(1, s_t^2 / (sigma^2 + n G_I b_I^2)): where the
+bias dominates the noise, a bias shared by n batches calls for an n times smaller weight. No rule uses n (item 9
+compares the one-batch optimum with the stronger first-round weights).
+
+Inner products <u, v>_I are means over the points of XQ (100 midpoints of [0, 1], 25 per quarter) inside I. Online, I
+is the union of the quarters the batch's inputs reach (the gate's rule); a batch that reaches all four quarters has
+alpha = 1 under every rule. Biases of intervals that together cover [0, 1] with information in proportion to
+<g, g>_I cancel in a pooled fit (sum_I J_I b_I = 0).
+
+**2. Rules** (`--kappa <rule>`, also `--grid kappa=...`; registry `alpha_rules.RULES`). ORACLE = reads the truth
+(flagged like the alpha-oracle: stream line "(ORACLE alphas)", [ORACLE] rows, grid JSON "oracle"); online = data,
+inputs and closed segments only (item 3). First round:
+
+- alpha-bias-oracle (ORACLE): b_I = theta*_I - theta* (`multiregime.projection_bias`, the exact projection of the
+  batch's true curve on its design interval [lo, hi], 401 points), J_I = sum_i g(x_i; theta*)^2 / 0.2^2;
+  alpha = 1 / (1 + J_I b_I^2); batches on [0, 1]: 1.
+- alpha-bias-oracle-lin (ORACLE): the same J with the linearised b_I = <g, delta>_I / <g, g>_I - <g, delta> / <g, g>
+  (true delta = noiseless curve - y_sim(., theta*), g at theta*, XQ points inside [lo, hi]; the second term is the
+  full-interval part, 0 up to the theta grid).
+- alpha-bias-oracle-lin-s2 (ORACLE diagnostic): alpha-bias-oracle-lin with J on the fuser's batch scale s_t^2.
+- alpha-pop (online): alpha_t = 1 / (1 + J_t tau_t^2), J_t = sum_i g(x_i; theta_cur(t))^2 / s_t^2, theta_cur(t) the
+  running estimate (item 5); tau_t^2 = the pair estimate (item 6) over the history of
+  b_t(a) = <g, d_a>_I / <g, g>_I - <g, d_a> / <g, g>, the linearised bias that batch t's interval I would have under
+  the discrepancy estimate d_a of historical batch a (item 4), re-projected so that <g, d_a>_[0,1] = 0, g at
+  theta_cur(t).
+- alpha-pop-raw (online control): tau_t^2 = the mean over the history of b_t(a)^2 (the raw second moment).
+- alpha-pop-exact (online; chosen post hoc, after the seed-1000 look at pw25, item 9): alpha-pop's J_t, theta_cur(t)
+  and pair estimate with the exact, non-linearised bias of the historical curve: b_I(a) = theta_I(f_a) -
+  theta_[0,1](f_a), f_a = y_sim(., theta_hat_a) + d_a on XQ (d_a before the re-projection; for a batch that reaches all
+  four quarters f_a is its own mean curve), theta_I(f) = the argmin over the oracle's grid THG (3001 points on [0, 3])
+  of the sum over the points of XQ in I of (f - y_sim(., theta))^2. b does not use theta_cur.
+- alpha-match (online): the stored alphas (history fuser, query filters without a match) are alpha-pop's. At a query
+  (window tau..t) with a match of the grid rule (retained entrances a, weights q_a), every window batch s that misses a
+  quarter gets alpha_s = 1 / (1 + J_s tau_s^2) in every filter of that query (each source's and the local one),
+  tau_s^2 = sum_a q_a b_s(h_a) b_s(h'_a) / sum_a q_a over the entrances whose aligned batch h_a = a + (s - tau) and
+  its neighbour h'_a (h_a + 1 in its closed segment, else h_a - 1) have estimates. No match, or no such pair: the
+  stored alpha_s.
+- alpha-cum (online): stored alphas as alpha-pop. At every query one common alpha for the window's batches P that miss
+  a quarter: alpha = 1 / (1 + J_U tau_U^2), J_U = sum_{s in P} J_s, tau_U^2 = the pair estimate of the pooled bias
+  b_U(a) = sum_{s in P} J_s b_s(a) / J_U (the bias of the pooled weighted least-squares fit over P).
+- alpha-pop-s0, alpha-match-s0, alpha-pop-exact-s0 (online): alpha-pop / alpha-match / alpha-pop-exact with J on the
+  fuser's noise floor sigma_eps^2 instead of s_t^2.
+- alpha-pop-oracle-tau (ORACLE diagnostic): alpha-pop's formula, theta_cur and J with tau_I^2 = the true second moment
+  of the linearised b_I over every batch of the stream (each with its own regime, phase, theta*, g and delta), per
+  interval type (quarter set).
+- alpha-pop-oracle-tau-exact (ORACLE diagnostic): the same with the exact theta*_I - theta* (projection on the hull of
+  the quarters, 401 points).
+
+Second round (new labels):
+
+- alpha-opt-oracle (ORACLE): alpha* with the true bias, min(1, s_t^2 / (0.2^2 + G_I b_I^2)), alpha-bias-oracle's b_I,
+  G_I = sum_i g(x_i; theta*)^2.
+- alpha-opt-oracle-tau (ORACLE diagnostic): min(1, s_t^2 / (sigma_eps^2 + G_t tau_I^2)), G_t at theta_cur(t),
+  tau_I^2 alpha-pop-oracle-tau-exact's (true per-type second moment of the exact bias).
+- alpha-opt (online): min(1, s_t^2 / (sigma_eps^2 + G_t tau_t^2)) with alpha-pop's G_t, s_t^2 and tau_t^2.
+- alpha-opt-exact (online): alpha-opt with alpha-pop-exact's tau_t^2.
+- alpha-pop-exact-rob, alpha-opt-exact-rob (online): alpha-pop-exact / alpha-opt-exact with
+  tau_t^2 = max(pair estimate, m2 - nu) (item 6).
+- alpha-pop-exact-fine (online): alpha-pop-exact on XF (400 midpoints of [0, 1], 100 per quarter) instead of XQ: the
+  mean curves evaluated exactly on XF, the patching and the argmin on XF (item 6).
+
+Fallback: a rule with a pair estimate needs an adjacent pair of historical rows (two neighbouring batches of one closed
+segment, both with an estimate), alpha-pop-raw one row. Without it (the first segment, and later segments until such a
+pair exists) the online rules use alpha = (q_t / 4) ** 4 (K = 4). Every rule runs its own history fuser (closed with
+its own alphas), on the random numbers of every finite K (the ungated stream number: fuser seed and per-query
+generators shared; item 2 of "v4.2 screen").
+
+**3. What each weight reads** (`alpha_rules.depends`, tested in item 8). Every engine rule computes the stored alpha_t
+before batch t enters the fuser, on the segment boundaries the screen runs on (the stream's, the same for every
+kappa). The parts:
+- x_t: batch t's inputs (quarter mask, G_t);
+- current: theta_cur(t), which reads batches tau..t - 1 of the current segment (inputs, responses, stored alphas), the
+  population prior (smoothed laws of the closed segments' entrances) and the rule's own generator;
+- closed: the closed segments: mean curves (each from its batch's own data) and smoothed theta (from the closed
+  segments' data and stored alphas); the -rob rules also their bootstrap draws;
+- y_t: batch t's own responses, through s_t^2;
+- window: the query alphas of alpha-match / alpha-cum: at the query of batch t (window tau..t) the alpha of a window
+  batch s < t also reads the window's later batches s + 1..t (alpha-match: the grid rule's retained set and weights at
+  t; alpha-cum: J_U and b_U up to t);
+- truth_t: theta*, phi, lam and the design interval [lo, hi] of batch t;
+- truth_all: phi, theta* and lam of every batch of the stream, earlier and later ones.
+
+| rule | reads |
+|---|---|
+| alpha-pop, alpha-pop-raw, alpha-pop-exact, alpha-pop-exact-fine | x_t, current, closed, y_t |
+| alpha-opt, alpha-opt-exact, alpha-pop-exact-rob, alpha-opt-exact-rob | x_t, current, closed, y_t |
+| alpha-pop-s0, alpha-pop-exact-s0 | x_t, current, closed |
+| alpha-match, alpha-cum | x_t, current, closed, y_t, window |
+| alpha-match-s0 | x_t, current, closed, window |
+| alpha-bias-oracle, alpha-bias-oracle-lin (ORACLE) | x_t, truth_t |
+| alpha-bias-oracle-lin-s2, alpha-opt-oracle (ORACLE) | x_t, truth_t, y_t |
+| alpha-pop-oracle-tau, alpha-pop-oracle-tau-exact, alpha-opt-oracle-tau (ORACLE) | x_t, current, closed, y_t, truth_all |
+
+So the stored alpha of every online rule is causal (nothing after batch t), and every online rule except the -s0
+variants uses the batch's own responses via s_t^2 (the weight of a batch is a function of the data it weights). The
+query alphas of alpha-match and alpha-cum are causal as of the query (nothing after t) and retrospective for the
+earlier batches of the window: the weight of batch s at the query of t reads observations made after s. Neither is
+truth leakage: no online rule reads theta*, phi, lam, the regime labels or list, the segment flags, the interval
+labels lo / hi or the true curves.
+
+**4. Discrepancy estimate of a historical batch.** Once segment [s, e] is closed: r_b = mu_b - y_sim(., theta_hat_b)
+on XQ for every batch b of the segment, mu_b the batch's mean curve evaluated exactly on XQ from its mean-curve state
+(the mean curve the search compares on its grid) and theta_hat_b its smoothed posterior mean (the rule's own history
+fuser). d_a = in each quarter of [0, 1], r_b of the batch b of a's segment with the same parity of position as a that
+reaches that quarter and is nearest to a (ties: the mean of the two). A batch that reaches all four quarters uses its
+own residual; a batch is left out when some quarter is reached by no batch of its parity. The two curve estimates of
+an adjacent pair (a, a + 1) come from disjoint batches (different parity); their residuals still share the segment's
+smoothed theta (item 6). Design H, seed 1000 (reset phase; 1133 batches, 80 segments): when the last segment starts
+the history holds 1117 estimates (555 their own full curve, 562 patched) and 1035 pairs.
+
+**5. Running theta estimate (g and J of the online rules).** A bootstrap filter over the current segment with M
+particles from the population prior (the all-always prior: every candidate entrance's smoothed law with equal weights,
+1 - w_flat of the mass, w_flat U[0, 3]; U[0, 3] alone without history), the fuser's tempered likelihoods (the alphas
+already stored) and the fuser's move, own generator (seed, stream number, tau, tag 720); theta_cur(t) = the filtered
+mean after batch t - 1 (the prior mean at t = tau).
+
+**6. The pair estimate, the robust variant and the quadrature.** Pair estimate: tau^2 = the mean over the adjacent
+pairs (a, a + 1) of every closed segment of b(a) b(a + 1), clipped at 0 in the formula (a negative mean gives
+alpha = 1). The first round called it a noise-corrected second moment, free of estimation noise; that holds neither for
+the bias nor for the noise:
+- It is a lag-one cross moment. For the true biases E[b(a) b(a + 1)] = (E b(a)^2 + E b(a + 1)^2) / 2 -
+  E[(b(a) - b(a + 1))^2] / 2: the second moment only where neighbouring batches have the same bias, and less (also
+  below 0) where they do not. theta* and delta move with the phase within a segment, and the exact projection jumps
+  between branches of the SSE: the true curves of batches 8 and 9 of design H, seed 1000, reset phase (theta* 2.190
+  and 2.194) have exact biases +0.357 and -2.194 on [0, 0.5] (the projection jumps from 2.547 to the grid edge 0), a
+  negative product of two large biases.
+- The parity patching makes the two curve estimates of a pair come from disjoint batches, but both residuals use the
+  smoothed theta of the same segment fuser, which pools the whole segment: their errors are not independent, and
+  parity does not isolate them.
+- The re-projection onto g removes an error of theta_hat from the linearised bias to first order only (no
+  second-order guarantee), and does nothing for the exact bias.
+How often the estimate is negative and clipped: item 9, Table E ("clip"). With no discrepancy (lam = 0) the pair
+estimate is centred near 0 and negative for 0.40 (exact) to 0.49 (linearised) of the batches that miss a quarter, which
+is what keeps the online alphas near 1 there.
+
+Robust variant (the -rob rules; chosen for the second round after the first round's ps100 seed-1000 failure was known,
+not tuned): tau^2 = max(pair estimate, m2 - nu) with the exact biases. m2 = the mean over the history of b_I(a)^2 (the
+raw second moment, which needs no two batches with the same bias); nu = the mean over the history of (b*_I(a) -
+b_I(a))^2, where b*_I(a) is the exact bias of row a rebuilt from bootstrap curves: for every batch b, data mu_b(x_b) +
+sigma_eps z (z standard normal from its own generator: seed, stream number, tag 721, b), the mean curve refitted with
+the screen's mean-curve fit and evaluated on XQ, the row built with the same theta_hat and patch sources. nu estimates
+the part of m2 that is estimation noise of the curves; with theta_hat held fixed it leaves out the noise of the smoothed
+theta, and the bootstrap's white noise around the fitted curve need not reproduce the fit's real error, so m2 - nu is
+approximate too. Taking the larger of two estimates leans to smaller alphas: with no discrepancy (lam = 0; design H,
+seed 3, 5 regimes, 16 segments, 32 particles, the stream of the checks) alpha-pop-exact-rob has mean alpha 0.907 (median
+0.95, minimum 0.32) against 0.961 (0.992, 0.59) for alpha-pop-exact; there nu has mean 0.015, m2 - nu mean -0.013, and
+m2 - nu exceeds the pair estimate in 38% of the batches.
+
+Quadrature. The exact rules' theta_I(f) is an argmin of a sum over the 25 points of XQ in each quarter, a quadrature of
+the interval projection; where two branches of the SSE have nearly equal minima it can pick the other branch than a
+fine grid. Regression case (checked in item 8): the true curve of batch 31 of the stream of seed 3 with 5 regimes and
+5 segments (reset phase; theta* 1.552) projected on [0.75, 1] gives theta_I - theta* = +1.400 on XQ (and with 40 or 50
+points per quarter; the two minima differ by 0.4% there) and -0.043 with 75 to 2000 points per quarter and in
+theta_star_interval. alpha-pop-exact-fine (XF, 100 points per quarter) gives -0.043. A finer grid moves the problem to
+closer ties, it does not remove it. The oracles project on 401 points per interval (theta_star_interval) and do not
+use XQ. The first-round labels keep XQ (their numbers are pinned).
+
+**7. Reports and the summary tool.** The stream line adds the alpha distribution of the batches that miss a quarter
+(quartiles, minimum, mean by interval type), for the engine rules the fallback count and history size, for the rules
+with a pair estimate the share of batches whose estimate is negative ("pair estimate < 0 (clipped) at ... of ...
+batches"), for the -rob rules how often m2 - nu is the larger, for alpha-match / alpha-cum the quartiles of the alphas
+their query filters use, the share of queries with a match ("query alphas at ... of queries") and the share of window
+weights the rule actually changed (a query alpha that differs from the stored one). The JSON stream entry "alpha" holds
+these (with tau^2, J, s_t^2 / sigma_eps^2 for the alpha-opt rules, the running estimate's mean absolute error against
+theta* (evaluation only) and, for the oracle-tau rules, the true tau^2 per type). JSON version "v4.3 screen" and config
+v43 / alpha_rule when a run uses a rule.
+
+The summary tool,
+
+    conda run -n BRPC python -m calib.recall.summarize_v43 DIR [--add DIR2 ..] [--source P] [--ref K] [--seeds S ..] \
+        [--out D] [--name N]
+
+reads DIR/jobs.txt (lines "name|options[|...]") and DIR/<name>.json of each condition and writes DIR/summary.txt and
+DIR/summary.json (--out / --name: another folder or stem). Per condition and kappa row: the source's (--source,
+default distance) MAE over all queries, first visits and revisits, cov90 and width, means over seeds of the finite
+per-seed values ("(n=...)" where fewer seeds have one); the paired difference against --ref (default 4) over the seeds
+where both values are finite, its mean and paired 95% t interval (none with fewer than 3 such seeds; not corrected for
+multiplicity; the count of intervals is printed); the alpha statistics (means over the streams of the per-stream
+numbers). A row is [ORACLE] when its kappa or the source reads the truth. --add merges sweeps run later on the same
+conditions: every file of a condition must have the same stream configuration (seeds, phases, MRConfig options,
+design, particles, horizon, tuned settings) and the source, and a kappa row present in two folders must have the same
+values (the rules share the random numbers); otherwise the tool stops with an error. An identical duplicate takes its
+alpha statistics from the later folder. The JSON has no NaN (null).
+
+**8. Unchanged outputs and checks** (`conda run -n BRPC python -m calib.recall.test_alpha_rules_v43`, 2 to 3 min):
+- a screen run without a rule computes, prints and writes exactly what v4.2 did: sha256 of the JSON of `--grid
+  kappa=0,4,inf` (32 particles) and of `--grid kappa=0,4,inf,alpha-oracle --steps` (16 particles), pinned with the
+  code before v4.3 (numpy 2.4.6, scipy 1.17.1); test_theta_gate_v42 (its 8 pinned digests) and test_quick_theta_screen
+  pass unchanged;
+- every first-round rule gives the numbers of the first round: 18 digests of stored alphas, query alphas and every
+  query's estimates and intervals (13 rules on one stream, 5 on a second one with quarter-width random-phase batches),
+  computed with the first round's code;
+- formula: alpha_opt's limits; on a grid of alpha the closed-form mean squared error of the tempered posterior mean is
+  smallest at alpha_opt for 9 settings of (s^2, sigma^2, G, b) and prior precisions 0.5, 10, 300 (and at
+  1 / (1 + J b^2) when s^2 = sigma^2); a simulation of the linear model (20 inputs, 40000 draws of prior error and
+  noise, 200 values of alpha, five settings with s^2 = 0.04 to 0.25, sigma^2 = 0.04) agrees with the closed form within
+  3%, has its minimum at alpha* (within 0.5%), and 1 / (1 + J b^2) with J on s^2 is worse where the closed form says it
+  is by more than 2% (mean squared error ratios 1.105 and 1.07); the linearised bias is the Gauss-Newton step of the
+  batch's fit and 0 on [0, 1] after the re-projection; the pooled bias of [0, 0.5] and [0.5, 1] with J proportional to
+  <g, g>_I is 0; fallback = K = 4; batch_s2 = the scale the fuser stores; alpha-bias-oracle-lin-s2 and alpha-opt-oracle
+  recomputed from their parts; the linearised oracle bias against the exact projection bias at lam = 0.1 (median
+  relative difference 3.5%, asserted below 10%); the exact bias equals a brute-force argmin of the SSE on XQ and on XF
+  (rows added in two steps, as when segments close) and is 0 for simulator curves on the grid;
+- quadrature: the regression case of item 6;
+- lam = 0: every online rule's mean alpha above 0.95 and median above 0.99 (the -rob rules: above 0.85 and 0.9), the
+  raw control below 0.9; every oracle rule gives alpha = 1 exactly;
+- ORACLE flags: the oracle rules (and only they) are marked in the stream line, the grid headers and rows and the grid
+  JSON; depends() of every rule;
+- isolation: another truth (theta*, regime labels, true curves, phi, phases), another cfg.lam (stream number held),
+  other interval labels lo / hi, other segment flags and another regime list, with the data unchanged, change no
+  stored alpha, no query alpha and no estimate or interval of any online rule; the oracle rules change exactly where
+  depends() says (truth_t: truth, lam, lo / hi; truth_all: truth, lam);
+- causality: other responses, or other inputs, for every batch after t0 (mid-segment) change no stored alpha of
+  batches <= t0 and no query of t <= t0 for any rule; the responses of one batch t1 change the stored alpha of t1 for
+  exactly the rules whose depends() has y_t, nothing before t1, and for alpha-match / alpha-cum query alphas of earlier
+  window batches at queries >= t1 (retrospective);
+- the engine on a real stream: perturbing the mean curves of the odd positions of a closed segment changes only the
+  estimates of odd positions (parity split); full batches use their own residual; pairs are (a, a + 1); alpha-match and
+  alpha-cum query alphas recomputed by hand for every window; the changed count is the count of query alphas that differ
+  from the stored ones; the query fuser (view) equals a fuser built from scratch with the same alphas; alpha-opt and the
+  -rob tau^2 recomputed from their parts; the bootstrap curves are refits of mean curve plus noise from their own
+  generator, and only the bootstrap rows depend on them; the clip count; the first segment has K = 4's alphas and the
+  stream number of every finite K;
+- command line: labels read back, an unknown rule, a rule given twice and --gate with a rule are refused; JSON version
+  and config fields only with a rule; the clip share in the stream line; the independent-stream sources under an
+  engine rule;
+- summarize_v43 on synthetic files: oracle rows and oracle sources flagged, means and differences over the finite values
+  with their counts, no NaN in the JSON, another stream configuration or a differing duplicate row refused.
+
+**9. Results** (1024 particles, both phases, source distance; seeds 1000-1002, each seed pooling its two phases;
+`figs/recall/s02/v4.3/screen3/summary_r2.txt`, which merges the first round's runs (`screen3`, `screen3x`) with the
+second round's (`screen3r`: the new rules and kappa 4 again; `screen3q`: alpha-match and alpha-cum again;
+`screen3p`: alpha-pop and alpha-pop-exact again). Every repeated row is identical to the first run's (the summary tool
+checks it), so all rules share the random numbers. Seed 1000 alone, the first look at H, pw75 and pw25:
+`screen1/summary.txt`. Conditions: H (design H), pw75 / pw25 (partial_width 0.75 / 0.25), lam0 (no discrepancy),
+wide (b0 in [3.5, 11.5]), ps100 (every batch partial), ps100pw75 (every batch partial, width 0.75). Seeds 1000-1002
+are among the validation seeds on which the fuser's settings were tuned, the first round's -s0, -lin-s2 and
+alpha-pop-exact rules were added after a look at seed 1000, and the second round's rules after the first round's
+results: every number below is exploratory. In Tables C and D alpha-match and alpha-cum show the stored alphas, which
+are alpha-pop's (their own apply in the query filters).
+
+Table A1: MAE all of distance, mean over seeds 1000-1002 ((r2): second round)
+
+| kappa | H | pw75 | pw25 | lam0 | wide | ps100 | ps100pw75 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 0.161 | 0.051 | 0.398 | 0.020 | 0.200 | 0.232 | 0.095 |
+| 4 | 0.040 | 0.032 | 0.057 | 0.022 | 0.047 | 0.079 | 0.053 |
+| 8 | 0.045 | 0.030 | 0.058 | 0.025 | 0.053 | 0.147 | 0.049 |
+| inf | 0.048 | 0.041 | 0.057 | 0.027 | 0.056 | 0.326 | 0.325 |
+| alpha-oracle:0.05 (ORACLE) | 0.036 | 0.022 | 0.056 | 0.020 | 0.037 | 0.060 | 0.026 |
+| alpha-bias-oracle (ORACLE) | 0.032 | 0.022 | 0.052 | 0.020 | 0.033 | 0.043 | 0.024 |
+| alpha-bias-oracle-lin (ORACLE) | 0.033 | 0.022 | 0.287 | 0.020 | 0.035 | 0.048 | 0.024 |
+| alpha-bias-oracle-lin-s2 (ORACLE) | 0.041 | 0.026 | 0.285 | 0.020 | 0.040 | 0.058 | 0.033 |
+| alpha-pop-oracle-tau (ORACLE) | 0.035 | 0.024 | 0.206 | 0.020 | 0.038 | 0.054 | 0.033 |
+| alpha-pop-oracle-tau-exact (ORACLE) | 0.033 | 0.023 | 0.056 | 0.020 | 0.034 | 0.049 | 0.029 |
+| alpha-opt-oracle (ORACLE) (r2) | 0.036 | 0.026 | 0.052 | 0.020 | 0.035 | 0.049 | 0.037 |
+| alpha-opt-oracle-tau (ORACLE) (r2) | 0.034 | 0.024 | 0.057 | 0.020 | 0.034 | 0.049 | 0.030 |
+| alpha-pop | 0.041 | 0.028 | 0.277 | 0.020 | 0.044 | 0.062 | 0.041 |
+| alpha-pop-s0 | 0.036 | 0.023 | 0.275 | 0.020 | 0.041 | 0.056 | 0.028 |
+| alpha-pop-exact | 0.038 | 0.030 | 0.059 | 0.020 | 0.035 | 0.065 | 0.039 |
+| alpha-pop-exact-s0 | 0.044 | 0.031 | 0.059 | 0.020 | 0.035 | 0.090 | 0.038 |
+| alpha-match | 0.047 | 0.029 | 0.284 | 0.020 | 0.048 | 0.063 | 0.041 |
+| alpha-match-s0 | 0.040 | 0.024 | 0.280 | 0.020 | 0.043 | 0.056 | 0.029 |
+| alpha-cum | 0.042 | 0.030 | 0.267 | 0.020 | 0.048 | 0.077 | 0.044 |
+| alpha-pop-raw | 0.039 | 0.028 | 0.268 | 0.020 | 0.043 | 0.062 | 0.041 |
+| alpha-opt (r2) | 0.044 | 0.034 | 0.285 | 0.020 | 0.046 | 0.066 | 0.048 |
+| alpha-opt-exact (r2) | 0.041 | 0.029 | 0.059 | 0.020 | 0.035 | 0.063 | 0.041 |
+| alpha-opt-exact-rob (r2) | 0.040 | 0.031 | 0.060 | 0.020 | 0.036 | 0.050 | 0.041 |
+| alpha-pop-exact-rob (r2) | 0.040 | 0.031 | 0.060 | 0.020 | 0.036 | 0.049 | 0.040 |
+| alpha-pop-exact-fine (r2) | 0.042 | 0.029 | 0.059 | 0.020 | 0.035 | 0.065 | 0.039 |
+
+Table A2: MAE first of distance, mean over seeds 1000-1002 ((r2): second round)
+
+| kappa | H | pw75 | pw25 | lam0 | wide | ps100 | ps100pw75 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 0.181 | 0.077 | 0.461 | 0.025 | 0.301 | 0.227 | 0.109 |
+| 4 | 0.078 | 0.063 | 0.103 | 0.040 | 0.097 | 0.124 | 0.085 |
+| 8 | 0.091 | 0.067 | 0.103 | 0.052 | 0.132 | 0.184 | 0.084 |
+| inf | 0.095 | 0.092 | 0.100 | 0.052 | 0.140 | 0.319 | 0.319 |
+| alpha-oracle:0.05 (ORACLE) | 0.067 | 0.046 | 0.095 | 0.025 | 0.081 | 0.083 | 0.057 |
+| alpha-bias-oracle (ORACLE) | 0.069 | 0.042 | 0.107 | 0.025 | 0.067 | 0.073 | 0.042 |
+| alpha-bias-oracle-lin (ORACLE) | 0.073 | 0.043 | 0.346 | 0.025 | 0.081 | 0.095 | 0.050 |
+| alpha-bias-oracle-lin-s2 (ORACLE) | 0.065 | 0.047 | 0.352 | 0.025 | 0.073 | 0.067 | 0.059 |
+| alpha-pop-oracle-tau (ORACLE) | 0.064 | 0.046 | 0.282 | 0.025 | 0.057 | 0.068 | 0.056 |
+| alpha-pop-oracle-tau-exact (ORACLE) | 0.065 | 0.046 | 0.085 | 0.025 | 0.056 | 0.065 | 0.054 |
+| alpha-opt-oracle (ORACLE) (r2) | 0.072 | 0.045 | 0.101 | 0.025 | 0.050 | 0.060 | 0.049 |
+| alpha-opt-oracle-tau (ORACLE) (r2) | 0.064 | 0.047 | 0.094 | 0.025 | 0.053 | 0.063 | 0.055 |
+| alpha-pop | 0.080 | 0.045 | 0.346 | 0.025 | 0.068 | 0.074 | 0.065 |
+| alpha-pop-s0 | 0.077 | 0.045 | 0.334 | 0.025 | 0.088 | 0.098 | 0.055 |
+| alpha-pop-exact | 0.065 | 0.050 | 0.088 | 0.025 | 0.063 | 0.142 | 0.062 |
+| alpha-pop-exact-s0 | 0.097 | 0.050 | 0.085 | 0.025 | 0.075 | 0.188 | 0.065 |
+| alpha-match | 0.079 | 0.044 | 0.338 | 0.025 | 0.070 | 0.074 | 0.065 |
+| alpha-match-s0 | 0.076 | 0.045 | 0.327 | 0.025 | 0.088 | 0.098 | 0.054 |
+| alpha-cum | 0.082 | 0.054 | 0.307 | 0.025 | 0.071 | 0.079 | 0.065 |
+| alpha-pop-raw | 0.076 | 0.045 | 0.321 | 0.026 | 0.064 | 0.080 | 0.064 |
+| alpha-opt (r2) | 0.088 | 0.060 | 0.368 | 0.025 | 0.070 | 0.082 | 0.070 |
+| alpha-opt-exact (r2) | 0.082 | 0.051 | 0.088 | 0.025 | 0.062 | 0.134 | 0.063 |
+| alpha-opt-exact-rob (r2) | 0.076 | 0.050 | 0.090 | 0.025 | 0.069 | 0.065 | 0.063 |
+| alpha-pop-exact-rob (r2) | 0.075 | 0.051 | 0.089 | 0.025 | 0.070 | 0.066 | 0.062 |
+| alpha-pop-exact-fine (r2) | 0.087 | 0.050 | 0.088 | 0.025 | 0.063 | 0.142 | 0.061 |
+
+Table A3: cov90 of distance, mean over seeds 1000-1002 ((r2): second round)
+
+| kappa | H | pw75 | pw25 | lam0 | wide | ps100 | ps100pw75 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 0.729 | 0.893 | 0.530 | 0.912 | 0.698 | 0.509 | 0.747 |
+| 4 | 0.980 | 0.972 | 0.982 | 0.944 | 0.977 | 0.945 | 0.897 |
+| 8 | 0.984 | 0.989 | 0.983 | 0.943 | 0.990 | 1.000 | 0.981 |
+| inf | 0.985 | 0.991 | 0.982 | 0.942 | 0.988 | 1.000 | 1.000 |
+| alpha-oracle:0.05 (ORACLE) | 0.963 | 0.990 | 0.958 | 0.912 | 0.975 | 0.923 | 0.992 |
+| alpha-bias-oracle (ORACLE) | 0.986 | 0.989 | 0.985 | 0.912 | 0.987 | 0.992 | 0.990 |
+| alpha-bias-oracle-lin (ORACLE) | 0.984 | 0.989 | 0.866 | 0.912 | 0.987 | 0.995 | 0.992 |
+| alpha-bias-oracle-lin-s2 (ORACLE) | 0.980 | 0.986 | 0.861 | 0.912 | 0.982 | 0.975 | 0.981 |
+| alpha-pop-oracle-tau (ORACLE) | 0.980 | 0.987 | 0.925 | 0.912 | 0.977 | 0.969 | 0.977 |
+| alpha-pop-oracle-tau-exact (ORACLE) | 0.980 | 0.986 | 0.980 | 0.912 | 0.980 | 0.968 | 0.973 |
+| alpha-opt-oracle (ORACLE) (r2) | 0.976 | 0.979 | 0.980 | 0.912 | 0.981 | 0.968 | 0.949 |
+| alpha-opt-oracle-tau (ORACLE) (r2) | 0.977 | 0.986 | 0.979 | 0.912 | 0.980 | 0.949 | 0.966 |
+| alpha-pop | 0.957 | 0.974 | 0.844 | 0.913 | 0.958 | 0.906 | 0.939 |
+| alpha-pop-s0 | 0.977 | 0.985 | 0.861 | 0.909 | 0.974 | 0.979 | 0.987 |
+| alpha-pop-exact | 0.977 | 0.984 | 0.979 | 0.909 | 0.982 | 0.963 | 0.958 |
+| alpha-pop-exact-s0 | 0.980 | 0.986 | 0.982 | 0.913 | 0.986 | 0.975 | 0.989 |
+| alpha-match | 0.954 | 0.968 | 0.832 | 0.916 | 0.947 | 0.897 | 0.931 |
+| alpha-match-s0 | 0.973 | 0.984 | 0.851 | 0.914 | 0.969 | 0.971 | 0.979 |
+| alpha-cum | 0.960 | 0.975 | 0.852 | 0.912 | 0.948 | 0.910 | 0.942 |
+| alpha-pop-raw | 0.961 | 0.976 | 0.865 | 0.923 | 0.963 | 0.911 | 0.940 |
+| alpha-opt (r2) | 0.947 | 0.964 | 0.833 | 0.911 | 0.949 | 0.876 | 0.901 |
+| alpha-opt-exact (r2) | 0.973 | 0.976 | 0.980 | 0.910 | 0.981 | 0.951 | 0.937 |
+| alpha-opt-exact-rob (r2) | 0.975 | 0.976 | 0.981 | 0.909 | 0.984 | 0.958 | 0.937 |
+| alpha-pop-exact-rob (r2) | 0.977 | 0.984 | 0.980 | 0.910 | 0.984 | 0.968 | 0.958 |
+| alpha-pop-exact-fine (r2) | 0.976 | 0.982 | 0.980 | 0.909 | 0.982 | 0.962 | 0.959 |
+
+Table B1: MAE all, online rule - kappa 4: mean +- half-width of the paired 95% t interval over the three seeds (2 df); *
+= the interval excludes 0 (exploratory: uncorrected, see the count below)
+
+| rule | H | pw75 | pw25 | lam0 | wide | ps100 | ps100pw75 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| alpha-pop | +0.002 +- 0.028 | -0.004 +- 0.008 | +0.220 +- 0.041* | -0.002 +- 0.002 | -0.003 +- 0.018 | -0.017 +- 0.023 | -0.012 +- 0.009* |
+| alpha-pop-s0 | -0.004 +- 0.018 | -0.009 +- 0.009 | +0.219 +- 0.062* | -0.002 +- 0.002 | -0.006 +- 0.020 | -0.023 +- 0.020* | -0.025 +- 0.012* |
+| alpha-pop-exact | -0.002 +- 0.009 | -0.002 +- 0.011 | +0.002 +- 0.010 | -0.002 +- 0.002 | -0.012 +- 0.026 | -0.014 +- 0.053 | -0.014 +- 0.016 |
+| alpha-pop-exact-s0 | +0.004 +- 0.032 | -0.001 +- 0.023 | +0.002 +- 0.009 | -0.002 +- 0.002 | -0.011 +- 0.029 | +0.010 +- 0.165 | -0.015 +- 0.048 |
+| alpha-match | +0.007 +- 0.009 | -0.003 +- 0.004 | +0.227 +- 0.051* | -0.002 +- 0.002 | +0.002 +- 0.029 | -0.016 +- 0.021 | -0.012 +- 0.011* |
+| alpha-match-s0 | -0.000 +- 0.004 | -0.009 +- 0.008* | +0.223 +- 0.071* | -0.002 +- 0.002 | -0.003 +- 0.023 | -0.023 +- 0.015* | -0.024 +- 0.012* |
+| alpha-cum | +0.002 +- 0.024 | -0.002 +- 0.005 | +0.210 +- 0.035* | -0.002 +- 0.002 | +0.002 +- 0.004 | -0.003 +- 0.041 | -0.009 +- 0.011 |
+| alpha-pop-raw | -0.000 +- 0.024 | -0.004 +- 0.007 | +0.212 +- 0.034* | -0.002 +- 0.002* | -0.004 +- 0.018 | -0.017 +- 0.027 | -0.012 +- 0.009* |
+| alpha-opt (r2) | +0.004 +- 0.027 | +0.002 +- 0.009 | +0.228 +- 0.020* | -0.002 +- 0.002 | -0.001 +- 0.019 | -0.013 +- 0.026 | -0.005 +- 0.018 |
+| alpha-opt-exact (r2) | +0.001 +- 0.017 | -0.003 +- 0.006 | +0.002 +- 0.012 | -0.002 +- 0.002 | -0.012 +- 0.027 | -0.016 +- 0.043 | -0.012 +- 0.021 |
+| alpha-opt-exact-rob (r2) | +0.000 +- 0.015 | -0.001 +- 0.010 | +0.003 +- 0.008 | -0.002 +- 0.002 | -0.011 +- 0.024 | -0.030 +- 0.015* | -0.012 +- 0.022 |
+| alpha-pop-exact-rob (r2) | -0.000 +- 0.016 | -0.001 +- 0.014 | +0.003 +- 0.008 | -0.002 +- 0.002 | -0.011 +- 0.023 | -0.030 +- 0.014* | -0.013 +- 0.019 |
+| alpha-pop-exact-fine (r2) | +0.003 +- 0.026 | -0.003 +- 0.007 | +0.002 +- 0.012 | -0.002 +- 0.002 | -0.012 +- 0.027 | -0.014 +- 0.053 | -0.014 +- 0.017 |
+
+Table B2: MAE first, online rule - kappa 4: mean +- half-width of the paired 95% t interval over the three seeds (2 df);
+* = the interval excludes 0 (exploratory: uncorrected, see the count below)
+
+| rule | H | pw75 | pw25 | lam0 | wide | ps100 | ps100pw75 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| alpha-pop | +0.002 +- 0.057 | -0.018 +- 0.051 | +0.243 +- 0.033* | -0.015 +- 0.019 | -0.030 +- 0.049 | -0.050 +- 0.070 | -0.020 +- 0.024 |
+| alpha-pop-s0 | -0.001 +- 0.047 | -0.018 +- 0.040 | +0.230 +- 0.114* | -0.015 +- 0.019 | -0.009 +- 0.019 | -0.026 +- 0.011* | -0.030 +- 0.066 |
+| alpha-pop-exact | -0.013 +- 0.030 | -0.013 +- 0.045 | -0.016 +- 0.058 | -0.015 +- 0.018 | -0.035 +- 0.052 | +0.018 +- 0.314 | -0.023 +- 0.100 |
+| alpha-pop-exact-s0 | +0.019 +- 0.080 | -0.013 +- 0.037 | -0.018 +- 0.057 | -0.015 +- 0.018 | -0.022 +- 0.044 | +0.064 +- 0.404 | -0.019 +- 0.083 |
+| alpha-match | +0.001 +- 0.068 | -0.019 +- 0.054 | +0.235 +- 0.022* | -0.015 +- 0.018 | -0.027 +- 0.051 | -0.050 +- 0.071 | -0.020 +- 0.021 |
+| alpha-match-s0 | -0.002 +- 0.054 | -0.018 +- 0.040 | +0.223 +- 0.117* | -0.015 +- 0.018 | -0.009 +- 0.023 | -0.026 +- 0.009* | -0.031 +- 0.061 |
+| alpha-cum | +0.004 +- 0.046 | -0.009 +- 0.016 | +0.204 +- 0.063* | -0.015 +- 0.019 | -0.026 +- 0.024* | -0.045 +- 0.074 | -0.019 +- 0.033 |
+| alpha-pop-raw | -0.002 +- 0.051 | -0.018 +- 0.045 | +0.217 +- 0.059* | -0.015 +- 0.015 | -0.033 +- 0.052 | -0.043 +- 0.090 | -0.020 +- 0.023 |
+| alpha-opt (r2) | +0.010 +- 0.059 | -0.003 +- 0.006 | +0.264 +- 0.054* | -0.015 +- 0.019 | -0.027 +- 0.063 | -0.042 +- 0.092 | -0.015 +- 0.013* |
+| alpha-opt-exact (r2) | +0.004 +- 0.070 | -0.012 +- 0.046 | -0.016 +- 0.059 | -0.015 +- 0.019 | -0.036 +- 0.055 | +0.010 +- 0.288 | -0.022 +- 0.105 |
+| alpha-opt-exact-rob (r2) | -0.002 +- 0.051 | -0.013 +- 0.047 | -0.014 +- 0.049 | -0.015 +- 0.019 | -0.028 +- 0.031 | -0.059 +- 0.039* | -0.022 +- 0.105 |
+| alpha-pop-exact-rob (r2) | -0.003 +- 0.052 | -0.012 +- 0.035 | -0.014 +- 0.052 | -0.015 +- 0.019 | -0.027 +- 0.029 | -0.058 +- 0.041* | -0.023 +- 0.101 |
+| alpha-pop-exact-fine (r2) | +0.009 +- 0.095 | -0.013 +- 0.044 | -0.016 +- 0.058 | -0.015 +- 0.018 | -0.034 +- 0.052 | +0.019 +- 0.315 | -0.023 +- 0.101 |
+
+Table B3: cov90, online rule - kappa 4: mean +- half-width of the paired 95% t interval over the three seeds (2 df); * =
+the interval excludes 0 (exploratory: uncorrected, see the count below)
+
+| rule | H | pw75 | pw25 | lam0 | wide | ps100 | ps100pw75 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| alpha-pop | -0.023 +- 0.046 | +0.002 +- 0.024 | -0.139 +- 0.040* | -0.031 +- 0.021* | -0.020 +- 0.035 | -0.039 +- 0.152 | +0.041 +- 0.079 |
+| alpha-pop-s0 | -0.003 +- 0.026 | +0.013 +- 0.026 | -0.122 +- 0.058* | -0.035 +- 0.016* | -0.004 +- 0.029 | +0.034 +- 0.040 | +0.090 +- 0.063* |
+| alpha-pop-exact | -0.004 +- 0.022 | +0.012 +- 0.008* | -0.004 +- 0.003* | -0.034 +- 0.018* | +0.004 +- 0.019 | +0.018 +- 0.008* | +0.060 +- 0.085 |
+| alpha-pop-exact-s0 | -0.001 +- 0.016 | +0.014 +- 0.024 | -0.001 +- 0.006 | -0.031 +- 0.018* | +0.008 +- 0.014 | +0.030 +- 0.064 | +0.092 +- 0.053* |
+| alpha-match | -0.026 +- 0.032 | -0.004 +- 0.032 | -0.150 +- 0.048* | -0.028 +- 0.012* | -0.030 +- 0.051 | -0.049 +- 0.139 | +0.034 +- 0.087 |
+| alpha-match-s0 | -0.007 +- 0.022 | +0.012 +- 0.029 | -0.132 +- 0.058* | -0.030 +- 0.018* | -0.008 +- 0.033 | +0.026 +- 0.046 | +0.082 +- 0.076* |
+| alpha-cum | -0.020 +- 0.029 | +0.003 +- 0.027 | -0.131 +- 0.024* | -0.032 +- 0.024* | -0.030 +- 0.060 | -0.035 +- 0.106 | +0.045 +- 0.080 |
+| alpha-pop-raw | -0.020 +- 0.049 | +0.004 +- 0.029 | -0.117 +- 0.058* | -0.021 +- 0.014* | -0.015 +- 0.028 | -0.034 +- 0.149 | +0.043 +- 0.071 |
+| alpha-opt (r2) | -0.033 +- 0.061 | -0.008 +- 0.047 | -0.149 +- 0.013* | -0.033 +- 0.021* | -0.028 +- 0.035 | -0.070 +- 0.191 | +0.004 +- 0.118 |
+| alpha-opt-exact (r2) | -0.008 +- 0.018 | +0.004 +- 0.023 | -0.002 +- 0.009 | -0.034 +- 0.018* | +0.004 +- 0.021 | +0.006 +- 0.023 | +0.039 +- 0.168 |
+| alpha-opt-exact-rob (r2) | -0.006 +- 0.015 | +0.004 +- 0.023 | -0.001 +- 0.012 | -0.034 +- 0.020* | +0.006 +- 0.023 | +0.013 +- 0.040 | +0.039 +- 0.168 |
+| alpha-pop-exact-rob (r2) | -0.004 +- 0.011 | +0.012 +- 0.008* | -0.002 +- 0.014 | -0.034 +- 0.021* | +0.006 +- 0.018 | +0.023 +- 0.018* | +0.060 +- 0.085 |
+| alpha-pop-exact-fine (r2) | -0.004 +- 0.023 | +0.011 +- 0.005* | -0.003 +- 0.006 | -0.034 +- 0.011* | +0.005 +- 0.017 | +0.017 +- 0.016* | +0.062 +- 0.080 |
+
+(Tables B1-B3: 273 intervals of 13 online rules, none corrected for multiplicity; at 95% about 14 would exclude 0 by
+chance if no rule differed from kappa 4.)
+
+Table C: alpha of the batches that miss a quarter: mean (median) over the 6 streams of a condition, i.e. the mean over
+streams of the per-stream mean (of the per-stream median)
+
+| kappa | H | pw75 | pw25 | lam0 | wide | ps100 | ps100pw75 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 0.062 | 0.316 | 0.004 | 0.062 | 0.062 | 0.062 | 0.316 |
+| alpha-oracle:0.05 (ORACLE) | 0.343 | 0.516 | 0.157 | 1.000 | 0.341 | 0.363 | 0.530 |
+| alpha-bias-oracle (ORACLE) | 0.155 (0.056) | 0.536 (0.533) | 0.082 (0.015) | 1.000 (1.000) | 0.157 (0.048) | 0.161 (0.063) | 0.549 (0.726) |
+| alpha-bias-oracle-lin (ORACLE) | 0.105 (0.058) | 0.515 (0.473) | 0.121 (0.037) | 1.000 (1.000) | 0.098 (0.053) | 0.108 (0.059) | 0.529 (0.611) |
+| alpha-bias-oracle-lin-s2 (ORACLE) | 0.301 (0.214) | 0.661 (0.850) | 0.189 (0.090) | 1.000 (1.000) | 0.294 (0.189) | 0.307 (0.219) | 0.667 (0.919) |
+| alpha-pop-oracle-tau (ORACLE) | 0.257 (0.171) | 0.615 (0.644) | 0.110 (0.061) | 1.000 (1.000) | 0.258 (0.162) | 0.263 (0.176) | 0.624 (0.860) |
+| alpha-pop-oracle-tau-exact (ORACLE) | 0.294 (0.147) | 0.549 (0.437) | 0.029 (0.010) | 1.000 (1.000) | 0.288 (0.110) | 0.305 (0.161) | 0.561 (0.689) |
+| alpha-opt-oracle (ORACLE) (r2) | 0.425 (0.232) | 0.767 (1.000) | 0.159 (0.025) | 1.000 (1.000) | 0.414 (0.172) | 0.437 (0.258) | 0.768 (1.000) |
+| alpha-opt-oracle-tau (ORACLE) (r2) | 0.375 (0.165) | 0.577 (0.530) | 0.034 (0.010) | 1.000 (1.000) | 0.360 (0.120) | 0.389 (0.179) | 0.587 (0.705) |
+| alpha-pop | 0.353 (0.278) | 0.724 (0.909) | 0.169 (0.083) | 0.971 (0.996) | 0.352 (0.257) | 0.351 (0.282) | 0.723 (0.921) |
+| alpha-pop-s0 | 0.130 (0.077) | 0.550 (0.601) | 0.081 (0.038) | 0.970 (0.996) | 0.134 (0.078) | 0.124 (0.075) | 0.555 (0.635) |
+| alpha-pop-exact | 0.218 (0.095) | 0.416 (0.413) | 0.023 (0.010) | 0.959 (0.991) | 0.202 (0.076) | 0.239 (0.118) | 0.504 (0.591) |
+| alpha-pop-exact-s0 | 0.096 (0.027) | 0.271 (0.218) | 0.012 (0.005) | 0.957 (0.990) | 0.078 (0.021) | 0.107 (0.035) | 0.394 (0.443) |
+| alpha-match | 0.353 (0.278) | 0.724 (0.909) | 0.169 (0.083) | 0.971 (0.996) | 0.352 (0.257) | 0.351 (0.282) | 0.723 (0.921) |
+| alpha-match-s0 | 0.130 (0.077) | 0.550 (0.601) | 0.081 (0.038) | 0.970 (0.996) | 0.134 (0.078) | 0.124 (0.075) | 0.555 (0.635) |
+| alpha-cum | 0.353 (0.278) | 0.724 (0.909) | 0.169 (0.083) | 0.971 (0.996) | 0.352 (0.257) | 0.351 (0.282) | 0.723 (0.921) |
+| alpha-pop-raw | 0.339 (0.262) | 0.711 (0.884) | 0.139 (0.069) | 0.645 (0.676) | 0.340 (0.244) | 0.346 (0.277) | 0.713 (0.912) |
+| alpha-opt (r2) | 0.475 (0.349) | 0.825 (1.000) | 0.212 (0.084) | 0.975 (0.999) | 0.464 (0.320) | 0.476 (0.356) | 0.818 (1.000) |
+| alpha-opt-exact (r2) | 0.269 (0.104) | 0.476 (0.501) | 0.025 (0.010) | 0.966 (0.996) | 0.256 (0.081) | 0.328 (0.151) | 0.559 (0.630) |
+| alpha-opt-exact-rob (r2) | 0.257 (0.097) | 0.465 (0.495) | 0.022 (0.009) | 0.963 (0.996) | 0.246 (0.077) | 0.272 (0.114) | 0.557 (0.629) |
+| alpha-pop-exact-rob (r2) | 0.200 (0.090) | 0.393 (0.382) | 0.021 (0.009) | 0.956 (0.991) | 0.191 (0.072) | 0.208 (0.102) | 0.502 (0.589) |
+| alpha-pop-exact-fine (r2) | 0.225 (0.097) | 0.416 (0.413) | 0.023 (0.010) | 0.959 (0.991) | 0.202 (0.076) | 0.239 (0.118) | 0.504 (0.590) |
+
+Table D: mean alpha by interval type (lam0 left out); types
+H, wide, ps100: [0,0.5] / [0.25,0.75] / [0.5,1];
+pw75, ps100pw75: [0,0.75] / [0.25,1];
+pw25: [0,0.25] / [0.25,0.5] / [0.5,0.75] / [0.75,1]
+
+| rule | H | pw75 | pw25 | wide | ps100 | ps100pw75 |
+|---|---:|---:|---:|---:|---:|---:|
+| alpha-bias-oracle (ORACLE) | 0.01 / 0.10 / 0.37 | 0.12 / 0.97 | 0.02 / 0.01 / 0.22 / 0.09 | 0.01 / 0.09 / 0.38 | 0.01 / 0.09 / 0.37 | 0.12 / 0.97 |
+| alpha-bias-oracle-lin (ORACLE) | 0.04 / 0.07 / 0.20 | 0.10 / 0.95 | 0.22 / 0.03 / 0.18 / 0.05 | 0.04 / 0.07 / 0.19 | 0.04 / 0.07 / 0.21 | 0.10 / 0.95 |
+| alpha-opt-oracle (ORACLE) (r2) | 0.06 / 0.38 / 0.86 | 0.54 / 1.00 | 0.02 / 0.03 / 0.33 / 0.27 | 0.04 / 0.34 / 0.89 | 0.06 / 0.38 / 0.85 | 0.53 / 1.00 |
+| alpha-pop-oracle-tau (ORACLE) | 0.14 / 0.14 / 0.49 | 0.26 / 0.99 | 0.08 / 0.04 / 0.15 / 0.18 | 0.13 / 0.14 / 0.52 | 0.15 / 0.14 / 0.49 | 0.25 / 0.99 |
+| alpha-pop-oracle-tau-exact (ORACLE) | 0.01 / 0.20 / 0.69 | 0.12 / 1.00 | 0.02 / 0.02 / 0.07 / 0.00 | 0.01 / 0.15 / 0.73 | 0.01 / 0.19 / 0.69 | 0.12 / 1.00 |
+| alpha-opt-oracle-tau (ORACLE) (r2) | 0.01 / 0.26 / 0.88 | 0.18 / 1.00 | 0.02 / 0.02 / 0.10 / 0.00 | 0.01 / 0.20 / 0.90 | 0.01 / 0.26 / 0.87 | 0.17 / 1.00 |
+| alpha-pop | 0.17 / 0.34 / 0.56 | 0.48 / 0.98 | 0.14 / 0.06 / 0.18 / 0.30 | 0.16 / 0.30 / 0.60 | 0.16 / 0.33 / 0.55 | 0.46 / 0.98 |
+| alpha-pop-s0 | 0.05 / 0.14 / 0.21 | 0.18 / 0.94 | 0.11 / 0.03 / 0.08 / 0.09 | 0.05 / 0.12 / 0.23 | 0.04 / 0.12 / 0.20 | 0.17 / 0.94 |
+| alpha-pop-exact | 0.04 / 0.13 / 0.49 | 0.21 / 0.62 | 0.02 / 0.02 / 0.03 / 0.02 | 0.02 / 0.11 / 0.48 | 0.05 / 0.17 / 0.48 | 0.22 / 0.79 |
+| alpha-pop-exact-s0 | 0.02 / 0.04 / 0.23 | 0.06 / 0.48 | 0.01 / 0.01 / 0.01 / 0.01 | 0.01 / 0.03 / 0.20 | 0.06 / 0.05 / 0.22 | 0.06 / 0.72 |
+| alpha-opt (r2) | 0.22 / 0.46 / 0.76 | 0.66 / 0.99 | 0.15 / 0.06 / 0.23 / 0.42 | 0.20 / 0.41 / 0.80 | 0.21 / 0.45 / 0.75 | 0.64 / 0.99 |
+| alpha-opt-exact (r2) | 0.05 / 0.17 / 0.60 | 0.29 / 0.67 | 0.02 / 0.02 / 0.04 / 0.02 | 0.02 / 0.14 / 0.62 | 0.06 / 0.23 / 0.67 | 0.30 / 0.82 |
+| alpha-opt-exact-rob (r2) | 0.04 / 0.16 / 0.59 | 0.28 / 0.65 | 0.02 / 0.02 / 0.03 / 0.02 | 0.02 / 0.13 / 0.60 | 0.04 / 0.21 / 0.55 | 0.30 / 0.81 |
+| alpha-pop-exact-rob (r2) | 0.04 / 0.13 / 0.45 | 0.21 / 0.58 | 0.02 / 0.02 / 0.02 / 0.02 | 0.02 / 0.11 / 0.46 | 0.04 / 0.16 / 0.42 | 0.22 / 0.78 |
+| alpha-pop-exact-fine (r2) | 0.05 / 0.13 / 0.51 | 0.21 / 0.62 | 0.02 / 0.02 / 0.03 / 0.02 | 0.02 / 0.11 / 0.49 | 0.05 / 0.17 / 0.48 | 0.22 / 0.79 |
+
+Table E: share of the batches that miss a quarter (with a pair estimate) whose pair estimate of tau^2 is negative
+("clip": the pair rules clip it at 0; mean over the 6 streams); for the -rob rules also the share where m2 - nu is the
+larger and replaces it (rob); for the alpha-opt rules the mean of s_t^2 / sigma_eps^2 over these batches (s2, the same
+for every rule); alpha-match / alpha-cum: their stored alphas, which are alpha-pop's
+
+| rule | H | pw75 | pw25 | lam0 | wide | ps100 | ps100pw75 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| alpha-pop | 0.00 | 0.00 | 0.00 | 0.49 | 0.00 | 0.00 | 0.00 |
+| alpha-match | 0.00 | 0.00 | 0.00 | 0.49 | 0.00 | 0.00 | 0.00 |
+| alpha-cum | 0.00 | 0.00 | 0.00 | 0.49 | 0.00 | 0.00 | 0.00 |
+| alpha-pop-exact | 0.03 | 0.19 | 0.00 | 0.40 | 0.02 | 0.02 | 0.23 |
+| alpha-opt (r2) | 0.00 (s2 6.2) | 0.00 (s2 7.8) | 0.00 (s2 4.1) | 0.49 (s2 1.1) | 0.00 (s2 6.3) | 0.00 (s2 6.3) | 0.00 (s2 7.8) |
+| alpha-opt-exact (r2) | 0.02 (s2 6.2) | 0.19 (s2 7.8) | 0.00 (s2 4.1) | 0.40 (s2 1.1) | 0.02 (s2 6.3) | 0.03 (s2 6.3) | 0.23 (s2 7.8) |
+| alpha-opt-exact-rob (r2) | 0.03 (rob 0.15) (s2 6.2) | 0.19 (rob 0.06) (s2 7.8) | 0.00 (rob 0.15) (s2 4.1) | 0.40 (rob 0.03) (s2 1.1) | 0.02 (rob 0.10) (s2 6.3) | 0.01 (rob 0.19) (s2 6.3) | 0.23 (rob 0.10) (s2 7.8) |
+| alpha-pop-exact-rob (r2) | 0.03 (rob 0.14) | 0.18 (rob 0.06) | 0.00 (rob 0.15) | 0.40 (rob 0.03) | 0.02 (rob 0.10) | 0.01 (rob 0.19) | 0.23 (rob 0.10) |
+| alpha-pop-exact-fine (r2) | 0.04 | 0.19 | 0.00 | 0.40 | 0.02 | 0.02 | 0.23 |
+
+Table F: online rules against kappa 4 over the 7 conditions: conditions with a lower mean MAE all / MAE first; the
+largest mean difference in MAE all and MAE first (condition); MAE intervals (all or first) above 0; the largest per-seed
+ratio MAE / MAE of kappa 4 over the 21 (condition, seed) pairs, all queries and first visits; the lowest mean cov90
+(condition; kappa 4: 0.897 in ps100pw75, 0.944 in lam0)
+
+| rule | lower all / first | worst d MAE all | worst d MAE first | MAE intervals above 0 | worst seed ratio all | worst seed ratio first | lowest cov90 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| alpha-pop | 5 / 5 | +0.2199 (pw25) | +0.243 (pw25) | 2 | 5.78 (pw25 1002) | 3.90 (pw25 1002) | 0.844 (pw25) |
+| alpha-pop-s0 | 6 / 6 | +0.2186 (pw25) | +0.230 (pw25) | 2 | 5.55 (pw25 1002) | 3.36 (pw25 1001) | 0.861 (pw25) |
+| alpha-pop-exact | 6 / 6 | +0.0023 (pw25) | +0.018 (ps100) | 0 | 1.17 (pw25 1002) | 2.35 (ps100 1000) | 0.909 (lam0) |
+| alpha-pop-exact-s0 | 4 / 5 | +0.0104 (ps100) | +0.064 (ps100) | 0 | 2.07 (ps100 1000) | 3.07 (ps100 1000) | 0.913 (lam0) |
+| alpha-match | 4 / 5 | +0.2268 (pw25) | +0.235 (pw25) | 2 | 6.02 (pw25 1002) | 3.81 (pw25 1002) | 0.832 (pw25) |
+| alpha-match-s0 | 6 / 6 | +0.2231 (pw25) | +0.223 (pw25) | 2 | 5.67 (pw25 1002) | 3.27 (pw25 1001) | 0.851 (pw25) |
+| alpha-cum | 4 / 5 | +0.2100 (pw25) | +0.204 (pw25) | 2 | 5.64 (pw25 1002) | 3.86 (pw25 1002) | 0.852 (pw25) |
+| alpha-pop-raw | 6 / 6 | +0.2116 (pw25) | +0.217 (pw25) | 2 | 5.66 (pw25 1002) | 3.79 (pw25 1002) | 0.865 (pw25) |
+| alpha-opt (r2) | 4 / 5 | +0.2279 (pw25) | +0.264 (pw25) | 2 | 6.25 (pw25 1002) | 4.61 (pw25 1002) | 0.833 (pw25) |
+| alpha-opt-exact (r2) | 5 / 5 | +0.0024 (pw25) | +0.010 (ps100) | 0 | 1.20 (H 1000) | 2.18 (ps100 1000) | 0.910 (lam0) |
+| alpha-opt-exact-rob (r2) | 5 / 7 | +0.0035 (pw25) | -0.002 (H) | 0 | 1.17 (pw25 1002) | 1.17 (H 1000) | 0.909 (lam0) |
+| alpha-pop-exact-rob (r2) | 6 / 7 | +0.0035 (pw25) | -0.003 (H) | 0 | 1.17 (pw25 1002) | 1.18 (H 1000) | 0.910 (lam0) |
+| alpha-pop-exact-fine (r2) | 5 / 5 | +0.0026 (H) | +0.019 (ps100) | 0 | 1.33 (H 1000) | 2.36 (ps100 1000) | 0.909 (lam0) |
+
+First round (3 seeds, 2 degrees of freedom: wide intervals; relative changes are of the unrounded means; every * of
+Tables B is exploratory):
+- Room of the first-round oracles. With the true bias of every batch and the true noise in 1 / (1 + J b^2)
+  (alpha-bias-oracle) distance's MAE over all queries is below K = 4 by 19% in H, 33% in pw75, 29% in wide, 46% in ps100
+  and 55% in ps100pw75 (cov90 0.986 to 0.992); with the true second moment per interval type in the online formula
+  (alpha-pop-oracle-tau-exact) by 16%, 28%, 28%, 39% and 45%. pw25: 8% and 1% (K = 4 already almost gates the quarter
+  batches, alpha 0.004). lam0: every oracle gives alpha = 1 and equals K = 0 (0.020 against 0.022 for K = 4; first
+  visits 0.025 against 0.040). This is the room of a weight up to s_t^2 / sigma^2 (about 5 to 9 here) times below alpha*
+  (item 1), not the room of alpha*. Where every batch is partial a strong gate starves the filter: ps100 K = 8 / inf
+  0.147 / 0.326, ps100pw75 K = inf 0.325.
+- Linearisation on narrow intervals. The linearised bias fails on quarter intervals: in pw25 the linearised oracles
+  (alpha-bias-oracle-lin 0.287, alpha-pop-oracle-tau 0.206) and every linearised online rule (alpha-pop 0.277,
+  alpha-pop-s0 0.275, alpha-match 0.284, alpha-match-s0 0.280, alpha-cum 0.267, alpha-pop-raw 0.268; d +0.21 to +0.23;
+  cov90 0.83 to 0.87) are 3.6 to 5.1 times worse than K = 4 (0.057). On a quarter the projection can move to another
+  branch of sin(5 theta x): the exact bias is large where the linearised one is small (mean oracle alpha on [0, 0.25]
+  0.02 with the exact bias, 0.22 with the linearised one), and the under-tempered batches also derail the running
+  estimate (mean error of theta_cur 0.24, against 0.055 under the exact rules). With the exact projection of the
+  historical curves (alpha-pop-exact, -exact-s0: mean alpha 0.023 / 0.012, the exact per-type oracle 0.029) pw25 ties
+  with K = 4 (+0.002 +- 0.010, +0.002 +- 0.009). On half and three-quarter intervals the linearised and exact oracles
+  agree (H 0.033 / 0.032, pw75 0.022 / 0.022, wide 0.035 / 0.033), although the exact bias there is not small either: on
+  [0, 0.5] in H the projection moves theta by 1.44 / 0.50 / 1.52 at the median (reset phase, seeds 1000 / 1001 / 1002;
+  [0.25, 0.75] 0.13, [0.5, 1] 0.03), and both oracles give those batches mean alphas of 0.01 (exact) and 0.04
+  (linearised).
+- J scale. J of the first-round online rules divides by the fuser's batch scale s_t^2, which absorbs the lack of fit
+  (design H, seed 1000: s_t^2 / 0.2^2 about 5.1 on [0, 0.5], 5.0 on [0.25, 0.75], 8.8 on [0.5, 1] and 9.5 for full
+  batches at lam = 1, 1.1 at lam = 0), so their J is 5 to 9 times smaller than the oracles' and their alphas larger
+  (H: alpha-pop mean 0.35, linearised oracle 0.105). The linearised oracle on that scale (alpha-bias-oracle-lin-s2)
+  loses a large part of its gain (H 0.041 against 0.033 with the true noise, ps100 0.058 against 0.048). On the noise
+  floor sigma_eps^2 the linearised rules have lower means wherever the intervals are half or wider: alpha-pop-s0
+  -0.004 +- 0.018 in H, -0.009 +- 0.009 in pw75, -0.006 +- 0.020 in wide, -0.023 +- 0.020* in ps100 and
+  -0.025 +- 0.012* in ps100pw75 (alpha-pop: +0.002, -0.004, -0.003, -0.017, -0.012*), with cov90 0.974 to 0.987; but
+  pw25 +0.219 +- 0.062*. So on these streams the stronger tempering did better, the opposite direction from the
+  single-batch alpha* (item 1; see the second round). With the exact bias the noise floor over-tempers instead
+  (alpha-pop-exact-s0 +0.004 in H, seed 1000 alone +0.019; mean alpha 0.10 against 0.29 for the exact per-type
+  oracle): the online exact tau^2 is larger than the true one on [0.25, 0.75] and [0.5, 1] (alpha-pop-exact's mean
+  alphas 0.13 / 0.49 there against 0.20 / 0.69 for the per-type oracle with the same J), and J on the noise floor
+  multiplies that excess by 5 to 9.
+- alpha-pop-exact (post hoc: chosen after the seed-1000 look at pw25). Its mean difference to K = 4 in MAE all is at
+  most +0.002 in every condition (H -0.002 +- 0.009, pw75 -0.002 +- 0.011, pw25 +0.002 +- 0.010, lam0 -0.002 +- 0.002,
+  wide -0.012 +- 0.026, ps100 -0.014 +- 0.053, ps100pw75 -0.014 +- 0.016); no interval excludes 0, so no gain is
+  established. The three largest mean gains (wide, ps100, ps100pw75) are in the three conditions where the bias oracle's
+  absolute gain is largest, but their intervals are as wide as the gains or wider. cov90 stays at 0.958 or above outside
+  lam0. It fails on one seed: in ps100, seed 1000, its MAE over first visits is 0.285 against 0.122 for K = 4 (MAE all
+  0.091 against 0.081; seeds 1001 / 1002: first visits 0.092 / 0.049 against 0.139 / 0.112), so its mean over the seeds
+  in ps100 (MAE first 0.142 against 0.124, d +0.018 +- 0.314) hides a failing seed. The failure is early in the stream,
+  where its pooled tau^2 is far too low (rerun stream by stream, segment by segment): random phase, segments 1 to 11
+  alphas 0.26 to 0.59 against 0.08 to 0.27 for the exact bias oracle, first-visit errors 1.08 / 0.77 in segments 1 / 2
+  (K = 4: 0.02 / 0.38), then alphas 0.01 to 0.06 and an error below K = 4's in each of the last four fifths of the
+  stream; reset phase, mean alpha 0.46 / 0.42 / 0.36 / 0.21 / 0.11 by fifth of the stream (oracle 0.16 to 0.18),
+  first-visit errors 0.88 / 1.32 in segments 2 / 3 (K = 4: 0.21 / 0.35). A likely reason, not checked: without full
+  batches nothing anchors the smoothed estimates theta_hat_a, which follow the under-tempered partial batches, so the
+  residuals d_a look less biased than they are and tau^2 stays low. In H, seed 1000, reset phase, the alphas of segments
+  1 to 9 are 0.3 to 0.7 and 0.04 to 0.05 from segment 10; there the deficit comes later (error 0.071 / 0.099 / 0.048 in
+  the last three fifths, K = 4 0.059 / 0.078 / 0.037).
+- alpha-match: its per-query tau^2 follows the batch's own bias more closely than the population tau^2 (seed 1000, H:
+  median |log(tau^2 / b^2)| 0.16 against 0.34), but it rests on a few retained entrances and loses on revisits (H: MAE
+  rev 0.043 against 0.036 for alpha-pop and 0.035 for K = 4; d MAE all +0.007 +- 0.009); in every condition it is
+  within 0.007 of alpha-pop and never better by more than 0.001 (alpha-match-s0 against alpha-pop-s0 likewise).
+  alpha-cum (one alpha per window from the pooled bias) is never better than alpha-pop by more than 0.010 (pw25 0.267
+  against 0.277, both failing) and worse where every batch is partial (ps100 0.077 against 0.062): pooling the window's
+  intervals does not help here. alpha-pop-raw is within 0.009 of alpha-pop everywhere; its raw second moment costs
+  nothing even at lam0 (mean alpha 0.645, MAE 0.020).
+- lam0 (no discrepancy): every first-round online rule gives a mean alpha of 0.96 to 0.97 (raw 0.645) and reaches K =
+  0's numbers (0.020 / 0.025 / 0.91); K = 4's tempering of unbiased batches costs 0.002 on all queries and 0.015 on
+  first visits and raises cov90 to 0.944.
+
+Second round (the same streams and random numbers; every * of Tables B is exploratory: 273 intervals of 13 online
+rules, none corrected for multiplicity, about 14 of which would exclude 0 by chance):
+- The derived optimum with the true bias (alpha-opt-oracle) has a lower MAE over all queries than K = 4 in every
+  condition with a discrepancy (H -10%, pw75 -18%, pw25 -9%, wide -25%, ps100 -38%, ps100pw75 -30%), but in five of
+  them less than the first round's alpha-bias-oracle (-19%, -33%, -8%, -29%, -46%, -55%), whose weight is up to
+  s_t^2 / sigma_eps^2 times smaller (mean of that ratio over the batches that miss a quarter 6.2 in H, 7.8 in pw75,
+  4.1 in pw25, Table E; mean alpha in H 0.43 against 0.16). On these streams the one-batch optimum tempers too
+  little. That is what the shared bias of item 1 predicts (batches of one regime and interval type share their bias,
+  in the history and in a window); it is an explanation that fits the numbers, not a tested one. With the true
+  per-type tau^2 the two forms are close (alpha-opt-oracle-tau against alpha-pop-oracle-tau-exact: H -15% / -16%,
+  wide -28% / -28%, ps100pw75 -43% / -45%).
+- Online, the optimal form gives larger alphas than the first-round form with the same kind of tau^2 (H: alpha-opt
+  0.48 against alpha-pop 0.35, alpha-opt-exact 0.27 against alpha-pop-exact 0.22) and is not better. alpha-opt
+  (linearised tau^2) fails on quarter intervals like every linearised rule (pw25 +0.228*) and is worse than alpha-pop
+  in all six conditions with a discrepancy (cov90 down to 0.876 in ps100). alpha-opt-exact against alpha-pop-exact
+  (differences to K = 4 in MAE all): H +0.001 / -0.002, pw75 -0.003 / -0.002, ps100 -0.016 / -0.014, ps100pw75
+  -0.012 / -0.014, with the same failing seed (ps100, seed 1000: first visits 0.265 against 0.122 for K = 4).
+- How often the pair estimate is clipped (Table E). The exact rules' pair estimate is negative for 0.01 to 0.04 of
+  the batches that miss a quarter in H, wide and ps100, 0.18 to 0.19 in pw75, 0.23 in ps100pw75, 0.003 or less in
+  pw25 and 0.40 at lam0; the pair rules clip it at 0, which gives alpha = 1. The linearised pair
+  estimate is negative for at most 0.003 of these batches where there is a discrepancy (0.49 at lam0). The shares
+  differ a little between rules of one estimate because the alphas change the running estimate and the history.
+- Robust variant (chosen after the first round's ps100 seed-1000 failure was known). The -rob rules take m2 - nu
+  over the pair estimate for 0.06 to 0.19 of the batches that miss a quarter (0.03 at lam0). That removes the
+  early-stream failure in ps100: alpha-pop-exact-rob's MAE over first visits there is 0.066 against 0.142 for
+  alpha-pop-exact and 0.124 for K = 4 (seed 1000: 0.082 against 0.285 and 0.122), and its MAE over all queries is
+  -0.030 +- 0.014* against K = 4. In the other conditions it is at most 0.0015 above alpha-pop-exact (H 0.0396
+  against 0.0381), with a slightly lower mean alpha (H 0.200 against 0.218). alpha-opt-exact-rob behaves the same
+  (ps100 -0.030 +- 0.015*).
+- Finer projection. alpha-pop-exact-fine is within 0.001 of alpha-pop-exact in six conditions, worse in H (0.042
+  against 0.038; seed 1000 0.060 against 0.048), and keeps the ps100 seed-1000 failure (first visits 0.286): the
+  quadrature flip of item 6 is not what limits the exact rule on these streams.
+
+Verdict (Table F). Here a rule fails where its mean MAE difference to K = 4 (all queries or first visits) has an
+interval above 0, or where one seed's MAE is more than 1.5 times K = 4's (any threshold from 1.2 to 2.1 gives the
+same split). Every linearised rule fails in pw25. alpha-pop-exact, alpha-pop-exact-s0, alpha-opt-exact and
+alpha-pop-exact-fine fail on ps100, seed 1000 (first visits 2.2 to 3.1 times K = 4's). The two robust rules are the
+only online rules without a failure (largest per-seed ratio 1.17 for all queries, 1.17 / 1.18 for first visits).
+No online rule beats K = 4 in every condition: alpha-pop-exact-rob has a lower mean MAE over first visits in all
+seven conditions and over all queries in six (H a tie, -0.00004), and is above K = 4 in pw25 (+0.0035, 6%,
++- 0.008); alpha-opt-exact-rob is above it in pw25 (+0.0035) and H (+0.0001). alpha-pop-exact-rob's intervals that
+exclude 0: ps100 (MAE all -0.030*, first visits -0.058*, cov90 +0.023*), pw75 (cov90 +0.012*) and lam0 (cov90
+-0.034*: 0.910 against 0.944, nominal 0.9; without a discrepancy K = 4's tempering widens the intervals). With rules
+chosen after looking at these seeds, seeds among the fuser's tuning seeds and 273 uncorrected intervals, none of
+these gains is established. alpha-pop-exact-rob is the candidate for a test on held-out seeds; K = 4 stays the
+reference.
+
+**10. Commands** (repository root, bash; at most two processes at a time):
+
+    export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=""
+    export PY="conda run -n BRPC python"
+    $PY -m calib.recall.test_alpha_rules_v43                                       # checks, 2 to 3 min
+    $PY -m calib.recall.quick_theta_screen --seeds 1000 --particles 1024 --kappa alpha-opt-exact --by_n
+    # first round (seed 1000 first: SEEDS=1000, OUT=figs/recall/s02/v4.3/screen1, conditions H, pw75, pw25, KAP
+    # without alpha-bias-oracle-lin-s2 and the -s0 rules):
+    export SRC="distance all flat" SEEDS="1000 1001 1002" OUT=figs/recall/s02/v4.3/screen3
+    K1="kappa=0,4,8,inf,alpha-oracle,alpha-bias-oracle,alpha-bias-oracle-lin,alpha-bias-oracle-lin-s2"
+    K2="alpha-pop,alpha-match,alpha-cum,alpha-pop-s0,alpha-match-s0,alpha-pop-raw,alpha-pop-oracle-tau"
+    export KAP="$K1,$K2,alpha-pop-oracle-tau-exact"
+    mkdir -p $OUT
+    printf '%s\n' "H|" "pw75|--cfg partial_width=0.75" "pw25|--cfg partial_width=0.25" "lam0|--cfg lam=0.0" \
+        "wide|--cfg b0_lo=3.5 b0_hi=11.5" "ps100|--cfg partial_share=1.0" \
+        "ps100pw75|--cfg partial_share=1.0 partial_width=0.75" > $OUT/jobs.txt
+    run() {   # run DIR KAPPAS: one screen run per condition of $OUT/jobs.txt, two at a time
+        mkdir -p $1; cp $OUT/jobs.txt $1/
+        O=$1 K=$2 xargs -P 2 -I{} bash -c 'n="${1%%|*}"; o="${1#*|}"; $PY -m calib.recall.quick_theta_screen \
+            --design H $o --seeds $SEEDS --particles 1024 --grid $K --priors $SRC --by_n --json $O/$n.json \
+            > $O/$n.txt 2>&1' _ {} < $OUT/jobs.txt
+    }
+    run $OUT "$KAP"
+    # alpha-pop-exact[-s0], run later on the same streams (common random numbers; the first round also ran kappa 4
+    # again in pw25 and H: identical rows):
+    run figs/recall/s02/v4.3/screen3x kappa=alpha-pop-exact,alpha-pop-exact-s0
+    # second round: the new rules with kappa 4 again; alpha-match / alpha-cum again (the count of changed window
+    # weights); alpha-pop / alpha-pop-exact again (the clip share): every repeated row must be identical
+    K3="kappa=4,alpha-opt-oracle,alpha-opt-oracle-tau,alpha-opt,alpha-opt-exact,alpha-opt-exact-rob"
+    run figs/recall/s02/v4.3/screen3r "$K3,alpha-pop-exact-rob,alpha-pop-exact-fine"
+    run figs/recall/s02/v4.3/screen3q kappa=alpha-match,alpha-cum
+    run figs/recall/s02/v4.3/screen3p kappa=alpha-pop,alpha-pop-exact
+    V=figs/recall/s02/v4.3
+    $PY -m calib.recall.summarize_v43 $OUT --add $V/screen3x $V/screen3r $V/screen3q $V/screen3p --name summary_r2
+    $PY -m calib.recall.summarize_v43 $OUT --add $V/screen3x --name summary          # the first round's summary
+    $PY -m calib.recall.summarize_v43 $V/screen1
+    # the segment-by-segment numbers of item 9 (ps100 and H, seed 1000): quick_theta_screen.screen_stream on one stream
+    # (its alpha_t and the errors of its steps by segment and by fifth of the stream); no tool of their own
+
+**Limits.** Screen only: no head, forecast, M1 or change detection uses the rules. Every weight rests on the
+linear-Gaussian model of one batch (item 1): the exact projection bias can be far larger than the linearised one and
+jumps between branches of the SSE; the derived optimum also assumes a calibrated prior, which the screen's filtered
+prior need not be; batches of one regime and interval type share one bias, which adds up over the partial batches of a
+closed segment and of a window (only alpha-cum pools it, and only in the query window). The pair estimate is a lag-one
+cross moment, not an unbiased second moment; the robust variant's nu leaves out the noise of the smoothed theta (item
+6). The exact rules' argmin on 25 points per quarter can pick another branch near a tie (item 6); 100 points per
+quarter only make such ties rarer. sigma_eps = 0.2 is a setting of the fuser and equals the true noise sd of these
+streams, so the -s0 variants and the alpha-opt rules use a correct noise floor here; at another noise level they
+would not. Post hoc choices: alpha-bias-oracle-lin-s2 and the -s0 variants were added after the seed-1000 look at H
+(the J scale), alpha-pop-exact[-s0] after the seed-1000 look at pw25, the second-round rules after the first-round
+results on seeds 1000-1002, which are also among the validation seeds (1000-1009) on which the fuser's settings were
+tuned; no held-out seeds were run. Three seeds: 2 degrees of freedom in every t interval, none corrected for
+multiplicity. The segment-by-segment numbers of item 9 are of seed 1000 only. The pinned digests depend on the
+numpy / scipy versions.
