@@ -176,17 +176,21 @@ class ParticleFilter:
         """PFConfig.theta_gate_kappa = kappa with theta_gate_x = (lo, hi) (opt-in, v4.2 full): the tempering exponent of the
         batch's theta log-likelihood, alpha = (q / 4) ** kappa with q the number of quarters of [lo, hi] the inputs reach
         (the rule of _x_gate_skip); 1 when q = 4 (any kappa), 0 for q < 4 when kappa = inf, 1 when kappa = 0.  None when
-        kappa is None (the default: the binary gate of theta_gate_x, or no gate)."""
+        kappa is None (the default: the binary gate of theta_gate_x, or no gate).  kappa: None or a number >= 0 or inf
+        (configs.check_theta_gate_kappa, else ValueError).  alpha lies in [0, 1] (no overflow); a value below the smallest
+        float underflows to 0.0 and takes the binary gate's path in step_batch, so the weights never get 0 * (-inf)."""
         kap = getattr(self.config, "theta_gate_kappa", None)
         if kap is None:
             return None
+        from .configs import check_theta_gate_kappa
+        kap = check_theta_gate_kappa(kap)
         gate = getattr(self.config, "theta_gate_x", None)
         if gate is None:
             raise ValueError("PFConfig.theta_gate_kappa needs theta_gate_x = (lo, hi)")
         lo, hi = float(gate[0]), float(gate[1])
         x = X_batch.detach().reshape(X_batch.shape[0], -1)[:, 0]
         q = int(torch.unique(torch.clamp(torch.floor(4.0 * (x - lo) / (hi - lo)), 0, 3)).numel())
-        return 1.0 if q >= 4 else float((q / 4.0) ** float(kap))
+        return 1.0 if q >= 4 else float((q / 4.0) ** kap)
 
     def _x_gate_skip(self, X_batch: torch.Tensor) -> bool:
         """PFConfig.theta_gate_x = (lo, hi): True when the inputs of the batch do not reach all four quarters of [lo, hi]."""

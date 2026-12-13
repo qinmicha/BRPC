@@ -370,15 +370,19 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   likelihood from its own fuser ParticleThetaFuser(kappa=K, gate=False), batch t entering as L_t ** alpha_t, alpha_t =
   (q_t / 4) ** K, q_t the quarters of [0, 1] its inputs reach, whatever the pass's gate (design H partial batches: two
   quarters, alpha_t = 0.5 ** K). Fuser key (q, h, M, tf_pseed, K), seed of the fuser without K (fusers that differ only
-  in K draw the same numbers); retrieval key group ("v42f", K); left out of the job signature while None; grid
+  in K draw the same numbers); retrieval key group ("v42f", K); left out of the job signature and of the meta file's
+  heads list while None (earlier meta files byte-identical apart from run-time fields); grid
   diagnostics only where the likelihoods agree (K = 0 without the gate, K = inf with it); history rows carry kappa.
   It changes the head's history prior, search-step filter and reweighting, hence its theta, theta interval,
   discrepancy (follows its theta particles), forecasts, M1 twin and pfdiag; not the local learner, change points,
   archive, mean curves, search, recall rows, k_t, labels, M1 start weight, other heads or draw counts.
-- Local learner option (opt-in): method suffix `-Gk<K>` (calib/recall/local.py: tgate_suffix, split_tgate; not combined
-  with -Gate) sets `PFConfig.theta_gate_x = (0, 1)` and `PFConfig.theta_gate_kappa = K` (calib/configs.py, default None;
-  needs theta_gate_x). In ParticleFilter.step_batch (calib/pf.py) the batch's theta log-likelihood enters the weights
-  as alpha * loglik, alpha = (q / 4) ** K (alpha 0: the binary gate's early return; alpha 1: the full step). Only the
+- Local learner option (opt-in): method suffix `-Gk<K>` (calib/recall/local.py: tgate_suffix, split_tgate, inverse of
+  each other: K as the shortest decimal form without exponent, 4, 0.5, inf; any other text from "-Gk" on, -Gk<K> with
+  -Gate or a second -Gk raises a ValueError that names the problem) sets `PFConfig.theta_gate_x = (0, 1)` and
+  `PFConfig.theta_gate_kappa = K` (calib/configs.py, default None; None or a number >= 0 or inf, checked by
+  check_theta_gate_kappa: bool, text, nan, negative refused; needs theta_gate_x). In ParticleFilter.step_batch
+  (calib/pf.py) the batch's theta log-likelihood enters the weights as alpha * loglik, alpha = (q / 4) ** K (alpha 0,
+  also by underflow for a huge K: the binary gate's early return, so never 0 * (-inf); alpha 1: the full step). Only the
   theta weight increment follows alpha; the returned evidence (untempered), the resampling rule and the random-walk move
   are those of every step, and the discrepancy update, hyperparameter fit and change detectors read the filter's state,
   as with the binary gate. K = inf = -Gate and K = 0 = no suffix, bit for bit (step outputs and state; passes of
@@ -393,33 +397,49 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   at k0, k4, kinf, ref and ref:M1 at k2, k8, each the p41a head of its type plus tf_kappa, names with the local suffix;
   seeds 10-12, reset / random, oracle / wcusum / bocpd (18 jobs per profile, 108 in all), intervals, theta_ci,
   seg_diag, no oracle_diag, version "v4.2 full", folder figs/recall/s02/v4.2/full/<cell>, tuned file
-  figs/recall/s02/v4.1/tuned_v41a.json. In P the binary gate never updates theta: kinf there is a prior-only floor. S6
-  left out: every batch reaches the four quarters, so K has no effect there (checked).
+  figs/recall/s02/v4.1/tuned_v41a.json. In P the binary gate never updates theta where it acts: the kinf heads of Pg
+  (method kinf) are a "prior-only floor", those of P and Pk "fuser prior-only" (the local learner still updates), every
+  line of Pg "local learner prior-only". S6 left out: every batch reaches the four quarters, so K has no effect there
+  (checked).
 - Summary `calib/recall/summarize_v42.py` (strict as summarize_v41a; cells grouped into families by design, one cell per
   local gate): method level (method <type>@K = head <type>@K of the cell with the local gate K, PS@K its local learner;
   differences paired across the cells by stream and batch, no common random numbers; k4 - kinf, k4 - k0, kinf - k0 for
   ref, ref:M1, PS, flat, hall, loc; ref - controls at each K; detection of the local learners: n_detected,
   det_within2, false_alarm) and fuser gate only (within a cell, labelled with its local gate; rmse_f, ls_joint, cov90
-  and M1 lines marked not method-level). No line pools two cells or the two families; kinf in P marked as a prior-only
-  floor; coverage against 0.9. Metrics theta_err (theta MAE), th_cov90, th_w90, rmse_f, ls_joint, cov90 on all / rev /
-  rev3 / first, per tau source and pooled (seeds weigh equally); 95% t intervals over seeds; checks (search steps and
-  recall rows at every K, the same data stream across the cells). No discrepancy-error metric exists in the raw rows.
+  and M1 lines marked not method-level). No line pools two cells or the two families; the three prior-only notes in
+  every table, answer, CSV and detection line; coverage against 0.9. Metrics theta_err (theta MAE), th_cov90, th_w90,
+  rmse_f, ls_joint, cov90 on all / rev / rev3 / first (from the truth only), per tau source and pooled (seeds weigh
+  equally); 95% t intervals over seeds. Before any file is written it stops when the cells of a family differ for a
+  stream in any MRConfig field (lam included), another job field, T, the true change points, the stream summary or the
+  truth at any batch (also within a job, and within a cell for the settings but seed, phase, tau source). Differences use
+  only the rows finite on both sides; every line reports seeds (used, missing; flagged when a seed is missing), rows
+  (used, dropped, unmatched) and streams (used, dropped). Checks within a cell: search steps and recall rows at every K.
+  No discrepancy-error metric exists in the raw rows.
 - Code: calib/pf.py, calib/configs.py, calib/recall/local.py, calib/recall/driver.py, calib/recall/theta_fuse_pf.py,
   calib/run_recall_multiregime.py, calib/recall/summarize_v42.py (new), calib/recall/test_recall_v42f.py (new).
 - Unchanged: every earlier head, local method, profile and output (400-batch prefixes of p41aH and p41aS6 identical
   before and after; digests of short p41aH / p41aS6 / p41aHn runs and of every p4 / p4o / p41a job signature pinned),
   the earlier tests.
-- Checks: test_recall_v42f (about 3 min).
+- Checks: test_recall_v42f (about 3-4 min; the pinned digests of the earlier profiles also cover the whole meta file but
+  its run-time fields).
 - Time (full length, T = 1134, 1024 particles, three or four processes at a time): 336-390 s per stream; 18 jobs per
   profile with 6 workers about 20-25 min, the six profiles 2-2.5 h; about 0.76 GB per worker.
 - Commands (H cells first, then P cells):
 
-      python -m calib.run_recall_multiregime --profile p42H --workers 6     # again to resume
-      python -m calib.run_recall_multiregime --profile p42Hg --workers 6
-      python -m calib.run_recall_multiregime --profile p42Hk --workers 6
-      python -m calib.run_recall_multiregime --profile p42P --workers 6
-      python -m calib.run_recall_multiregime --profile p42Pg --workers 6
-      python -m calib.run_recall_multiregime --profile p42Pk --workers 6
-      python -m calib.recall.summarize_v42 --cells H=figs/recall/s02/v4.2/full/H Hg=figs/recall/s02/v4.2/full/Hg \
-          Hk=figs/recall/s02/v4.2/full/Hk P=figs/recall/s02/v4.2/full/P Pg=figs/recall/s02/v4.2/full/Pg \
-          Pk=figs/recall/s02/v4.2/full/Pk --out figs/recall/s02/v4.2/full/summary
+      conda run -n BRPC python -m calib.recall.test_recall_v42f
+      conda run -n BRPC python -m calib.run_recall_multiregime --profile p42H --workers 6     # again to resume
+      conda run -n BRPC python -m calib.run_recall_multiregime --profile p42Hg --workers 6
+      conda run -n BRPC python -m calib.run_recall_multiregime --profile p42Hk --workers 6
+      conda run -n BRPC python -m calib.run_recall_multiregime --profile p42P --workers 6
+      conda run -n BRPC python -m calib.run_recall_multiregime --profile p42Pg --workers 6
+      conda run -n BRPC python -m calib.run_recall_multiregime --profile p42Pk --workers 6
+      conda run -n BRPC python -m calib.recall.summarize_v42 --cells H=figs/recall/s02/v4.2/full/H \
+          Hg=figs/recall/s02/v4.2/full/Hg Hk=figs/recall/s02/v4.2/full/Hk P=figs/recall/s02/v4.2/full/P \
+          Pg=figs/recall/s02/v4.2/full/Pg Pk=figs/recall/s02/v4.2/full/Pk --out figs/recall/s02/v4.2/full/summary
+
+  Runner flags: --profile (required: p42H, p42Hg, p42Hk, p42P, p42Pg, p42Pk); optional --workers (8), --seeds (10 11
+  12), --out_dir (figs/recall/s02/v4.2/full/<cell>), --tuned (figs/recall/s02/v4.1/tuned_v41a.json), --limit N,
+  --no_fast_fit, --no_share_learners, --lam (MRConfig.lam, key suffix _lam<lam>), --allow_config_change. Outputs: raw/,
+  retr/, labels/, pfdiag/, meta/ per job, profile.json. Summary flags: --cells name=folder ... and --out (required),
+  --workers (4) and --allow_incomplete (optional); outputs method.md, gate.md, levels.md, differences.md, answers.md /
+  .csv, checks.md / .csv, runtime.md, v42_tables.csv, v42_streams.csv.gz (workdoc section "v4.2 full", item 6).

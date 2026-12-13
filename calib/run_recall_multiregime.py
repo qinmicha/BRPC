@@ -40,10 +40,15 @@ Version v4.2 full (the coverage gate set per head, HeadSpec.tf_kappa: the heads 
 gate in one pass on one stream; six cells: local learner without the gate (H, P), with the binary gate (Hg, Pg) and with
 the tempered gate kappa = 4 (Hk, Pk); P: every batch partial; workdoc section "v4.2 full"):
 
-    python -m calib.run_recall_multiregime --profile p42H --workers 6         # then p42Hg, p42Hk, p42P, p42Pg, p42Pk
-    python -m calib.recall.summarize_v42 --cells H=figs/recall/s02/v4.2/full/H Hg=figs/recall/s02/v4.2/full/Hg \
-        Hk=figs/recall/s02/v4.2/full/Hk P=figs/recall/s02/v4.2/full/P Pg=figs/recall/s02/v4.2/full/Pg \
-        Pk=figs/recall/s02/v4.2/full/Pk --out figs/recall/s02/v4.2/full/summary
+    conda run -n BRPC python -m calib.run_recall_multiregime --profile p42H --workers 6   # then p42Hg, p42Hk, p42P, p42Pg, p42Pk
+    conda run -n BRPC python -m calib.recall.summarize_v42 --cells H=figs/recall/s02/v4.2/full/H \
+        Hg=figs/recall/s02/v4.2/full/Hg Hk=figs/recall/s02/v4.2/full/Hk P=figs/recall/s02/v4.2/full/P \
+        Pg=figs/recall/s02/v4.2/full/Pg Pk=figs/recall/s02/v4.2/full/Pk --out figs/recall/s02/v4.2/full/summary
+
+  Runner: --profile (required); optional --workers (8), --seeds (P42_SEEDS: 10 11 12), --out_dir
+  (figs/recall/s02/v4.2/full/<cell>), --tuned (figs/recall/s02/v4.1/tuned_v41a.json), --limit N (the first N jobs),
+  --no_fast_fit, --no_share_learners, --lam (MRConfig.lam; key suffix _lam<lam>), --allow_config_change.  Summary:
+  --cells name=folder ... and --out (required); optional --workers (4), --allow_incomplete.
 
 Each job = one stream (seed, phase mode, design) x one local learner (repository method) x
 one tau source, with a list of SR heads sharing that local learner and its archive.
@@ -1070,7 +1075,7 @@ def run_job(j: Dict, out_dir: str, tuned: Dict) -> str:
             df.to_csv(tmp, index=False)
             os.replace(tmp, od / sub / f"{key}.csv.gz")
         meta.update(job=j, key=key, wall=time.time() - t0, stream=stream_summary(st),
-                    heads=[asdict(h) for h in heads], fast_fit=dict(fastfit.STATS, on=bool(j.get("fast_fit", True))),
+                    heads=[_head_meta(h) for h in heads], fast_fit=dict(fastfit.STATS, on=bool(j.get("fast_fit", True))),
                     peak_rss_mb=_peak_rss_mb(), signature=sig, finished=time.strftime("%Y-%m-%d %H:%M:%S"))
         (od / "meta").mkdir(parents=True, exist_ok=True)
         tmp = od / "meta" / f"{key}.json.tmp"             # the meta file is written last and marks the job as finished
@@ -1114,6 +1119,15 @@ def _head_sig(h) -> Dict:
         if all(d.get(k) == v for k, v in grp.items()):
             for k in grp:
                 d.pop(k, None)
+    return d
+
+
+def _head_meta(h) -> Dict:
+    """A head's settings for the job's meta file: its fields (asdict), without tf_kappa while it is None (version v4.2
+    full), so that the meta file of every earlier profile is byte for byte the one written before the field existed."""
+    d = asdict(h)
+    if d.get("tf_kappa") is None:
+        d.pop("tf_kappa", None)
     return d
 
 

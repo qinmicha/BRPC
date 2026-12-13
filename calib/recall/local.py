@@ -60,27 +60,61 @@ def split_variant(name: str) -> tuple:
 
 
 TGATE = "-Gk"                  # v4.2 full: method-name suffix -Gk<K> of the variant with the tempered theta step
-_TGATE_K = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?|inf")      # K as tgate_suffix writes it
+_TGATE_K = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?|inf")      # the form of K in the suffix
+
+
+def _tgate_text(kappa) -> str:
+    """v4.2 full: K as the suffix writes it: "inf", or the shortest decimal form that reads back as the same float
+    (repr) without an exponent, a sign or a trailing ".0" (4, 0.5, 2.25, 0.3333333333333333).  ValueError for a value
+    without one: not a number >= 0 or inf (configs.check_theta_gate_kappa), or a number whose shortest form needs an
+    exponent (1e-09, 1e+20)."""
+    from ..configs import check_theta_gate_kappa
+    try:
+        k = check_theta_gate_kappa(kappa)
+    except ValueError:
+        k = None
+    if k is None:
+        raise ValueError(f"tempered gate: kappa={kappa!r} (a number >= 0 or inf)")
+    s = "inf" if math.isinf(k) else repr(k)
+    s = s[:-2] if s.endswith(".0") else s
+    if not _TGATE_K.fullmatch(s) or float(s) != k:
+        raise ValueError(f"tempered gate: kappa={kappa!r} has no suffix (its shortest form {k!r} needs an exponent)")
+    return s
 
 
 def tgate_suffix(kappa) -> str:
-    """v4.2 full: the method-name suffix of the tempered gate with exponent kappa (-Gk4, -Gk0.5, -Gkinf; a number that
-    %g does not write exactly is refused)."""
-    k = float(kappa)
-    if math.isnan(k) or k < 0:
-        raise ValueError(f"tempered gate: kappa={kappa!r} (a number >= 0 or inf)")
-    s = "inf" if math.isinf(k) else f"{k:g}"
-    if not _TGATE_K.fullmatch(s) or float(s) != k:
-        raise ValueError(f"tempered gate: kappa={kappa!r} has no exact suffix")
-    return TGATE + s
+    """v4.2 full: the method-name suffix of the tempered gate with exponent kappa (-Gk4, -Gk0.5, -Gkinf).  The inverse of
+    split_tgate: split_tgate(name + tgate_suffix(k)) == (name, k), and every suffix that split_tgate accepts is
+    tgate_suffix of its K."""
+    return TGATE + _tgate_text(kappa)
 
 
 def split_tgate(name: str) -> tuple:
-    """v4.2 full: (method name without the suffix -Gk<K>, K) for a name ending in it, else (name, None)."""
-    i = name.rfind(TGATE)
-    if i < 0 or not _TGATE_K.fullmatch(name[i + len(TGATE):]):
+    """v4.2 full: (method name without the suffix -Gk<K>, K) for a name with the suffix, else (name, None): every name
+    without "-Gk", as every earlier method name.  The suffix is the last part of the name and K is written as
+    tgate_suffix writes it; any other text from "-Gk" on (a malformed K, a K that reads back as another number, a suffix
+    after it, a second "-Gk") raises a ValueError that says what is wrong."""
+    i = name.find(TGATE)
+    if i < 0:
         return name, None
-    return name[:i], float(name[i + len(TGATE):])
+    base, s = name[:i], name[i + len(TGATE):]
+    if TGATE in s:
+        raise ValueError(f"{name}: two tempered gate suffixes {TGATE}<K>")
+    if GATE in s:
+        raise ValueError(f"{name}: the suffixes {GATE} and {TGATE}<K> are not combined")
+    if not _TGATE_K.fullmatch(s):
+        raise ValueError(f"{name}: malformed tempered gate suffix {TGATE}{s}: {TGATE}<K> is the last part of the name, K "
+                         f"written as tgate_suffix writes it (0, 4, 0.5, inf: no sign, leading zero, trailing zero or "
+                         f"exponent)")
+    k = float(s)
+    try:
+        t = _tgate_text(k)
+    except ValueError:
+        t = None
+    if t != s:
+        raise ValueError(f"{name}: the tempered gate suffix {TGATE}{s} reads as K = {k!r}, " +
+                         (f"written {TGATE}{t}" if t else "which has no suffix"))
+    return base, k
 
 
 def split_gate(name: str) -> tuple:
@@ -173,7 +207,8 @@ def build_cfg(meta: dict, sigma_eps: float) -> CalibrationConfig:
         lo, hi = meta["pf_theta_gate_x"]
         cfg.pf.theta_gate_x = (float(lo), float(hi))
     if meta.get("pf_theta_gate_kappa") is not None:          # opt-in (v4.2 full); absent for every earlier method
-        cfg.pf.theta_gate_kappa = float(meta["pf_theta_gate_kappa"])
+        from ..configs import check_theta_gate_kappa
+        cfg.pf.theta_gate_kappa = check_theta_gate_kappa(meta["pf_theta_gate_kappa"])
     cfg.model.sigma_eps = float(sigma_eps)
     cfg.model.use_discrepancy = meta.get("use_discrepancy", False)
     cfg.model.bocpd_use_discrepancy = meta.get("bocpd_use_discrepancy", cfg.model.use_discrepancy)

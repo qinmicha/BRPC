@@ -55,8 +55,21 @@ class PFConfig:
     # whose inputs reach q of the four quarters of [lo, hi] enters the weights multiplied by alpha = (q / 4) ** kappa
     # (1 for q = 4; kappa = inf: the binary gate above, bit for bit; kappa = 0: every batch reweights, bit for bit); the
     # evidence of the batch, the resampling rule, the move and the caller's discrepancy update are those of the gate
-    # above.  None (default): the binary gate when theta_gate_x is set, as before.
+    # above.  None (default): the binary gate when theta_gate_x is set, as before.  Checked by check_theta_gate_kappa
+    # (step_batch refuses anything but None or a number >= 0 or inf).
     theta_gate_kappa: Optional[float] = None
+
+
+def check_theta_gate_kappa(kappa) -> Optional[float]:
+    """PFConfig.theta_gate_kappa (opt-in, v4.2 full): None, or a real number >= 0 or inf (an int or a float, numpy's
+    too; not a bool, a string or nan).  Returns None or the number as a float (-0.0 as 0.0); anything else raises a
+    ValueError."""
+    import numbers
+    if kappa is None:
+        return None
+    if isinstance(kappa, bool) or not isinstance(kappa, numbers.Real) or math.isnan(float(kappa)) or float(kappa) < 0.0:
+        raise ValueError(f"PFConfig.theta_gate_kappa={kappa!r}: None, or a number >= 0 or inf")
+    return float(kappa) + 0.0
 
 
 # @dataclass
