@@ -517,3 +517,22 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   +- 0.008); its cov90 at lam0 is 0.910 against 0.944 (nominal 0.9). The exact pair estimate is negative (clipped)
   for 0.01 to 0.04 of the batches that miss a quarter in H, wide and ps100, 0.18 to 0.19 in pw75, 0.23 in ps100pw75
   and 0.40 at lam0. K = 4 stays the default; alpha-pop-exact-rob is the candidate for a test on held-out seeds.
+
+## v4.2 full, fresh seeds 30-39 (run 2026-12-13, summary 2026-12-15; no code change, code c9ded41)
+
+- The six v4.2 full profiles (p42H, p42Hk, p42Hg, p42P, p42Pk, p42Pg) on test seeds 30-39, which no earlier run used;
+  60 of 60 jobs per cell, no error (log figs/recall/logs/s02_v42f10.log, launcher s02_v42f10.cmd, auto-resume
+  s02_v42f10_resume.cmd). Outputs figs/recall/s02/v4.2/full10/<cell> (meta/ and profile.json tracked), summary
+  figs/recall/s02/v4.2/full10/summary (v42_streams.csv.gz not tracked).
+- Commands:
+
+      python -m calib.run_recall_multiregime --profile p42<C> --seeds 30 31 32 33 34 35 36 37 38 39 --workers 6 \
+          --out_dir figs/recall/s02/v4.2/full10/<C>        # C in H Hk Hg P Pk Pg; again to resume
+      python -m calib.recall.summarize_v42 --cells H=figs/recall/s02/v4.2/full10/H Hg=figs/recall/s02/v4.2/full10/Hg \
+          Hk=figs/recall/s02/v4.2/full10/Hk P=figs/recall/s02/v4.2/full10/P Pg=figs/recall/s02/v4.2/full10/Pg \
+          Pk=figs/recall/s02/v4.2/full10/Pk --out figs/recall/s02/v4.2/full10/summary
+
+- Headline (theta_err, subset all, tau sources pooled, 95% t interval over 10 seeds): ref k0 / k4 / kinf = H 0.131 /
+  0.039 / 0.041, P 0.243 / 0.096 / 0.419 (P kinf: prior-only floor). ref k4 - k0: H -0.092 [-0.107, -0.076], P -0.147
+  [-0.174, -0.120]; H ref k4 - kinf -0.003 [-0.007, +0.002] (rmse_f: kinf better by 0.016). ref - loc: k0 H -0.000,
+  P +0.017; k4 H -0.019, P -0.040 (rev3 -0.053, -0.083).
