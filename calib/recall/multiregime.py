@@ -1,7 +1,7 @@
 """MultiRegime environment: recurring regimes with a controllable transition structure.
 
 Model family as in the BRPC paper: y_sim(x, theta) = sin(5 theta x) + 5x, theta in [0, 3],
-eta(x; phi) = a1 x cos(a2 x) + a3 x, noise sd 0.2, x ~ U[0, 1].
+eta(x; phi) = a1 x cos(a2 x) + a3 x, noise sd 0.2 (MRConfig.noise_sd, v4.4), x ~ U[0, 1].
 """
 from __future__ import annotations
 
@@ -96,6 +96,33 @@ class MRConfig:
     no_reuse: Optional[float] = field(default=None, repr=False)
     b0_lo: float = field(default=5.0, repr=False)
     b0_hi: float = field(default=9.5, repr=False)
+    # ---- v4.4 stream options (opt-in; with the defaults every stream and its particle stream number are bit for bit the
+    # earlier ones; workdoc section "v4.4 screen").  Not in repr; the options that change the stream go into
+    # Stream.sid_extra (_v44_key), as the v4.1 options.
+    #   partial_start = "uniform"   design "H" only: the start c of a partial window ~ U[0, 1 - width] instead of the
+    #                               quarter grid {0, 0.25, ..., 1 - width}; None or "grid": the grid (as before).
+    #   partial_width_range = [lo, hi]  design "H" only, 0 < lo <= hi <= 1: the width of every partial window ~
+    #                               U[lo, hi], then its start ~ U[0, 1 - width] (excludes partial_width and
+    #                               partial_start = "grid").
+    #   a1_lo, a1_hi              range of the amplitude a1 ~ U[a1_lo, a1_hi] in every regime sampler (sample_regimes,
+    #                               recurrence_plan, noreuse_plan, trend_plan, cycle_plan); equal values allowed (5, 5 =
+    #                               the fixed amplitude of the BRPC paper); one draw per regime whatever the range.
+    #   noise_sd                  sd of the data noise (default 0.2 = SIGMA); the noise draws z are the same at every
+    #                               noise_sd (y = f + noise_sd z), so streams at different noise are paired.
+    #   trend = "stairs" | "ramp" non-cyclic stream whose theta* never decreases (trend_plan): one a1 per stream,
+    #                               every segment a regime of its own (never a revisit); stairs: a2 constant in a segment,
+    #                               b0_lo + (b0_hi - b0_lo) k / (n_segments - 1) in segment k; ramp: a2 = b0_lo +
+    #                               (b0_hi - b0_lo) t / (T - 1) at global batch t (no jump at segment boundaries).
+    #   cycle = [P, R, G]         long / short-term recurrence (cycle_plan): G groups of P regimes (K = P G regimes from
+    #                               sample_regimes); a block plays one group's regimes in order R times, the blocks go
+    #                               through the groups in order, the super-cycle repeats until n_segments.
+    partial_start: Optional[str] = field(default=None, repr=False)
+    partial_width_range: Optional[tuple] = field(default=None, repr=False)
+    a1_lo: float = field(default=1.5, repr=False)
+    a1_hi: float = field(default=3.0, repr=False)
+    noise_sd: float = field(default=0.2, repr=False)
+    trend: Optional[str] = field(default=None, repr=False)
+    cycle: Optional[tuple] = field(default=None, repr=False)
 
 
 @dataclass
@@ -152,7 +179,7 @@ def sample_regimes(cfg: MRConfig, rng: np.random.Generator, stats: Optional[Dict
             raise RuntimeError(f"could not sample separated regimes (min_sep={cfg.min_sep}: {len(regs)} of {n_base} placed "
                                f"in {SAMPLE_TRIES} draws); lower min_sep")
         b0 = rng.uniform(cfg.b0_lo, cfg.b0_hi)
-        r = Regime(a1=rng.uniform(1.5, 3.0), b0=b0, b1=b0 + rng.uniform(-1.0, 1.0))
+        r = Regime(a1=rng.uniform(cfg.a1_lo, cfg.a1_hi), b0=b0, b1=b0 + rng.uniform(-1.0, 1.0))
         c = _mean_curve(r)
         if all(_l2(c, c2) >= cfg.min_sep for c2 in curves):
             regs.append(r)
@@ -205,7 +232,7 @@ def recurrence_plan(seed: int, cfg: MRConfig, n_seg: int):
     recurring segment takes a regime seen before, uniformly among those at mean-curve distance >= min_sep from the
     regime of the segment before it (any earlier regime other than that one if none is), so that consecutive segments
     differ as in the base design.  Every other segment opens a new regime, drawn from the base design's distribution
-    (a1 ~ U[1.5, 3], b0 ~ U[5, 9.5], b1 = b0 + U[-1, 1]) until its mean curve is at distance >= min_sep from the
+    (a1 ~ U[1.5, 3] = U[a1_lo, a1_hi] (v4.4), b0 ~ U[5, 9.5], b1 = b0 + U[-1, 1]) until its mean curve is at distance >= min_sep from the
     regime of the segment before it and >= NEW_SEP_FRAC * min_sep from every earlier regime.  The base rule (min_sep
     between all regimes) cannot be kept with up to 80 regimes: 38 mutually separated regimes (K = 40) could not be
     drawn in 200000 tries, and at 0.2 only about 50 of 80 in 300000; NEW_SEP_FRAC = 1/2 (0.125 with the default
@@ -232,7 +259,7 @@ def recurrence_plan(seed: int, cfg: MRConfig, n_seg: int):
             continue
         for _ in range(200000):
             b0 = rng.uniform(cfg.b0_lo, cfg.b0_hi)
-            r = Regime(a1=rng.uniform(1.5, 3.0), b0=b0, b1=b0 + rng.uniform(-1.0, 1.0))
+            r = Regime(a1=rng.uniform(cfg.a1_lo, cfg.a1_hi), b0=b0, b1=b0 + rng.uniform(-1.0, 1.0))
             c = _mean_curve(r)
             if (prev is None or _l2(c, curves[prev]) >= cfg.min_sep) and \
                     all(_l2(c, c2) >= NEW_SEP_FRAC * cfg.min_sep for c2 in curves):
@@ -269,7 +296,8 @@ def noreuse_plan(seed: int, cfg: MRConfig, n_seg: int, stats: Optional[Dict] = N
     the first 4 batches of segment 2 at window distance 0.059 from segment 0 at its best entrance; 5 of the 9 segment
     starts have a true window within 0.45).  The realised match rate must be measured (window_match).
 
-    Candidates come from the base design's distribution (a1 ~ U[1.5, 3], b0 ~ U[b0_lo, b0_hi], b1 = b0 + U[-1, 1]) on a
+    Candidates come from the base design's distribution (a1 ~ U[a1_lo, a1_hi] (v4.4; default 1.5, 3), b0 ~ U[b0_lo,
+    b0_hi], b1 = b0 + U[-1, 1]) on a
     random stream of its own (seed, 59), in blocks of NO_REUSE_BLOCK (per block the b0, the a1 and the b1 - b0 of all
     its candidates, in this order); the first candidate of the block that keeps the distance is taken (vectorised
     prefilter, then the exact distance) and the rest of the block is discarded.  At most NO_REUSE_TRIES candidates per
@@ -287,7 +315,7 @@ def noreuse_plan(seed: int, cfg: MRConfig, n_seg: int, stats: Optional[Dict] = N
         while new is None and used < NO_REUSE_TRIES:
             n = min(NO_REUSE_BLOCK, NO_REUSE_TRIES - used)
             b0 = rng.uniform(cfg.b0_lo, cfg.b0_hi, n)
-            a1 = rng.uniform(1.5, 3.0, n)
+            a1 = rng.uniform(cfg.a1_lo, cfg.a1_hi, n)
             b1 = b0 + rng.uniform(-1.0, 1.0, n)
             if curves:
                 C = np.array(curves)
@@ -342,6 +370,139 @@ def _v41_key(cfg: MRConfig) -> Optional[str]:
     return "v41:" + ";".join(parts) if parts else None
 
 
+# ---------------------------------------------------------------------------------------------------- v4.4 stream options
+TRENDS = ("stairs", "ramp")
+TREND_TAG = 61              # trend_plan: own random stream (seed, 61) for the stream's a1
+CYCLE_TAG = 67              # cycle_plan: own random stream (seed, 67) for the regimes
+
+
+def _f(v) -> float:
+    return float(v)
+
+
+def v44_check(cfg: MRConfig) -> None:
+    """Refuses invalid values and unsupported combinations of the v4.4 options (ValueError); the defaults pass."""
+    ps = cfg.partial_start
+    if ps not in (None, "grid", "uniform"):
+        raise ValueError(f"partial_start={ps!r}: 'grid' (default) or 'uniform'")
+    pr = cfg.partial_width_range
+    if pr is not None:
+        if not (isinstance(pr, (list, tuple)) and len(pr) == 2):
+            raise ValueError(f"partial_width_range={pr!r}: [lo, hi]")
+        lo, hi = _f(pr[0]), _f(pr[1])
+        if not (np.isfinite(lo) and np.isfinite(hi) and 0.0 < lo <= hi <= 1.0):
+            raise ValueError(f"partial_width_range={pr!r}: need 0 < lo <= hi <= 1")
+        if cfg.partial_width is not None:
+            raise ValueError("partial_width_range excludes partial_width")
+        if ps == "grid":
+            raise ValueError("partial_width_range draws the start uniformly; partial_start='grid' is not supported with it")
+    if (ps == "uniform" or pr is not None) and cfg.design != "H":
+        raise ValueError(f"partial_start / partial_width_range are options of design 'H' (design={cfg.design!r})")
+    a1lo, a1hi = _f(cfg.a1_lo), _f(cfg.a1_hi)
+    if not (np.isfinite(a1lo) and np.isfinite(a1hi) and a1lo <= a1hi):
+        raise ValueError(f"a1_lo={cfg.a1_lo}, a1_hi={cfg.a1_hi}: need finite a1_lo <= a1_hi")
+    ns = _f(cfg.noise_sd)
+    if not (np.isfinite(ns) and ns > 0.0):
+        raise ValueError(f"noise_sd={cfg.noise_sd!r}: a number > 0")
+    if cfg.trend is not None:
+        if cfg.trend not in TRENDS:
+            raise ValueError(f"trend={cfg.trend!r}: one of {', '.join(TRENDS)}")
+        for name in ("recur", "no_reuse", "cycle"):
+            if getattr(cfg, name) is not None:
+                raise ValueError(f"trend excludes {name}")
+        if cfg.drift:
+            raise ValueError("trend excludes drift (the trend is the drift)")
+    if cfg.cycle is not None:
+        c = cfg.cycle
+        if not (isinstance(c, (list, tuple)) and len(c) == 3
+                and all(isinstance(v, (int, np.integer)) and not isinstance(v, bool) and v >= 1 for v in c)):
+            raise ValueError(f"cycle={c!r}: [P, R, G], positive integers")
+        for name in ("recur", "no_reuse"):
+            if getattr(cfg, name) is not None:
+                raise ValueError(f"cycle excludes {name}")
+        P, R, G = (int(v) for v in c)
+        if P * G - cfg.n_confusable < cfg.n_confusable:
+            raise ValueError(f"cycle={list(c)}: K = P G = {P * G} regimes cannot hold n_confusable = {cfg.n_confusable} "
+                             f"partners (need P G >= 2 n_confusable; set n_confusable lower)")
+        if P == 1 and (R > 1 or G == 1):
+            raise ValueError(f"cycle={list(c)}: P = 1 repeats a regime in consecutive segments")
+
+
+def _v44_key(cfg: MRConfig) -> Optional[str]:
+    """Text of the v4.4 options whose values change the stream (part of Stream.sid_extra); None for the defaults."""
+    parts = []
+    if cfg.partial_start == "uniform":
+        parts.append("partial_start=uniform")
+    if cfg.partial_width_range is not None:
+        parts.append(f"pw_range={_f(cfg.partial_width_range[0])!r},{_f(cfg.partial_width_range[1])!r}")
+    if (_f(cfg.a1_lo), _f(cfg.a1_hi)) != (1.5, 3.0):
+        parts.append(f"a1={_f(cfg.a1_lo)!r},{_f(cfg.a1_hi)!r}")
+    if _f(cfg.noise_sd) != SIGMA:
+        parts.append(f"noise_sd={_f(cfg.noise_sd)!r}")
+    if cfg.trend is not None:
+        parts.append(f"trend={cfg.trend}")
+    if cfg.cycle is not None:
+        parts.append("cycle=" + ",".join(str(int(v)) for v in cfg.cycle))
+    return "v44:" + ";".join(parts) if parts else None
+
+
+def trend_plan(seed: int, cfg: MRConfig, n_seg: int, lens):
+    """Regimes, sequence and a2 of a trend stream (opt-in, MRConfig.trend): a1 ~ U[a1_lo, a1_hi] once per stream from a
+    random stream of its own (seed, 61); a3 = 5; segment k is regime k (never a revisit).  stairs: a2_k = b0_lo +
+    (b0_hi - b0_lo) k / (n_seg - 1), constant inside the segment (Regime b0 = b1 = a2_k); ramp: a2(t) = b0_lo +
+    (b0_hi - b0_lo) t / (T - 1) at global batch t, T = sum(lens); the Regime of segment k has b0 = a2(tau_k) and the
+    slope of the ramp (used for regime_dist only; the batches read a2(t) itself, so the phase mode does not change the
+    curves, only the design and noise draws, whose stream depends on it).  Returns (regimes, sequence, a2 function of
+    the global batch index or None for stairs)."""
+    rng = np.random.default_rng([seed, TREND_TAG])
+    a1 = float(rng.uniform(cfg.a1_lo, cfg.a1_hi))
+    lo, hi = float(cfg.b0_lo), float(cfg.b0_hi)
+    if cfg.trend == "stairs":
+        a2s = [lo + (hi - lo) * k / max(n_seg - 1, 1) for k in range(n_seg)]
+        return [Regime(a1=a1, b0=v, b1=v) for v in a2s], list(range(n_seg)), None
+    T = int(np.sum(lens))
+    slope = (hi - lo) / max(T - 1, 1)
+
+    def a2_of(t: int) -> float:
+        return lo + (hi - lo) * t / max(T - 1, 1)
+
+    taus = np.concatenate([[0], np.cumsum(lens)[:-1]]).astype(int)
+    regs = [Regime(a1=a1, b0=a2_of(int(t)), b1=a2_of(int(t)) + slope * (L_FULL - 1)) for t in taus]
+    return regs, list(range(n_seg)), a2_of
+
+
+def cycle_plan(seed: int, cfg: MRConfig, n_seg: int):
+    """Regimes, sequence and visit kinds of a stream with long / short-term recurrence (opt-in, MRConfig.cycle =
+    [P, R, G]).  K = P G regimes from sample_regimes (with K = P G, the other settings of cfg: min_sep, the confusable
+    partners, a1 / b0 ranges) on a random stream of its own (seed, 67); regime g P + p is member p of group g.  A block
+    plays group g's regimes in order R times (P R segments); the blocks go through g = 0..G-1; the super-cycle (G P R
+    segments) repeats until n_seg.  Visit kinds: "first" (regime not seen before), "short" (its previous visit is in the
+    same block), "long" (previous visit in an earlier block: the first return in a new super-cycle).  With [2, 2, 5] and
+    80 segments: 10 regimes, 4 super-cycles, first 10, short 40, long 30.  Returns (regimes, sequence, kinds, block
+    index of every segment)."""
+    import dataclasses
+    P, R, G = (int(v) for v in cfg.cycle)
+    regs = sample_regimes(dataclasses.replace(cfg, K=P * G), np.random.default_rng([seed, CYCLE_TAG]))
+    seq, blk = [], []
+    b = 0
+    while len(seq) < n_seg:
+        g = b % G
+        for _ in range(R):
+            for p in range(P):
+                seq.append(g * P + p)
+                blk.append(b)
+        b += 1
+    seq, blk = seq[:n_seg], blk[:n_seg]
+    last: Dict[int, int] = {}
+    kinds = []
+    for k, (r, bb) in enumerate(zip(seq, blk)):
+        kinds.append("first" if r not in last else ("short" if blk[last[r]] == bb else "long"))
+        last[r] = k
+    if any(a == c for a, c in zip(seq[:-1], seq[1:])):
+        raise ValueError(f"cycle={list(cfg.cycle)}: consecutive segments share a regime")
+    return regs, seq, kinds, blk
+
+
 def make_stream(seed: int, cfg: MRConfig) -> Stream:
     # structure (regimes, transitions, segment order, lengths) does not depend on phase mode/design
     if cfg.recur is not None and cfg.no_reuse is not None:
@@ -355,7 +516,12 @@ def make_stream(seed: int, cfg: MRConfig) -> Stream:
         raise ValueError(f"b0_lo={cfg.b0_lo}, b0_hi={cfg.b0_hi} with drift={cfg.drift}: the drift reflects a2 into "
                          f"[drift_lo, drift_hi] = [{cfg.drift_lo}, {cfg.drift_hi}], which belongs to the base range 5, 9.5; "
                          f"another b0 range with drift is not supported")
+    v44_check(cfg)                                          # v4.4 options: the defaults pass
     width, p_full, starts = _partial_design(cfg)          # design H: (0.5, 0.5, [0, 0.25, 0.5]) unless v4.1 options
+    pw_range = None if cfg.partial_width_range is None else (float(cfg.partial_width_range[0]),
+                                                             float(cfg.partial_width_range[1]))
+    u_start = cfg.partial_start == "uniform"
+    noise_sd = float(cfg.noise_sd)                          # 0.2 = SIGMA by default: y = f + 0.2 z as before
     info: Dict = {}
     rng_s = np.random.default_rng([seed, 11])
     regs = sample_regimes(cfg, rng_s, stats=info.setdefault("sample_regimes", {}))
@@ -386,6 +552,21 @@ def make_stream(seed: int, cfg: MRConfig) -> Stream:
         K = len(regs)
         structured = np.zeros(K, bool)
         successor = np.zeros(K, int)
+    a2_of, vkinds = None, None
+    if cfg.trend is not None:
+        # opt-in (v4.4): as with recur, the draws above are kept; regimes, order and a2 from the trend plan
+        regs, seq, a2_of = trend_plan(seed, cfg, cfg.n_segments, lens)
+        K = len(regs)
+        structured = np.zeros(K, bool)
+        successor = np.zeros(K, int)
+    if cfg.cycle is not None:
+        # opt-in (v4.4): the draws above are kept (segment lengths); regimes and order from the cycle plan
+        regs, seq, vkinds, blocks = cycle_plan(seed, cfg, cfg.n_segments)
+        K = len(regs)
+        structured = np.zeros(K, bool)
+        successor = np.zeros(K, int)
+        info["cycle"] = dict(P=int(cfg.cycle[0]), R=int(cfg.cycle[1]), G=int(cfg.cycle[2]), K=K,
+                             counts={v: int(vkinds.count(v)) for v in ("first", "short", "long")})
     rng_p = np.random.default_rng([seed, 23])
     s0s = [int(rng_p.integers(0, L_FULL - int(L) + 1)) for L in lens]
     if cfg.phase_mode == "reset":
@@ -403,11 +584,17 @@ def make_stream(seed: int, cfg: MRConfig) -> Stream:
         segments.append(dict(reg=reg, s0=s0, len=int(L), tau=t, pred_type=pred_type,
                              prev_reg=(seq[k - 1] if k > 0 else -1), revisit=reg in seen,
                              struct_hit=bool(k > 0 and structured[seq[k - 1]] and successor[seq[k - 1]] == reg)))
+        if vkinds is not None:                  # v4.4 cycle: first / short / long (only on cycle streams)
+            segments[-1]["visit_kind"] = vkinds[k]
+            segments[-1]["block"] = int(blocks[k])
         seen.add(reg)
         for j in range(int(L)):
             s = s0 + j
             phi = regs[reg].phi(s)
             key = (reg, s)
+            if a2_of is not None:               # v4.4 ramp: a2 of the global batch index
+                phi = (phi[0], a2_of(t), phi[2])
+                key = ("ramp", t)
             shift = 0.0
             if cfg.drift:
                 shift = drift_shift(cfg, regs[reg], float(signs[reg]), t)
@@ -423,6 +610,13 @@ def make_stream(seed: int, cfg: MRConfig) -> Stream:
                 N = int(rng_d.choice(list(cfg.batch_sizes_H)))
                 if rng_d.random() < p_full:
                     lo, hi = 0.0, 1.0
+                elif pw_range is not None:      # v4.4: width ~ U[lo, hi], start ~ U[0, 1 - width]
+                    wb = float(rng_d.uniform(pw_range[0], pw_range[1]))
+                    c = float(rng_d.uniform(0.0, 1.0 - wb))
+                    lo, hi = c, min(c + wb, 1.0)
+                elif u_start:                   # v4.4: start ~ U[0, 1 - width]
+                    c = float(rng_d.uniform(0.0, 1.0 - width))
+                    lo, hi = c, min(c + width, 1.0)
                 else:
                     if len(starts) > 1:
                         c = float(rng_d.choice(starts))
@@ -436,17 +630,27 @@ def make_stream(seed: int, cfg: MRConfig) -> Stream:
             x = lo + (hi - lo) * (np.arange(N) + rng_d.random(N)) / N
             rng_d.shuffle(x)
             f = truth(x, phi, th_cache[key], cfg.lam)
-            y = f + SIGMA * rng_d.standard_normal(N)
+            y = f + noise_sd * rng_d.standard_normal(N)
             batches.append(dict(x=x, y=y, f=f, seg=k, reg=reg, phase=s, phi=phi, th=th_cache[key],
                                 N=N, lo=lo, hi=hi, n_in_seg=j + 1))
             if cfg.drift:
                 batches[-1]["shift"] = shift
             t += 1
+    if cfg.trend is not None:                   # v4.4: theta* must never decrease (refused otherwise)
+        th_t = np.array([b["th"] for b in batches], float)
+        bad = np.flatnonzero(np.diff(th_t) < 0.0)
+        if len(bad):
+            raise ValueError(f"trend={cfg.trend}: theta* decreases at batch {int(bad[0]) + 1} (a1 = "
+                             f"{regs[0].a1:.4f}, a2 range [{cfg.b0_lo}, {cfg.b0_hi}]); restrict b0_lo / b0_hi")
+        info["trend"] = dict(kind=cfg.trend, a1=float(regs[0].a1), a2_lo=float(cfg.b0_lo), a2_hi=float(cfg.b0_hi),
+                             theta_min=float(th_t.min()), theta_max=float(th_t.max()), monotone=True)
     mc = [_mean_curve(r) for r in regs]
     D = np.array([[_l2(a, b) for b in mc] for a in mc])
     f_grid = np.array([truth(GRID, b["phi"], b["th"], cfg.lam) for b in batches])
+    k41, k44 = _v41_key(cfg), _v44_key(cfg)     # v4.4 options extend the v4.1 key; neither: None as before
+    sid_extra = k41 if k44 is None else (k44 if k41 is None else k41 + "|" + k44)
     return Stream(cfg=cfg, seed=seed, regimes=regs, structured=structured, successor=successor,
-                  segments=segments, batches=batches, regime_dist=D, f_grid=f_grid, sid_extra=_v41_key(cfg), info=info)
+                  segments=segments, batches=batches, regime_dist=D, f_grid=f_grid, sid_extra=sid_extra, info=info)
 
 
 def stream_summary(st: Stream) -> Dict:

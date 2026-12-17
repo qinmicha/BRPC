@@ -1,0 +1,9 @@
+# v4.4 screen jobs: <condition>__<variant>|<options>; run by figs/recall/logs/s02_v44_run.sh <batch>
+H_cyc__k4_floor|--design H --cfg cycle=[2,2,5] --kappa 4 --s2 floor
+H_cyc__covlen4_floor|--design H --cfg cycle=[2,2,5] --kappa cov-len:4 --s2 floor
+H_cycd2.5__k4_floor|--design H --cfg cycle=[2,2,5] drift=2.5 --kappa 4 --s2 floor
+H_cycd2.5__covlen4_floor|--design H --cfg cycle=[2,2,5] drift=2.5 --kappa cov-len:4 --s2 floor
+P_cyc__k4_floor|--design H --cfg partial_share=1.0 cycle=[2,2,5] --kappa 4 --s2 floor
+P_cyc__covlen4_floor|--design H --cfg partial_share=1.0 cycle=[2,2,5] --kappa cov-len:4 --s2 floor
+P_cycd2.5__k4_floor|--design H --cfg partial_share=1.0 cycle=[2,2,5] drift=2.5 --kappa 4 --s2 floor
+P_cycd2.5__covlen4_floor|--design H --cfg partial_share=1.0 cycle=[2,2,5] drift=2.5 --kappa cov-len:4 --s2 floor

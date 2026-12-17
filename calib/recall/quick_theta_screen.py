@@ -152,8 +152,27 @@ other run computes, prints and writes exactly what v4.2 did; workdoc section "v4
                   number of window weights that differ from the stored ones).
   version field "v4.3 screen" when a run uses a rule; config v43 / alpha_rule.
 
+Version "v4.4 screen" (opt-in; a run without the options below computes, prints and writes exactly what it did before;
+workdoc section "v4.4 screen"):
+  --kappa cov-len:K | cov-range:K | cov-range-adj:K   coverage by length, alpha_t = c_t ** K (1 for c_t >= 1):
+                  c_t = hi - lo of the batch's design window (cov-len), max(x) - min(x) of its inputs (cov-range),
+                  min(1, (max(x) - min(x)) N / (N - 1)) (cov-range-adj; N = 1: 0); passed to the fuser with every batch
+                  (kappa "given") on the stream number of every finite K; not oracles.  In design H with quarter-aligned
+                  windows cov-len:K = kappa K bit for bit.  Also --grid kappa=...
+  --s2 floor | nofloor | nofloor-df   the fuser's likelihood scale s_t^2 = max(sigma_eps^2, min SSE / N) (default) |
+                  max(min SSE / N, 1e-10) | max(min SSE / (N - 1), 1e-10) (theta_fuse_pf, s2_mode); also --grid s2=...
+  --sigma_eps X | true   the noise sd the method assumes: the fuser's sigma_eps and FPConfig.sigma of the mean-curve
+                  fit (true: the stream's noise_sd); default the tuned file; also --grid sigma_eps=...
+  --v44           query fields seg, lag, vkind, reg, matched, N_t, width_t, alpha_t, dtrue_top / _ret / _all / _same
+                  (true-curve window distances of the top retained, the nearest retained, the nearest candidate and the
+                  nearest candidate of the current regime), stream reports "v44" (s_t^2 / noise variance by batch size,
+                  guard count, sid_extra, trend / cycle facts) and "alpha"/"cov"; set by every v4.4 option.
+  MRConfig v4.4 options (--cfg): partial_start, partial_width_range, a1_lo / a1_hi, noise_sd, trend, cycle
+                  (multiregime.MRConfig).  The v4.3 rules are refused with --s2 other than floor, --sigma_eps or a v4.4
+                  stream option.  JSON version "v4.4 screen", config v44.
+
 Checks: python -m calib.recall.test_quick_theta_screen; python -m calib.recall.test_theta_gate_v42;
-python -m calib.recall.test_alpha_rules_v43
+python -m calib.recall.test_alpha_rules_v43; python -m calib.recall.test_screen_v44
 """
 from __future__ import annotations
 
@@ -172,10 +191,10 @@ import numpy as np
 from . import alpha_rules as AR
 from .driver import HeadSpec, ObsDist, pair_e, quarter_mask, select_q
 from .fingerprint import FPConfig, fingerprints, fingerprints_and_states
-from .multiregime import MRConfig, make_stream, projection_bias
+from .multiregime import GRID_H, MRConfig, _v44_key, make_stream, projection_bias
 from .oracle import response_rank, select_all, select_oracle, select_random
 from .predictive import wquantile
-from .theta_fuse_pf import TAG, ParticleThetaFuser, parse_kappa, quarters, stream_id
+from .theta_fuse_pf import S2_MODES, TAG, ParticleThetaFuser, parse_kappa, quarters, stream_id
 
 ROOT = Path(__file__).resolve().parents[2]
 TUNED = "figs/recall/s02/v4o/tuned_v4o.json"
@@ -205,6 +224,10 @@ V42_SOURCES = ("pop-fallback", "three-layer:0.1", "three-layer:0.3", "pop-only",
 REF42 = "pop-fallback"         # reference of the v4.2 differences (computed in every v4.2 run)
 VH_V0 = 0.01                   # three-layer-vh: default v0
 ORACLE_THR = 0.05              # alpha-oracle: default threshold of the partial-projection bias b_I
+# ---- v4.4 screen (opt-in)
+COV_MODES = ("cov-range-adj", "cov-range", "cov-len")     # coverage by length (prefix order: the longest name first)
+S2_Q = (0.05, 0.25, 0.5, 0.75, 0.95)                      # quantiles of s_t^2 / noise variance in the JSON
+S2_LOW = 0.25                                             # share of batches with s_t^2 / noise variance below this
 
 
 # ------------------------------------------------------------------------------------------------ settings and streams
@@ -335,6 +358,8 @@ def kappa_value(v):
         return None
     if isinstance(v, str) and v.strip().lower() in AR.RULES:          # v4.3 (opt-in)
         return ("alpha-rule", v.strip().lower())
+    if isinstance(v, str) and v.strip().lower().startswith("cov-"):   # v4.4 (opt-in): coverage by length
+        return cov_value(v)
     if isinstance(v, str) and v.strip().lower().startswith("alpha-oracle"):
         s = v.strip().lower()
         if s == "alpha-oracle":
@@ -351,8 +376,8 @@ def kappa_value(v):
     try:
         return parse_kappa(v)
     except ValueError:
-        raise SystemExit(f"kappa {v!r}: a number >= 0, inf, alpha-oracle[:threshold] or one of the v4.3 rules "
-                         f"{', '.join(AR.RULES)}") from None
+        raise SystemExit(f"kappa {v!r}: a number >= 0, inf, alpha-oracle[:threshold], cov-len:K, cov-range:K, "
+                         f"cov-range-adj:K or one of the v4.3 rules {', '.join(AR.RULES)}") from None
 
 
 def kappa_label(k) -> Optional[str]:
@@ -363,6 +388,8 @@ def kappa_label(k) -> Optional[str]:
     if isinstance(k, tuple):
         if k[0] == "alpha-rule":
             return k[1]
+        if k[0] == "cov":                   # v4.4
+            return f"{k[1]}:{num_label(k[2])}"
         return f"alpha-oracle:{num_label(k[1])}"
     return num_label(k)
 
@@ -375,6 +402,8 @@ def kappa_rule(k) -> Optional[str]:
 def kappa_oracle(k) -> bool:
     """True when the kappa_value reads the truth: the alpha-oracle and the v4.3 oracle rules."""
     if not isinstance(k, tuple):
+        return False
+    if k[0] == "cov":                       # v4.4: the design window or the observed inputs, never the truth
         return False
     return AR.RULES[k[1]]["oracle"] if k[0] == "alpha-rule" else True
 
@@ -393,6 +422,89 @@ def oracle_alphas(st, thr: float) -> np.ndarray:
     if len(pb["t"]):
         a[pb["t"]] = (pb["b_I"] < float(thr)).astype(float)
     return a
+
+
+# ------------------------------------------------------------------------------------------------ v4.4 (opt-in)
+def cov_value(v) -> tuple:
+    """v4.4: "cov-len:K", "cov-range:K", "cov-range-adj:K" -> ("cov", mode, K), K a number >= 0 or inf."""
+    s = str(v).strip().lower()
+    for mode in COV_MODES:
+        if s.startswith(mode + ":"):
+            try:
+                K = float(s[len(mode) + 1:])
+            except ValueError:
+                break
+            if math.isnan(K) or K < 0.0:
+                break
+            return ("cov", mode, K)
+    raise SystemExit(f"kappa {v!r}: cov-len:K, cov-range:K or cov-range-adj:K with K >= 0 or inf")
+
+
+def cov_c(b: dict, mode: str) -> float:
+    """v4.4: coverage c_t of a batch.  cov-len: hi - lo of its design window (known to the experimenter); cov-range:
+    max(x) - min(x) of its inputs; cov-range-adj: min(1, (max(x) - min(x)) N / (N - 1)) (one input per stratum of the
+    window: E[range] = width (1 - 1/N)), 0 for N = 1."""
+    if mode == "cov-len":
+        return float(b["hi"]) - float(b["lo"])
+    x = np.asarray(b["x"], float).reshape(-1)
+    r = float(x.max() - x.min())
+    if mode == "cov-range":
+        return r
+    N = len(x)
+    return 0.0 if N <= 1 else min(1.0, r * N / (N - 1))
+
+
+def cov_alpha(c: float, K: float) -> float:
+    """v4.4: alpha_t = c_t ** K, 1 for c_t >= 1 (any K; the arithmetic of theta_fuse_pf.coverage_alpha)."""
+    if c >= 1.0:
+        return 1.0
+    return float(c ** float(K))
+
+
+def cov_alphas(st, mode: str, K: float) -> np.ndarray:
+    """v4.4: alpha_t of every batch of the stream (coverage by length; not an oracle)."""
+    return np.array([cov_alpha(cov_c(b, mode), K) for b in st.batches], float)
+
+
+def kappa_cov(k) -> bool:
+    return isinstance(k, tuple) and k[0] == "cov"
+
+
+def _qs(v: np.ndarray, qs=S2_Q) -> dict:
+    v = np.asarray(v, float)
+    if not v.size:
+        return dict(n=0)
+    return dict(n=int(v.size), mean=float(v.mean()), **{f"q{int(round(100 * q)):02d}": float(np.quantile(v, q))
+                                                        for q in qs})
+
+
+def s2_report(pf: ParticleThetaFuser, st) -> dict:
+    """v4.4: s_t^2 / noise variance (noise_sd^2 of the stream) of every batch (the number the fuser stores; for a batch
+    stored as None, alpha_t = 0, the number it would store), by batch size N and over all: quantiles S2_Q, mean and the
+    share below S2_LOW; the fuser's mode, sigma_eps^2 / noise variance and the guard count."""
+    nv = float(st.cfg.noise_sd) ** 2
+    r = np.array([(pf.data[t][2] if pf.data[t] is not None else pf.batch_scale(b["x"], b["y"])) / nv
+                  for t, b in enumerate(st.batches)])
+    N = np.array([len(b["x"]) for b in st.batches])
+    out = dict(mode=pf.s2_mode, noise_var=nv, sigma_eps2_over_noise=float(pf.s2 / nv), guard_hits=int(pf.s2_guard_hits),
+               by_N={})
+    for n in sorted(set(N.tolist())) + ["all"]:
+        v = r if n == "all" else r[N == n]
+        out["by_N"][str(n)] = dict(_qs(v), below=float((v < S2_LOW).mean()) if v.size else None)
+    return out
+
+
+def cov_report(st, mode: str, K: float, al: np.ndarray) -> dict:
+    """v4.4: c_t and alpha_t of the batches on the full window [0, 1] and of the partial windows (cov-range gives full
+    batches with few points an alpha below 1)."""
+    c = np.array([cov_c(b, mode) for b in st.batches])
+    full = np.array([(float(b["lo"]), float(b["hi"])) == (0.0, 1.0) for b in st.batches])
+    out = dict(mode=mode, K=num_label(K))
+    for lab, m in (("full_window", full), ("partial_window", ~full)):
+        out[lab] = dict(n=int(m.sum()), alpha_mean=float(al[m].mean()) if m.any() else None,
+                        alpha_below1=float((al[m] < 1.0).mean()) if m.any() else None,
+                        c=_qs(c[m], (0.05, 0.5, 0.95)))
+    return out
 
 
 def layer_weights(kind: str, w: float, v0, matched: bool, w0: float, V: float = float("nan")) -> tuple:
@@ -426,16 +538,25 @@ def mix_layers(rec: tuple, pop: tuple, w_rec: float, w_pop: float) -> tuple:
             np.concatenate([(w_rec / s) * np.asarray(rec[1], float), (w_pop / s) * np.asarray(pop[1], float)]))
 
 
-def _fuser(seed: int, sid: int, S: dict, M: int, gate: bool, kappa=None) -> ParticleThetaFuser:
+def _fuser(seed: int, sid: int, S: dict, M: int, gate: bool, kappa=None, s2=None) -> ParticleThetaFuser:
     """The particle fuser with the seed of a full run's fuser of the same stream (tf_pseed 0).  kappa (v4.2): the
-    tempered gate (a number or inf) or the alpha-oracle (the fuser then takes alpha_t with every batch)."""
+    tempered gate (a number or inf) or the alpha-oracle (the fuser then takes alpha_t with every batch).  s2 (v4.4):
+    the likelihood scale mode (None = the fuser's default "floor"; the seed does not depend on it)."""
+    x44 = {} if s2 is None else dict(s2_mode=s2)
     if kappa is not None:
         return ParticleThetaFuser(S["sigma_eps"], q=S["q"], hazard=S["h"], gate=False, M=M,
                                   seed=(int(seed), TAG, 1, int(sid), int(round(S["q"] * 1e6)), int(round(S["h"] * 1e6)),
                                         int(M), 0),
-                                  kappa="given" if isinstance(kappa, tuple) else kappa)
+                                  kappa="given" if isinstance(kappa, tuple) else kappa, **x44)
     return ParticleThetaFuser(S["sigma_eps"], q=S["q"], hazard=S["h"], gate=gate, M=M,
-                              seed=(int(seed), TAG, 1, int(sid), int(round(S["q"] * 1e6)), int(round(S["h"] * 1e6)), int(M), 0))
+                              seed=(int(seed), TAG, 1, int(sid), int(round(S["q"] * 1e6)), int(round(S["h"] * 1e6)), int(M), 0),
+                              **x44)
+
+
+def fp_config(S: dict) -> FPConfig:
+    """The mean-curve settings: FPConfig() (sigma 0.2) unless --sigma_eps set the noise the method assumes (v4.4:
+    S["fp_sigma"])."""
+    return FPConfig() if "fp_sigma" not in S else FPConfig(sigma=float(S["fp_sigma"]))
 
 
 def _sid(st, gate: bool) -> int:
@@ -457,6 +578,8 @@ def given_alphas(st, kappa, pf=None) -> Optional[np.ndarray]:
     pf: the stream's fuser (its batch scale for alpha-bias-oracle-lin-s2 and alpha-opt-oracle)."""
     if not isinstance(kappa, tuple):
         return None
+    if kappa[0] == "cov":                   # v4.4 (opt-in): coverage by length, not an oracle
+        return cov_alphas(st, kappa[1], kappa[2])
     if kappa[0] != "alpha-rule":
         return oracle_alphas(st, kappa[1])
     info = AR.RULES[kappa[1]]
@@ -476,13 +599,13 @@ def _engine(rule: Optional[str], st, pf, S: dict, M: int, seed: int, sid: int, s
     return AR.AlphaEngine(rule, st, pf, S, M, seed, sid, W, MB, fp)
 
 
-def independent_history(seed: int, cfg: MRConfig, gate: bool, M: int, S: dict, kappa=None) -> SimpleNamespace:
+def independent_history(seed: int, cfg: MRConfig, gate: bool, M: int, S: dict, kappa=None, s2=None) -> SimpleNamespace:
     """The independent stream (seed + IND_OFFSET, same configuration) with every segment closed in its own fuser: its
     entrances (a + m - 1 <= segment end) and true theta (evaluation only).  kappa (v4.2): as for the current stream;
     a v4.3 engine rule computes the alphas of each segment from the stream's earlier segments, as in the current one."""
     st = make_stream(int(seed) + IND_OFFSET, cfg)
     sid = _sid(st, gate if kappa is None else kappa_gate(kappa))
-    pf = _fuser(int(seed) + IND_OFFSET, sid, S, M, gate, kappa)
+    pf = _fuser(int(seed) + IND_OFFSET, sid, S, M, gate, kappa, s2)
     eng = _engine(kappa_rule(kappa), st, pf, S, M, int(seed) + IND_OFFSET, sid)
     if eng is None:
         _add_batches(pf, st.batches, given_alphas(st, kappa, pf))
@@ -553,6 +676,17 @@ def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -
     rec = dict(visit=visit, n=n, t=int(t), tau=int(tau), n_cand=int(len(ents)), theta_star=float(c.th[t]),
                skipped=bool(all(c.pf.data[b] is None for b in range(tau, t + 1))),
                k_grid=int(g["k"]) if g is not None else 0, k_obs=(int(o["k"]) if o is not None else 0) if c.obs else -1)
+    if getattr(c, "v44", False):            # v4.4 (opt-in): position, lag, match and true-curve distances (evaluation)
+        nan = float("nan")
+        dtr = np.sqrt((((c.F[ia] - c.F[ic]) ** 2) @ GRID_H).reshape(len(ents), n).mean(1))
+        same = ereg == cur
+        bt = c.batches[t]
+        rec.update(seg=int(c.segk), lag=c.lag, vkind=c.vkind, reg=int(cur), matched=g is not None,
+                   N_t=int(len(bt["x"])), width_t=float(bt["hi"]) - float(bt["lo"]), alpha_t=float(c.pf.alpha_of(t)),
+                   dtrue_top=float(dtr[g["pos"][0]]) if g is not None else nan,
+                   dtrue_ret=float(dtr[g["pos"]].min()) if g is not None else nan,
+                   dtrue_all=float(dtr.min()), dtrue_same=float(dtr[same].min()) if same.any() else nan,
+                   n_same=int(same.sum()))
     est_loc, lo_loc, hi_loc = estimate(c.pf, [], [], flat_only=True)
     rec["est_local"] = est_loc
     rec["err_local"] = abs(est_loc - c.th[t])
@@ -644,41 +778,50 @@ def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -
 
 
 def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S: dict, priors: Sequence[str],
-                  stream=None, kappa=None, v42: bool = False) -> dict:
+                  stream=None, kappa=None, v42: bool = False, s2=None, v44: bool = False) -> dict:
     """Every query of one stream (stream: a prebuilt Stream instead of make_stream(seed, cfg), for checks).
     v4.2 (opt-in): kappa = the tempered gate (a number >= 0 or inf) or ("alpha-oracle", thr) (kappa_value); with kappa
     the gate argument is not used (the stream number is the gated job's for kappa = inf, else the ungated job's).  v42:
-    also the 90% intervals of every source (forced by kappa or a v4.2 source)."""
+    also the 90% intervals of every source (forced by kappa or a v4.2 source).  v4.4 (opt-in): s2 = the fuser's
+    likelihood scale mode (None: its default "floor"); v44: the extra fields of every query and the stream's s_t^2 /
+    coverage reports (the mean-curve noise of S["fp_sigma"] when --sigma_eps set it)."""
     t0 = time.perf_counter()
     st = make_stream(int(seed), cfg) if stream is None else stream
     v42 = bool(v42 or kappa is not None or any(is_v42_source(p) for p in priors))
     sid = _sid(st, gate if kappa is None else kappa_gate(kappa))
-    pf = _fuser(seed, sid, S, M, gate, kappa)
-    oa = given_alphas(st, kappa, pf)        # alpha-oracle and the v4.3 bias oracles: read the truth
+    pf = _fuser(seed, sid, S, M, gate, kappa, s2)
+    oa = given_alphas(st, kappa, pf)        # alpha-oracle and the v4.3 bias oracles: read the truth; v4.4 cov rules
     rule = kappa_rule(kappa)                # v4.3 (opt-in)
     use_eng = rule is not None and AR.RULES[rule]["kind"] != "bias"
     obs = any(p in OBS_PRIORS for p in priors)
     tr = SimpleNamespace()
     states = None
     if obs or use_eng:      # the same mean curves (identical numbers) and the states that evaluate them at any input
-        states = fingerprints_and_states(st.batches, FPConfig())
+        states = fingerprints_and_states(st.batches, fp_config(S))
         mu, fpo, W, MB = states
         if obs:
             tr.obsd = ObsDist(fpo, W, MB, st.batches)
     else:
-        mu = fingerprints(st.batches, FPConfig())
+        mu = fingerprints(st.batches, fp_config(S))
     spg = HeadSpec("screen", eps=S["eps"], beta=S["beta"], m=S["m"])         # grid rule (the method)
     c = SimpleNamespace(S=S, M=int(M), seed=int(seed), sid=int(sid), pf=pf, mu=mu, tr=tr,
                         spg=spg, spo=dataclasses.replace(spg, dist="obs"), obs=obs, priors=list(priors),
                         th=np.array([float(b["th"]) for b in st.batches]), reg=np.array([int(b["reg"]) for b in st.batches]),
                         means=[], ind=None, v42=v42, eng=None)
+    if v44:                 # v4.4 (opt-in): true curves and batches for the query fields
+        c.v44, c.F, c.batches, c.segk, c.lag, c.vkind = True, np.asarray(st.f_grid, float), st.batches, -1, None, None
     if use_eng:
         c.eng = _engine(rule, st, c.pf, S, M, seed, sid, states)
     if any(p.startswith("ind-") for p in priors):
-        c.ind = independent_history(seed, st.cfg, gate, M, S, kappa)
+        c.ind = independent_history(seed, st.cfg, gate, M, S, kappa, s2)
     eligible, steps, T = [], [], len(st.batches)
-    for seg in st.segments:
+    last_seen: Dict[int, int] = {}          # v4.4: regime -> index of its last segment
+    for k_seg, seg in enumerate(st.segments):
         tau, end = seg["tau"], seg["tau"] + seg["len"] - 1
+        if v44:
+            c.segk, c.vkind = k_seg, seg.get("visit_kind")
+            c.lag = (k_seg - last_seen[seg["reg"]]) if seg["reg"] in last_seen else None
+        last_seen[seg["reg"]] = k_seg
         if c.eng is None:
             _add_batches(c.pf, st.batches[tau:end + 1], oa)
         else:                  # v4.3: alpha of batch t from batches tau..t - 1, its inputs and the closed segments
@@ -708,6 +851,11 @@ def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S:
                 out["alpha"].update(c.eng.stats())
                 out["alpha_q"] = list(c.eng.qrec)
             out["alpha_t"] = al
+        if kappa_cov(kappa):       # v4.4: c_t and alpha_t on full and partial windows
+            out["alpha"]["cov"] = cov_report(st, kappa[1], kappa[2], al)
+    if v44:                        # v4.4: s_t^2 / noise variance by batch size, generator facts
+        out["v44"] = dict(s2=s2_report(c.pf, st), sid_extra=st.sid_extra,
+                          facts={k: v for k, v in st.info.items() if k in ("trend", "cycle")})
     return out
 
 
@@ -974,7 +1122,8 @@ def canon_sources(priors, S: dict, what: str = "--priors") -> List[str]:
     return out
 
 
-def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict, priors=None, kappa=None) -> dict:
+def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict, priors=None, kappa=None, s2=None,
+                sigma_eps=None, v44: bool = False) -> dict:
     """Checks the settings of one run and builds its streams, so that an invalid value stops before anything runs (with
     --grid: before the first run).  Sources: the listed ones and the references; by default every source except EXTRA,
     and the obs sources only when some batch of some stream misses a quarter of [0, 1] (with full coverage the
@@ -983,7 +1132,13 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
     replaces the gate, so gate must be auto),
     a v4.2 run when kappa is set or a v4.2 source is listed: pop-fallback joins the references and the default list
     holds the v4.2 sources too; every three-layer source of the run (listed, the reference, the default list) is
-    checked against the tuned w_flat (layer_check) before any stream is built."""
+    checked against the tuned w_flat (layer_check) before any stream is built.
+    v4.4 (opt-in): s2 (the fuser's likelihood scale: floor, nofloor, nofloor-df), sigma_eps (the noise the method
+    assumes: a number > 0 or "true" = the stream's noise_sd; fuser and mean-curve fit; default the tuned file), v44
+    (the query fields and reports); a v4.4 run when v44 is set or any v4.4 option is used (a cov-* kappa, s2 other than
+    floor, sigma_eps, an MRConfig v4.4 option).  The v4.3 rules are refused with s2 other than floor, sigma_eps or a
+    v4.4 stream option (their formulas and oracles assume the floor, the tuned sigma_eps, noise sd 0.2 and windows on
+    the quarter grid)."""
     seeds, phases = [int(s) for s in seeds], [str(p) for p in phases]
     if not seeds or not phases:
         raise SystemExit("at least one seed and one phase")
@@ -995,6 +1150,34 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
         raise SystemExit("set the phase with --phase (or --grid phase=...)")
     design = make_cfg(cfg_kw).design
     k = kappa_value(kappa)
+    # ---- v4.4 (opt-in)
+    from .multiregime import v44_check
+    cfg0 = make_cfg(cfg_kw)
+    try:
+        v44_check(cfg0)
+    except ValueError as e:
+        raise SystemExit(f"MRConfig {cfg_kw}: {e}")
+    gen44 = _v44_key(cfg0)
+    s2v = None if s2 is None else str(s2).strip().lower()
+    if s2v is not None and s2v not in S2_MODES:
+        raise SystemExit(f"s2 {s2!r}: one of {', '.join(S2_MODES)}")
+    S_run, sig_src = S, "tuned"
+    if sigma_eps is not None:
+        if str(sigma_eps).strip().lower() == "true":
+            sv, sig_src = float(cfg0.noise_sd), "true"
+        else:
+            try:
+                sv, sig_src = float(sigma_eps), "given"
+            except (TypeError, ValueError):
+                sv = float("nan")
+        if not (math.isfinite(sv) and sv > 0.0):
+            raise SystemExit(f"sigma_eps {sigma_eps!r}: a number > 0 or 'true' (the stream's noise_sd)")
+        S_run = dict(S, sigma_eps=sv, fp_sigma=sv)
+    if kappa_rule(k) is not None and (s2v not in (None, "floor") or sigma_eps is not None or gen44 is not None):
+        raise SystemExit(f"kappa {kappa_label(k)}: the v4.3 rules assume the floor s_t^2 >= sigma_eps^2, the tuned "
+                         f"sigma_eps, noise sd 0.2 and windows on the quarter grid; not combined with --s2 other than "
+                         f"floor, --sigma_eps or v4.4 stream options ({gen44})")
+    v44 = bool(v44) or kappa_cov(k) or s2v not in (None, "floor") or sigma_eps is not None or gen44 is not None
     if k is not None and not (gate is None or gate == "auto"):
         raise SystemExit(f"--kappa replaces --gate (kappa = 0: gate off, kappa = inf: gate on); leave --gate at auto "
                          f"(got gate={gate!r})")
@@ -1017,6 +1200,8 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
                 streams.append((seed, ph, make_stream(seed, make_cfg(dict(cfg_kw, phase_mode=ph)))))
             except (ValueError, RuntimeError) as e:
                 raise SystemExit(f"stream seed={seed} phase={ph} {cfg_kw}: {e}")
+    if s2v == "nofloor-df" and any(len(b["x"]) < 2 for _, _, st in streams for b in st.batches):
+        raise SystemExit("s2 nofloor-df: a batch of one point has no degree of freedom")
     n_b = sum(len(st.batches) for _, _, st in streams)
     n_part = int(sum(quarter_mask(b["x"]) != 15 for _, _, st in streams for b in st.batches))
     refs = REFS + ((REF42,) if v42 else ())
@@ -1028,6 +1213,8 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
                priors=pr, listed=bool(priors), n_batches=int(n_b), n_partial=n_part, streams=streams)
     if v42:
         out.update(v42=True, kappa=k)
+    if v44:              # v4.4: the run's settings (sigma_eps, fp_sigma), the fuser's s2 mode
+        out.update(v44=True, s2=s2v or "floor", S=S_run, sigma_eps_src=sig_src, noise_sd=float(cfg0.noise_sd))
     return out
 
 
@@ -1044,13 +1231,16 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
     """The screen of a planned run: a line per stream; returns everything (JSON-ready; tables: print_screen)."""
     g, M, horizon, pr, design = plan["gate"], plan["M"], plan["horizon"], plan["priors"], plan["design"]
     v42, k = bool(plan.get("v42")), plan.get("kappa")
+    v44 = bool(plan.get("v44"))              # v4.4 (opt-in): the run's own settings (sigma_eps) and the fuser's s2
+    S = plan.get("S", S)
     visits = VISITS42 if v42 else VISITS
     orc = kappa_oracle(k)                # the alpha-oracle and the v4.3 oracle rules read the truth
     if not quiet:
         print(f"sources: {', '.join(pr)}; {_obs_note(plan)}", flush=True)
     streams, pooled = [], {}
     for seed, ph, st in plan["streams"]:
-        r = screen_stream(seed, st.cfg, g, M, horizon, S, pr, stream=st, kappa=k, v42=v42)
+        r = screen_stream(seed, st.cfg, g, M, horizon, S, pr, stream=st, kappa=k, v42=v42,
+                          **(dict(s2=plan["s2"], v44=True) if v44 else {}))
         summ = {v: summarize_steps(r["steps"], pr, v, horizon, v42) for v, _ in visits}
         if not quiet:
             gx = f"gate={'on' if g else 'off'}" if k is None else f"kappa={kappa_label(k)}" + (
@@ -1059,12 +1249,15 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
                                        f"{r['alpha']['mean_partial']:.3f}, alpha 0 {r['alpha']['zero_partial']:.3f}")
             if kappa_rule(k) is not None:
                 ax += alpha_line(r["alpha"])
+            if v44:
+                ax += v44_line(r)
             print(f"seed={seed} phase={ph} design={design} {gx} M={M}: T={r['T']}, "
                   f"{r['n_segments']} segments, revisit queries {summ['rev']['n_steps']} (grid match "
                   f"{_f(summ['rev']['match_grid'], 0, 3)}), first-visit queries {summ['first']['n_steps']} (grid match "
                   f"{_f(summ['first']['match_grid'], 0, 3)}){ax}, {r['seconds']:.1f} s", flush=True)
         streams.append(dict(seed=int(seed), phase=ph, sid=r["sid"], T=r["T"], seconds=r["seconds"], summary=summ,
                             **(dict(alpha=r["alpha"]) if "alpha" in r else {}),
+                            **(dict(v44=r["v44"]) if "v44" in r else {}),
                             **(dict(steps=r["steps"]) if keep_steps else {})))
         pooled.setdefault(seed, []).extend(r["steps"])       # a seed's queries: its streams (phases) pooled
     seeds_out = {str(s): {v: summarize_steps(pooled[s], pr, v, horizon, v42) for v, _ in visits} for s in plan["seeds"]}
@@ -1077,7 +1270,29 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
         config.update(v42=True, kappa=kappa_label(k), oracle_gate=orc)
         if kappa_rule(k) is not None:        # v4.3 (opt-in)
             config.update(v43=True, alpha_rule=kappa_rule(k))
+    if v44:       # v4.4 (opt-in)
+        config.update(v44=dict(s2=plan["s2"], sigma_eps=float(S["sigma_eps"]), sigma_eps_src=plan["sigma_eps_src"],
+                               fp_sigma=float(fp_config(S).sigma), noise_sd=plan["noise_sd"],
+                               kappa_kind=("none" if k is None else "cov" if kappa_cov(k) else "rule"
+                                           if kappa_rule(k) is not None else "oracle" if isinstance(k, tuple)
+                                           else "quarters")))
     return dict(config=config, settings=S, streams=streams, seeds=seeds_out, aggregate=agg)
+
+
+def v44_line(r: dict) -> str:
+    """v4.4: the s_t^2 / noise variance of a stream for its line (median over all batches and at the smallest batch
+    size, share below S2_LOW, guard count) and, for a cov-* kappa, alpha on the full and partial windows."""
+    s = r["v44"]["s2"]
+    ns = [n for n in s["by_N"] if n != "all"]
+    a, lo = s["by_N"]["all"], s["by_N"][ns[0]] if ns else {}
+    out = (f"; s2 {s['mode']}: s2/noise var q50 {_f(a.get('q50'), 0, 3)} (N={ns[0] if ns else '-'}: "
+           f"{_f(lo.get('q50'), 0, 3)}), below {S2_LOW:g} {_f(a.get('below'), 0, 3)}, guard {s['guard_hits']}")
+    cv = (r.get("alpha") or {}).get("cov")
+    if cv:
+        fw, pw = cv["full_window"], cv["partial_window"]
+        out += (f"; {cv['mode']}: alpha full windows {_f(fw['alpha_mean'], 0, 3)} (below 1 at "
+                f"{_f(fw['alpha_below1'], 0, 3)}), partial {_f(pw['alpha_mean'], 0, 3)}")
+    return out
 
 
 def alpha_line(A: dict) -> str:
@@ -1115,6 +1330,8 @@ def print_screen(res: dict, by_n: bool = False, per_seed: bool = False, file=Non
     ox = " (ORACLE alphas: every source reads the truth through the fuser's weights)" if c.get("v43") else \
         " (ORACLE gate: every source reads the truth)"
     kx = f"; kappa = {c['kappa']}" + (ox if orc else "") if c.get("kappa") is not None else ""
+    if c.get("v44"):              # v4.4: the fuser's s2 and the sigma_eps it assumes
+        kx += f"; s2 = {c['v44']['s2']}, sigma_eps = {c['v44']['sigma_eps']:g} ({c['v44']['sigma_eps_src']})"
     oa = (ORACLE_HDR43 if c.get("v43") else True) if orc else False      # v4.3: the oracle rules' header text
     if per_seed and len(seeds) > 1:
         for s in seeds:
@@ -1131,9 +1348,10 @@ def print_screen(res: dict, by_n: bool = False, per_seed: bool = False, file=Non
 
 
 def run_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict, priors, quiet=False, keep_steps=False,
-               by_n=False, per_seed=False, kappa=None) -> dict:
+               by_n=False, per_seed=False, kappa=None, s2=None, sigma_eps=None, v44=False) -> dict:
     """plan_screen + run_plan (+ print_screen unless quiet)."""
-    res = run_plan(plan_screen(seeds, phases, cfg_kw, gate, M, horizon, S, priors, kappa), S, quiet, keep_steps)
+    res = run_plan(plan_screen(seeds, phases, cfg_kw, gate, M, horizon, S, priors, kappa, s2, sigma_eps, v44), S, quiet,
+                   keep_steps)
     if not quiet:
         print_screen(res, by_n, per_seed)
     return res
@@ -1154,7 +1372,7 @@ def _clean(x):
     return x
 
 
-TOOL_KEYS = ("particles", "gate", "horizon", "phase", "kappa")       # kappa: v4.2
+TOOL_KEYS = ("particles", "gate", "horizon", "phase", "kappa", "s2", "sigma_eps")    # kappa: v4.2; s2, sigma_eps: v4.4
 
 
 def split_top(s: str) -> List[str]:
@@ -1203,6 +1421,10 @@ def parse_grid(spec: str) -> tuple:
         rep = list(dict.fromkeys(v for v in vals if vals.count(v) > 1))
         if rep:
             raise SystemExit(f"--grid kappa: {rep} given more than once (the same run again)")
+    if key == "s2":           # v4.4
+        bad = [v for v in vals if str(v).strip().lower() not in S2_MODES]
+        if bad or len(set(vals)) != len(vals):
+            raise SystemExit(f"--grid s2: distinct values among {', '.join(S2_MODES)} (got {vals})")
     return key, vals
 
 
@@ -1260,8 +1482,10 @@ def write_json(path: str, argv, res: dict) -> None:
     runs = res["grid"]["runs"] if "grid" in res else [res]
     v42 = any(r["config"].get("v42") for r in runs)      # a run without v4.2 options writes exactly the v4.1 file
     v43 = any(r["config"].get("v43") for r in runs)      # v4.3 rules (opt-in); without them the v4.2 file exactly
+    v44 = any(r["config"].get("v44") for r in runs)      # v4.4 (opt-in); without it the earlier file exactly
     out = dict(tool="calib.recall.quick_theta_screen",
-               version="v4.3 screen" if v43 else "v4.2 screen" if v42 else "v4.1 fast screen", argv=list(argv), **res)
+               version="v4.4 screen" if v44 else "v4.3 screen" if v43 else "v4.2 screen" if v42 else "v4.1 fast screen",
+               argv=list(argv), **res)
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(_clean(out), indent=1), encoding="utf-8")
     print(f"\nwrote {path}", flush=True)
@@ -1287,6 +1511,15 @@ def main(argv=None) -> int:
                          "replaces --gate) or alpha-oracle[:threshold] (ORACLE); v4.3: a rule of alpha_t from the "
                          f"partial-projection bias: {', '.join(AR.RULES)} (formulas: calib/recall/alpha_rules.py; the "
                          "*oracle* ones read the truth); default: --gate as in v4.1")
+    ap.add_argument("--s2", default=None, choices=S2_MODES,
+                    help="v4.4 likelihood scale of the fuser: floor = max(sigma_eps^2, min SSE/N) (default, as before), "
+                         "nofloor = min SSE/N, nofloor-df = min SSE/(N-1)")
+    ap.add_argument("--sigma_eps", default=None, metavar="X",
+                    help="v4.4 noise sd the method assumes (fuser floor and mean-curve fit): a number > 0 or 'true' "
+                         "(the stream's noise_sd); default: the tuned file (0.2)")
+    ap.add_argument("--v44", action="store_true",
+                    help="v4.4 query fields (segment, lag, visit kind, match, true-curve distances) and s_t^2 report "
+                         "(set by every v4.4 option)")
     ap.add_argument("--tuned", default=TUNED)
     ap.add_argument("--alt", default="e0.45", help="search settings: the entry of tuned['alt'] with this name")
     ap.add_argument("--json", default=None, help="write everything to this file (before the tables are printed)")
@@ -1326,10 +1559,11 @@ def main(argv=None) -> int:
     make_cfg(cfg_kw)                                        # refuses unknown fields before anything runs
     print(f"quick theta screen: {S['tuned']} ({S['alt']}: eps={S['eps']}, beta={S['beta']}, m={S['m']}; q={S['q']}, "
           f"h={S['h']}, w_flat={S['wflat']}), seeds {a.seeds}, phases {a.phase}, MRConfig {cfg_kw or 'defaults'}"
-          + (f", kappa {a.kappa}" if a.kappa is not None else ""), flush=True)
+          + (f", kappa {a.kappa}" if a.kappa is not None else "") + (f", s2 {a.s2}" if a.s2 is not None else "")
+          + (f", sigma_eps {a.sigma_eps}" if a.sigma_eps is not None else ""), flush=True)
     if a.grid is None:
-        res = run_plan(plan_screen(a.seeds, a.phase, cfg_kw, a.gate, a.particles, a.horizon, S, priors, a.kappa), S,
-                       keep_steps=a.steps)
+        res = run_plan(plan_screen(a.seeds, a.phase, cfg_kw, a.gate, a.particles, a.horizon, S, priors, a.kappa,
+                                   a.s2, a.sigma_eps, a.v44), S, keep_steps=a.steps)
         if a.json:
             write_json(a.json, argv, res)
         print_screen(res, a.by_n, a.per_seed)
@@ -1338,7 +1572,7 @@ def main(argv=None) -> int:
     plans = []                                              # every value checked, every stream built, before any run
     for v in vals:
         kw = dict(seeds=a.seeds, phases=a.phase, cfg_kw=dict(cfg_kw), gate=a.gate, M=a.particles, horizon=a.horizon,
-                  kappa=a.kappa)
+                  kappa=a.kappa, s2=a.s2, sigma_eps=a.sigma_eps, v44=a.v44)
         if key == "particles":
             kw["M"] = v
         elif key == "gate":
@@ -1347,6 +1581,8 @@ def main(argv=None) -> int:
             kw["horizon"] = v
         elif key == "kappa":
             kw["kappa"] = v
+        elif key in ("s2", "sigma_eps"):        # v4.4
+            kw[key] = v
         elif key == "phase":
             if not isinstance(v, str):
                 ap.error(f"--grid phase: {v!r} is not a phase mode")

@@ -6371,3 +6371,194 @@ results on seeds 1000-1002, which are also among the validation seeds (1000-1009
 tuned; no held-out seeds were run. Three seeds: 2 degrees of freedom in every t interval, none corrected for
 multiplicity. The segment-by-segment numbers of item 9 are of seed 1000 only. The pinned digests depend on the
 numpy / scipy versions.
+
+### v4.4 screen (2026-12-17): coverage by length, likelihood scale without the floor, generator options, launcher
+
+Opt-in extension of the fast screen (sections "v4.1 fast screen" to "v4.3 screen") for the plan of 2026-12-17: (1)
+weight a batch by the length of its input window instead of quarters reached / 4, and the fuser's likelihood scale
+s_t^2 without the floor sigma_eps^2, next to the floor; (2) noise levels, non-cyclic streams (theta* always increasing;
+no similar regime), long / short-term recurrence. Screen only: no head, profile or full run reads any of it; the driver
+never passes the new fuser argument. Code: `calib/recall/quick_theta_screen.py` (--kappa cov-*, --s2, --sigma_eps,
+--v44, query fields, reports), `calib/recall/theta_fuse_pf.py` (`ParticleThetaFuser(s2_mode)`, `batch_scale`),
+`calib/recall/multiregime.py` (MRConfig v4.4 fields, `v44_check`, `_v44_key`, `trend_plan`, `cycle_plan`),
+`calib/recall/summarize_v44.py` (new), `calib/recall/test_screen_v44.py` (new), launcher
+`figs/recall/logs/s02_v44_run.sh` with job files `figs/recall/logs/s02_v44_<batch>.jobs`.
+
+**Unchanged by default.** With none of the new options every stream, every random number and every printed table and
+JSON is what it was: checked against the code of commit 77df4d3 (HEAD extracted to a scratch folder) on twelve command
+lines (default, --gate off, kappa 4, --grid kappa=0,4,inf, a v4.3 rule, the alpha-oracle, design S, partial share /
+width, no_reuse, drift with ind-all, recur with --grid lam, the wide b0 range): JSON and stdout identical; the stored
+v4.3 output figs/recall/s02/v4.3/heldout10/H.json (seed 1010, kappa 4 and alpha-pop-exact-rob, both phases) is
+reproduced exactly; the pinned digests of test_theta_gate_v42 and test_alpha_rules_v43 pass. MRConfig's v4.4 fields
+are not in repr; the ones that change a stream go into `Stream.sid_extra` ("v44:..." after the v4.1 key, joined by
+"|"), so the particle stream number (theta_fuse_pf.stream_id) is the old one exactly when no v4.4 option changes the
+stream.
+
+**A. Coverage by length** (`--kappa`, also `--grid kappa=...`; labels written exactly as for the numeric kappa):
+
+    cov-len:K        c_t = hi - lo of the batch's design window [lo, hi] (known to the experimenter; not the truth)
+    cov-range:K      c_t = max(x) - min(x) of the observed inputs
+    cov-range-adj:K  c_t = min(1, (max(x) - min(x)) N / (N - 1)); N = 1: c_t = 0
+    alpha_t = c_t ** K, alpha_t = 1 for c_t >= 1 (any K, the arithmetic of coverage_alpha)
+
+The inputs of a batch are stratified, one per stratum of its window: x_i = lo + (hi - lo)(i + u_i) / N, so
+E[max - min] = (hi - lo)(1 - 1/N), which -adj corrects. cov-range gives a full batch with few points a weight below 1
+(N = 6 on [0, 1]: c_t is about 0.83, alpha_t about 0.48 at K = 4). cov-range-adj corrects the mean of max - min, but
+its cap min(1, .) cuts the batches above 1 and keeps those below, so it too gives full batches weights below 1 (batch1
+H: about half of the full batches, mean alpha_t on full windows about 0.94 at K = 4). The alphas go to the fuser with
+every batch (`ParticleThetaFuser(kappa="given")`, as the alpha-oracle) on the stream number of every
+finite K (the ungated job's), so a cov-* run shares the random numbers of kappa = 4. None of them reads the truth
+(`kappa_oracle` false). In design H with the quarter-aligned windows (partial windows [0, 0.5], [0.25, 0.75],
+[0.5, 1], inputs reaching exactly two quarters) cov-len:K equals kappa = K bit for bit (tested for K = 4 and 0); with
+partial_start uniform or partial_width_range a window of width 0.5 can reach three quarters, where the two differ.
+Report (JSON stream "alpha"/"cov", stream line): c_t quantiles and mean alpha_t on full windows (share below 1) and on
+partial windows.
+
+**B. Likelihood scale** (`--s2 {floor, nofloor, nofloor-df}`, default floor = as before; also `--grid s2=...`):
+
+    floor       s_t^2 = max(sigma_eps^2, min_theta SSE_t(theta) / N_t)
+    nofloor     s_t^2 = max(min_theta SSE_t(theta) / N_t, 1e-10)
+    nofloor-df  s_t^2 = max(min_theta SSE_t(theta) / (N_t - 1), 1e-10)     (a batch of one point is refused)
+
+min over the fuser's 1201-point grid on [0, 3]. 1e-10 (`theta_fuse_pf.S2_GUARD`) is only a guard against division
+by zero; `s2_guard_hits` counts the batches where it binds (JSON "v44"/"s2"/"guard_hits"). The fuser argument
+`s2_mode` defaults to "floor", which keeps the old arithmetic line for line. Without the floor min SSE / N is biased low
+(a minimum over theta of N squared residuals), so a batch of N = 6 can get a scale below the noise variance and an
+over-sharp likelihood; with the discrepancy of these streams s_t^2 is mostly several times the noise variance. Report
+per stream (JSON "v44"/"s2"): s_t^2 / noise_sd^2 by batch size N and over all batches (mean, quantiles 5/25/50/75/95%,
+share below 0.25), sigma_eps^2 / noise_sd^2, the mode and the guard count; for a batch stored as None (alpha_t = 0) the
+number it would store. The v4.3 rules (alpha_rules) assume the floor (their J and alpha-opt use s_t^2 >= sigma_eps^2),
+the tuned sigma_eps, noise sd 0.2 (bias oracles: SIGMA) and windows on the quarter grid: the screen refuses them with
+--s2 other than floor, with --sigma_eps and with any v4.4 stream option.
+
+**C. Generator options** (MRConfig fields, repr=False, validated by `multiregime.v44_check`; through `--cfg` or `--grid`):
+
+- `partial_start = "uniform"` (design H): the start of a partial window ~ U[0, 1 - width] instead of the quarter grid
+  {0, 0.25, ..., 1 - width}; None or "grid" = the grid. One uniform draw from the design stream instead of the choice.
+- `partial_width_range = [lo, hi]` (design H, 0 < lo <= hi <= 1): width ~ U[lo, hi], then start ~ U[0, 1 - width];
+  excludes partial_width and partial_start = "grid". Window ends are clipped at 1 against rounding.
+- `a1_lo, a1_hi` (default 1.5, 3.0; equal values allowed: 5, 5 = the fixed amplitude of the BRPC paper): a1 ~ U[a1_lo,
+  a1_hi] in sample_regimes, recurrence_plan, noreuse_plan, trend_plan and cycle_plan (one draw per regime whatever the
+  range, so the other draws keep their place). With the defaults the draw is the old rng.uniform(1.5, 3.0).
+- `noise_sd` (default 0.2 = SIGMA): y = f + noise_sd z; inputs, curves and the noise draws z are those of the default
+  stream, so streams at different noise levels are paired (the stream number differs: noise_sd is in sid_extra).
+  Places that assume 0.2: the bias oracles of alpha_rules (SIGMA; refused, B), FPConfig.sigma (the mean-curve fit) and
+  the tuned sigma_eps (both set by --sigma_eps, D).
+- `trend = "stairs" | "ramp"`: a non-cyclic stream whose theta* never decreases. One a1 ~ U[a1_lo, a1_hi] per stream
+  (own random stream (seed, 61)), a3 = 5, segment k = regime k (never a revisit; every query is a first visit).
+  stairs: a2_k = b0_lo + (b0_hi - b0_lo) k / (n_segments - 1), constant inside segment k; ramp: a2(t) = b0_lo +
+  (b0_hi - b0_lo) t / (T - 1) at global batch t (no jump at segment boundaries; the batches read a2(t) directly, so the
+  phase mode changes only the design and noise draws). Segment lengths are those of the default stream. make_stream
+  refuses the stream if theta*_t decreases anywhere (none of the a1 in [1.5, 3] or a1 = 5 on [5, 9.5] or [3.5, 11.5]
+  did: theta* rises from about 1.39 to 2.34 on [5, 9.5], 1.13 to 2.71 on [3.5, 11.5]); Stream.info["trend"] holds a1
+  and the realised theta* range. Excludes drift, recur, no_reuse and cycle.
+- `cycle = [P, R, G]`: G groups of P regimes, K = P G regimes from sample_regimes (with K = P G and the other settings:
+  min_sep, confusable partners, a1 / b0 ranges) on a stream of its own (seed, 67); a block plays group g's regimes in
+  order R times; the blocks go through the groups in order; the super-cycle (G P R segments) repeats until n_segments.
+  The base draws (regimes, transition structure, segment lengths) are taken as before and the regimes and order
+  replaced, so segment lengths and design draws are those of the default stream. Visit kinds (segment field
+  visit_kind, block in block): first, short (previous visit in the same block), long (previous visit in an earlier
+  block: the first return in a new super-cycle). [2, 2, 5] with 80 segments: 10 regimes, 4 super-cycles, first 10,
+  short 40 (lag 2 segments), long 30 (lag 18). Works with drift (the confusable partners of group G - 1 move with their
+  base regime). Refused: P G < 2 n_confusable, P = 1 with R > 1 or G = 1 (a regime in consecutive segments), recur,
+  no_reuse.
+- `no_reuse` (v4.1) covers "no similar regime"; it uses the a1 range. Its feasible n_segments at d = 0.45 (v4.1: 10
+  with the base b0 range, 18 with b0 in [3.5, 11.5]) also holds for seeds 1020-1022 (smoke test). no_reuse separates
+  the phase-averaged curves of the regimes, not the aligned windows the method compares: a similar aligned window
+  (dtrue_all <= 0.45) still exists for a third to over half of the segment starts (smoke, seed 1020: 48% of the
+  queries with 10 segments, 53% with 18 and the wide b0 range). In the trend streams nearly every query has one (the
+  previous segment; smoke: all). The summary splits these conditions by it (E: sim / nosim).
+
+**D. Noise the method assumes** (`--sigma_eps X`, X > 0 or "true" = the stream's noise_sd; also `--grid sigma_eps=`):
+sets the fuser's sigma_eps (the floor of B) and FPConfig.sigma of the mean-curve fit; default the tuned file (0.2).
+JSON settings sigma_eps and fp_sigma; config v44 sigma_eps_src = tuned | given | true. --sigma_eps 0.2 gives the
+numbers of the default exactly (tested). eps, beta, q, h and w_flat stay at their values tuned at noise 0.2 also with
+--sigma_eps true (only the fuser's sigma_eps and the mean-curve sigma follow the noise): a run told the true noise is
+not a run retuned for it.
+
+**Query fields and JSON** (`--v44`, set by every v4.4 option): every query record adds seg (segment index), lag
+(segments since the last visit of its regime; null at a first visit), vkind (cycle streams: first / short / long),
+reg, matched (the grid rule retains an entrance, = k_grid > 0), N_t and width_t (batch t), alpha_t (the fuser's
+weight of batch t), and true-curve window distances on the recall grid, D(a) = sqrt(mean_{r < n} sum_g h_g
+(f_{a+r}(g) - f_{tau+r}(g))^2) (the arithmetic of multiregime.window_match): dtrue_top (the rule's top retained
+entrance), dtrue_ret (minimum over the retained ones), dtrue_all (over every candidate), dtrue_same (over the
+candidates of the current true regime), n_same; with the estimates and errors of every source as before (--steps).
+Stream entries add "v44" (s2 report, sid_extra, Stream.info trend / cycle facts); config adds v44 (s2, sigma_eps,
+sigma_eps_src, fp_sigma, noise_sd, kappa_kind); JSON version "v4.4 screen"; table titles add "s2 = ..., sigma_eps =
+...". `--s2 floor` alone (without another v4.4 option) changes nothing.
+
+**E. Summary** `python -m calib.recall.summarize_v44 --dir <folder> [<folder> ...] [--seeds ...] [--ref 4/floor
+cov-len:4/floor] [--allow_missing] [--compare A:B ...] [--jobs FILE ...] [--out DIR]` -> DIR/tables.md, DIR/summary.csv
+and DIR/seeds.csv (per-seed MAE and match rate of every condition, variant, source and split; DIR default <first
+folder>/summary). Condition = file-name prefix before "__"; variant = "<kappa>/<s2>". Per condition and variant:
+- MAE of distance, all and flat (= local) per seed first (both phases pooled), then the mean over seeds and the 95% t
+  interval of the per-seed MAEs: a between-seed interval, not paired (it carries the seed-to-seed spread of the level).
+- Differences are paired: per seed first, then the mean, the t interval of the per-seed differences and the two-sided
+  one-sample t-test p: distance - flat and all - flat; every variant - the reference (the first of --ref the condition
+  has) for each source on the same seeds.
+- Splits: all, first visits, revisits, short- and long-lag revisits, n = 1, 2, 3. Conditions without any revisit query
+  (no_reuse, trend) add sim (a truly similar aligned window exists: dtrue_all <= 0.45) and nosim (dtrue_all > 0.45),
+  each with count, match rate, MAE of distance / all / flat and the differences. Cycle conditions add short_late /
+  long_late (short- / long-lag revisits in the super-cycles after the first, seg >= G P R: the short-lag visits of the
+  first super-cycle have little history) and a table short - long (per seed MAE short - MAE long, paired by seed) on
+  all super-cycles and after the first.
+- Match rate; matches at first visits (false matches; in streams without recurrence every query): share matched, error
+  of distance and of local on those queries, their difference, dtrue_top; s_t^2 / noise variance by batch size (pooled
+  share below 0.25, mean of the stream medians, guard hits) and the alpha of the cov-* rules on full and partial
+  windows, both on the streams of the expected seeds.
+- Holm within a family over the variants: (condition, split) for distance - flat and for all - flat; (condition,
+  source, split) for variant - reference; (condition, source, restriction) for short - long; (A:B, source, split) for
+  --compare. A test whose per-seed values are all exactly 0 leaves its family ("zero"); tests with bit-identical
+  per-query inputs (the error vectors that enter them, on the same seeds) count once: the first in the order reference,
+  then file order, stays, the others carry its adjusted p as "identical to X" (batch1 H and P: cov-len:4 = kappa 4 at
+  every s2). Every table states its family sizes m; summary.csv has p_holm, holm_m and holm_note. Each condition also
+  lists the variants whose per-query results are bit-identical in every source.
+- --compare A:B: paired differences A - B per variant both have, every source and split (e.g.
+  H_n0.1_sigtrue:H_n0.1_sig0.2: the method told the true noise against 0.2). Both sides must be the same streams: for
+  every variant and seed both have, the queries (phase, t, n, theta*) agree exactly, else the summary stops; stream
+  options that differ with equal queries (e.g. another noise level: same theta path and noise draws, other
+  observations) are named in the table.
+- Seeds and jobs: expected seeds --seeds (default: all found). A (condition, variant) without one of them, or a job x
+  seed of the jobs file without its JSON (each folder's jobs.txt, the launcher's copy, or --jobs FILE ... against all
+  folders; the launcher logs ALLDONE whatever the return codes, so the summary checks the files; a .json.part is a run
+  in progress), stops the summary unless --allow_missing: then tables.md and stdout name the missing ones, comparisons
+  use the seeds both sides have, and every cell with fewer seeds than expected says how many entered ("(2/3 seeds)").
+- Numbers to 4 decimals. It also stops on a non-v4.4 or --grid file, on two runs of one condition with different
+  configurations apart from kappa and s2, and on a seed twice.
+
+**Launcher** `bash figs/recall/logs/s02_v44_run.sh <batch>` (batch1, batch2_noise, batch2_noncyclic, batch2_cycle).
+SEEDS = "1020 1021 1022" in the script (validation seeds no earlier run used; extend the list there: finished JSONs are
+skipped). One job per (line of the jobs file, seed): `quick_theta_screen --seeds <seed> <job options> --particles
+1024 --horizon 3 --steps --priors distance all flat --by_n --v44` (both phases), 6 at a time (xargs -P 6), one thread
+each; output figs/recall/s02/v4.4/<batch>/<job>__s<seed>.json (written as .json.part, renamed after rc 0) and .txt;
+log figs/recall/logs/s02_v44_<batch>.log (START, DONE <job> s<seed> rc=..., ALLDONE). Smoke overrides (environment):
+V44_SEEDS, V44_OUT, V44_LOG, V44_EXTRA (appended options), V44_NSEG, V44_P. Jobs:
+
+- batch1 (64 jobs x 3 seeds): conditions H, Hu (partial_start uniform), Hw (partial_width_range [0.2, 0.9]), P
+  (partial_share 1), Pu, Pw, Ha5 (a1 = 5), Pa5; variants kappa 4, cov-len:4, cov-range:4, cov-range-adj:4 at s2 floor,
+  and kappa 4, cov-len:4 at nofloor and nofloor-df. Ha5 / Pa5 are not paired with H / P: the a1 range changes the
+  rejection sampling of the regimes and with it the segment lengths (compare levels, not per-seed differences).
+- batch2_noise (30 x 3): H and P at noise_sd 0.1, 0.2, 0.4, sigma_eps true and 0.2 (one setting at 0.2), s2 floor,
+  nofloor, nofloor-df, kappa cov-len:4. (The noise 0.2 runs repeat batch1's H / P cov-len:4 numbers.)
+- batch2_noncyclic (20 x 3): trend stairs with 80 and with 10 segments, ramp with 80, no_reuse 0.45 with 10 segments,
+  no_reuse 0.45 with 18 segments and b0 in [3.5, 11.5]; H and P; kappa 4 and cov-len:4.
+- batch2_cycle (8 x 3): cycle [2, 2, 5] with drift 0 and 2.5 (the rate of the P2 step 2c drift scenario); H and P;
+  kappa 4 and cov-len:4.
+- summaries: `python -m calib.recall.summarize_v44 --dir figs/recall/s02/v4.4/<batch> --seeds 1020 1021 1022`
+  (batch2_noise has only cov-len:4, which is the default fallback reference; add `--compare H_n0.1_sigtrue:H_n0.1_sig0.2
+  H_n0.4_sigtrue:H_n0.4_sig0.2 P_n0.1_sigtrue:P_n0.1_sig0.2 P_n0.4_sigtrue:P_n0.4_sig0.2`).
+
+**Checks.** `python -m calib.recall.test_screen_v44` (defaults unchanged; cov-len:4 = kappa 4 and cov-len:0 = kappa 0
+bit for bit; c_t and alpha_t by hand; s_t^2 of each mode by hand, the guard, refusals; generator options, trend, cycle;
+query fields by hand; summary numbers by hand, Holm families with identical and zero tests, the --compare stream
+check, cov alphas of the expected seeds, seed counts, jobs check, sim / nosim and short_late / long_late by hand,
+refusals; launcher LF and syntax), and the earlier checks
+test_quick_theta_screen, test_theta_gate_v42, test_alpha_rules_v43.
+
+**Limits.** Screen only: known segment boundaries, no change detection, no forecast, no mixture. cov-len reads the
+design window, which a real experiment knows but the observed inputs only approximate (cov-range / -adj). Without the
+floor the likelihood of a small batch can be over-sharp (B). The trend streams have one a1 and a3 = 5 per stream and
+phases that do not change their curves. Three validation seeds give 2 degrees of freedom per t interval. The
+cov-range-adj cap keeps full-window weights below 1 (mean about 0.94 at K = 4). Ha5 / Pa5 are not paired with H / P.
+eps, beta, q, h and w_flat are those tuned at noise 0.2 at every noise level and sigma_eps. no_reuse leaves similar
+aligned windows for a third to over half of the segment starts (read its results by sim / nosim).

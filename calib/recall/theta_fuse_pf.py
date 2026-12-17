@@ -70,6 +70,16 @@ tempered one; its random streams (pf_rng and torch, seeded by its position) are 
 position.  The grid fuser of the pass (diagnostics only: pfdiag mean_g, sd_g, w1) holds the pass's gate; a head or
 history row is compared with it only when its K gives the same likelihood (``grid_matches``: K = 0 without the gate,
 K = inf with it), else those columns are empty; history rows of a fuser with K carry it in the column kappa.
+
+Version "v4.4 screen" (opt-in, ``ParticleThetaFuser(s2_mode=...)``; default "floor" = the arithmetic above, bit for bit;
+only the fast screen passes another value, the driver never does): the likelihood scale s_t^2 of a stored batch is
+    floor       max(sigma_eps^2, min_g SSE_t(g) / N_t)
+    nofloor     max(min_g SSE_t(g) / N_t, S2_GUARD)
+    nofloor-df  max(min_g SSE_t(g) / (N_t - 1), S2_GUARD)        (a batch of one point is refused)
+with S2_GUARD = 1e-10 a numerical guard against division by zero only (``s2_guard_hits`` counts the batches where it
+binds).  Without the floor a batch of few points can get a scale below the noise variance and an over-sharp likelihood
+(min SSE / N is biased low: the minimum over theta, N points); the screen reports the distribution of s_t^2 / noise
+variance by batch size.  ``batch_scale(x, y)`` returns the number add_batch stores (any mode).
 """
 from __future__ import annotations
 
@@ -84,6 +94,8 @@ from scipy.special import ndtr, ndtri
 
 TAG = 0x5046            # seed component of the random streams of this module
 SQRT2PI = math.sqrt(2.0 * math.pi)
+S2_MODES = ("floor", "nofloor", "nofloor-df")     # v4.4: ParticleThetaFuser(s2_mode); "floor" is the default
+S2_GUARD = 1e-10        # v4.4: lower bound of s_t^2 without the floor (only against division by zero; counted)
 
 
 def norm_w(lw: np.ndarray) -> np.ndarray:
@@ -165,7 +177,8 @@ class ParticleThetaFuser:
     is the binary gate."""
 
     def __init__(self, sigma_eps: float, q: float = 0.02, gate: bool = False, hazard: float = 0.1, M: int = 1024,
-                 seed: Sequence[int] = (0,), lo: float = 0.0, hi: float = 3.0, G: int = 1201, kappa=None):
+                 seed: Sequence[int] = (0,), lo: float = 0.0, hi: float = 3.0, G: int = 1201, kappa=None,
+                 s2_mode: str = "floor"):
         self.h = float(hazard)
         self.q = float(q)
         self.s2 = float(sigma_eps) ** 2
@@ -183,6 +196,11 @@ class ParticleThetaFuser:
             raise ValueError("kappa replaces the binary gate (kappa = inf is the gate): use gate=False with kappa")
         self.alpha: Dict[int, float] = {}           # v4.2: batch -> alpha_t of the batches with 0 < alpha_t < 1
         self.alphas: list = []                      # v4.2: alpha_t of every batch (tempered fusers only)
+        # v4.4 (opt-in): likelihood scale s_t^2; "floor" (default) = the arithmetic above, nothing below reads the rest
+        if s2_mode not in S2_MODES:
+            raise ValueError(f"s2_mode={s2_mode!r}: one of {', '.join(S2_MODES)}")
+        self.s2_mode = s2_mode
+        self.s2_guard_hits = 0                      # v4.4: batches whose s_t^2 was raised to S2_GUARD
 
     # ------------------------------------------------------------------ model
     def add_batch(self, x, y, alpha=None) -> None:
@@ -197,11 +215,38 @@ class ParticleThetaFuser:
             raise ValueError("add_batch(alpha=...) needs a tempered fuser (kappa)")
         elif self.gate and len(np.unique(np.clip(np.floor(4.0 * x).astype(int), 0, 3))) < 4:
             self.data.append(None)
+        elif self.s2_mode != "floor":               # v4.4 (opt-in): s_t^2 without the floor
+            self.data.append((x, y, self.batch_scale(x, y, count=True)))
         else:
             ys = np.sin(5.0 * self.grid[:, None] * x[None, :]) + 5.0 * x[None, :]
             sse = ((y[None, :] - ys) ** 2).sum(1)
             self.data.append((x, y, max(self.s2, float(sse.min()) / len(x))))
         self.seconds += time.time() - s0
+
+    def batch_scale(self, x, y, count: bool = False) -> float:
+        """v4.4: the likelihood scale s_t^2 of a batch under self.s2_mode (the number add_batch stores):
+            floor       max(sigma_eps^2, min_g SSE_t(g) / N_t)         (the default, as always)
+            nofloor     max(min_g SSE_t(g) / N_t, S2_GUARD)
+            nofloor-df  max(min_g SSE_t(g) / (N_t - 1), S2_GUARD)       (N_t >= 2 required)
+        min over the 1201-point grid on [0, 3]; S2_GUARD only keeps 1 / s_t^2 finite (count: add the batch to
+        s2_guard_hits when the guard binds)."""
+        x = np.asarray(x, float).reshape(-1)
+        y = np.asarray(y, float).reshape(-1)
+        ys = np.sin(5.0 * self.grid[:, None] * x[None, :]) + 5.0 * x[None, :]
+        smin = float((((y[None, :] - ys) ** 2).sum(1)).min())
+        if self.s2_mode == "floor":
+            return max(self.s2, smin / len(x))
+        if self.s2_mode == "nofloor-df":
+            if len(x) < 2:
+                raise ValueError("s2_mode='nofloor-df' needs batches of at least 2 points (N - 1 degrees of freedom)")
+            v = smin / (len(x) - 1)
+        else:
+            v = smin / len(x)
+        if v < S2_GUARD:
+            if count:
+                self.s2_guard_hits += 1
+            return S2_GUARD
+        return v
 
     def _add_tempered(self, x: np.ndarray, y: np.ndarray, alpha) -> None:
         """v4.2: alpha_t = 0 -> None (the gated batch exactly); else (x, y, s_t^2) as without the gate, alpha_t in
@@ -219,9 +264,12 @@ class ParticleThetaFuser:
         if a == 0.0:
             self.data.append(None)
             return
-        ys = np.sin(5.0 * self.grid[:, None] * x[None, :]) + 5.0 * x[None, :]      # the arithmetic of the ungated branch
-        sse = ((y[None, :] - ys) ** 2).sum(1)
-        self.data.append((x, y, max(self.s2, float(sse.min()) / len(x))))
+        if self.s2_mode != "floor":                 # v4.4 (opt-in): s_t^2 without the floor
+            self.data.append((x, y, self.batch_scale(x, y, count=True)))
+        else:
+            ys = np.sin(5.0 * self.grid[:, None] * x[None, :]) + 5.0 * x[None, :]      # the arithmetic of the ungated branch
+            sse = ((y[None, :] - ys) ** 2).sum(1)
+            self.data.append((x, y, max(self.s2, float(sse.min()) / len(x))))
         if a != 1.0:
             self.alpha[t] = a
 

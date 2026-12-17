@@ -557,3 +557,43 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
 - First visits: lower on the mean in all seven, interval below 0 only in ps100 and lam0; single seeds reach 2.05 (wide)
   and 1.89 (ps100pw75) times K = 4's error. cov90: 0.916 to 0.977 (K = 4: 0.885 to 0.981).
 - Screen only (known segment boundaries, sigma_eps equal to the true noise sd, no forecast): K = 4 stays the default.
+
+## v4.4 screen: coverage by length, likelihood scale without the floor, generator options (2026-12-17; on top of v4.3)
+
+- Purpose: the screen-side items of the plan of 2026-12-17, on validation seeds 1020-1022 (no earlier run used them):
+  (1) weight a batch by the covered length of its input window instead of quarters reached / 4, and the fuser's
+  likelihood scale s_t^2 without the floor sigma_eps^2 next to the floor; (2) noise levels (method told the true noise
+  or left at 0.2), non-cyclic streams (theta* always increasing; no similar regime), long / short-term recurrence.
+  Screen only (fast theta screen; no head, profile or full run uses it). Workdoc section "v4.4 screen".
+- Options (all opt-in): `--kappa cov-len:K | cov-range:K | cov-range-adj:K` (alpha_t = c_t ** K; c_t = hi - lo of the
+  design window, max(x) - min(x), min(1, (max(x) - min(x)) N / (N - 1)); 1 for c_t >= 1; not oracles; random numbers
+  of every finite K); `--s2 floor | nofloor | nofloor-df` (s_t^2 = max(sigma_eps^2, min SSE / N), min SSE / N,
+  min SSE / (N - 1); guard 1e-10, counted; `ParticleThetaFuser(s2_mode)`, default floor); `--sigma_eps X | true` (the
+  fuser's sigma_eps and the mean-curve fit's sigma); `--v44` (query fields: segment, lag, visit kind, matched, true-curve
+  distances; s_t^2 / noise variance report); MRConfig `partial_start = "uniform"`, `partial_width_range = [lo, hi]`,
+  `a1_lo, a1_hi`, `noise_sd`, `trend = "stairs" | "ramp"`, `cycle = [P, R, G]` (repr=False; sid_extra "v44:..." when
+  they change the stream). The v4.3 rules are refused with --s2 other than floor, --sigma_eps or v4.4 stream options.
+- New: calib/recall/summarize_v44.py (per condition x kappa x s2: MAE per seed, then the mean and the between-seed 95%
+  t interval (not paired); differences paired by seed: distance - flat, all - flat, variant - reference, short - long;
+  splits first / revisit / short / long / n, sim / nosim (dtrue_all <= 0.45) in conditions without revisits,
+  short_late / long_late (super-cycles after the first) in cycle conditions; match rate, false matches, s_t^2 report
+  and cov alphas of the expected seeds; Holm within families, where all-zero tests leave and tests with bit-identical
+  per-query inputs count once ("identical to X"), family sizes in every table; seed counts in cells with fewer seeds;
+  a check that every job x seed of the jobs file has its JSON; seeds.csv per seed; --compare A:B paired differences
+  between conditions, refused unless both are the same streams (phase, t, n, theta*)), calib/recall/test_screen_v44.py,
+  launcher figs/recall/logs/s02_v44_run.sh with s02_v44_{batch1, batch2_noise, batch2_noncyclic, batch2_cycle}.jobs.
+- Notes for reading the results: cov-range-adj's cap min(1, .) also gives full batches weights below 1 (mean alpha
+  about 0.94 at K = 4 on full windows); Ha5 / Pa5 are not paired with H / P (the a1 range changes the rejection
+  sampling and with it the segment lengths); eps, beta, q, h and w_flat stay at their values tuned at noise 0.2 also
+  when sigma_eps is told the truth; no_reuse separates phase-averaged curves, so a similar aligned window still exists
+  for a third to over half of the segment starts (hence sim / nosim).
+- Commands: `bash figs/recall/logs/s02_v44_run.sh <batch>` (SEEDS in the script; a finished JSON is skipped), then
+  `python -m calib.recall.summarize_v44 --dir figs/recall/s02/v4.4/<batch> --seeds 1020 1021 1022` (batch2_noise:
+  add `--compare H_n0.1_sigtrue:H_n0.1_sig0.2 ...`).
+- Unchanged: without a v4.4 option every stream, random number, table and JSON is the earlier one (twelve command
+  lines against the code of 77df4d3: identical; the stored v4.3 held-out output reproduced for seed 1010; pinned
+  digests of the v4.2 / v4.3 checks pass). cov-len:4 = kappa 4 bit for bit in design H with quarter-aligned windows.
+- Code: quick_theta_screen.py, theta_fuse_pf.py (s2_mode, batch_scale; default path unchanged), multiregime.py
+  (v4.4 fields and plans; defaults unchanged), summarize_v44.py (new), test_screen_v44.py (new). driver.py and the
+  full runner unchanged.
+- Results: none yet.
