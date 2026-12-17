@@ -6,11 +6,16 @@ repository root:
 
 Reads every *.json record of the folder (one stream each).  Checks first:
   * completeness against the launcher's job list (<folder>/jobs.txt, lines "name|arguments"): every job's JSON exists
-    and holds the record of the job's (seed, phase) with the job's M, M_query and response scale; missing seeds per
-    case are also listed without a job list;
+    and EVERY record in it matches the job: version, (seed, phase), problem (dx, dtheta, batch rule, batch size and
+    segments; or the real stream's name and rows per batch), label, M, M_query, response scale and variants; records
+    that load() discards (other version, unreadable file) are listed;
+  * expected (seed, phase) of every case (the job list's, and the expected seeds x the case's phases), duplicates;
   * consistency of the settings inside every case (version, M, M_query, horizon, kappa, evaluation set, tuned
     settings, variants, sources, response scale, segments) and of the tuned settings over all cases.
+A case that fails a check is INCOMPLETE: its means are shown, but no interval, no p value and no Holm entry (the Holm
+family is then the complete cases only, and says so).
 Variants that are aliases of one another in EVERY record of a case (identical likelihoods: alias_of) are one row.
+Retrieval-only records (no variants) give the retrieval table only.
 Per seed first: the queries of the seed's streams (both phase modes unless --phase) are pooled; a source that does not
 fire counts with the flat (local) estimate.
 
@@ -56,7 +61,9 @@ def _num(v):
     return float(v)
 
 
-def load(dirs, phase=None):
+def load(dirs, phase=None, discarded=None):
+    """Records of the folders.  discarded (a list): gets (file, reason) for every unreadable file and every record of
+    another version (records outside --phase are not listed: that is a selection)."""
     recs = []
     for d in dirs:
         for p in sorted(Path(d).glob("*.json")):
@@ -64,15 +71,24 @@ def load(dirs, phase=None):
                 obj = json.loads(p.read_text(encoding="utf-8"))
             except (OSError, ValueError) as e:
                 print(f"skip {p}: {e}", file=sys.stderr)
+                if discarded is not None:
+                    discarded.append((str(p), f"unreadable: {e}"))
                 continue
             for r in obj.get("records", [obj]):
-                if r.get("version") != VERSION:
+                if not isinstance(r, dict) or r.get("version") != VERSION:
+                    if discarded is not None:
+                        discarded.append((str(p), f"version {r.get('version') if isinstance(r, dict) else None!r}"))
                     continue
                 if phase and r.get("phase") not in (phase, "real"):
                     continue
                 r["_file"] = str(p)
                 recs.append(r)
     return recs
+
+
+def md(x) -> str:
+    """A Markdown table cell: '|' escaped (variant names such as floor|mean)."""
+    return str(x).replace("|", "\\|")
 
 
 def arr(x):
@@ -107,9 +123,86 @@ def _job_args(line: str):
     return name.strip(), opt
 
 
+M_QUERY_HD = 65536          # dim_screen's --M_query auto for dtheta >= 2 (M for dtheta = 1)
+
+
+def _o(opt, key, default):
+    v = opt.get(key)
+    return v[0] if v else default
+
+
+def job_label(opt) -> str:
+    """The record label dim_screen.main writes for a job's arguments."""
+    if "real" in opt:
+        name = _o(opt, "real", "")
+        lab = name + ("[SEMI-SYNTHETIC]" if name == REPLAY else "")
+        sc = _o(opt, "mc_scale", "auto")
+        if sc != "auto" and float(sc) == 1.0:
+            lab += "[unscaled]"
+        return lab
+    dx, dt = int(_o(opt, "dx", 1)), int(_o(opt, "dtheta", 1))
+    b = _o(opt, "batch", "fixed")
+    N = int(_o(opt, "batch_size", 20)) * (dx if b == "grow" else 1)
+    return f"addsin{dx}x{dt}_{b}{N}"
+
+
+def job_mismatch(r, opt) -> list:
+    """Differences between one record and its job (empty = the record is the job's)."""
+    msg = []
+    if r.get("version") != VERSION:
+        msg.append(f"version {r.get('version')!r} (load() discards it)")
+    case = r.get("case")
+    if not isinstance(case, dict):
+        return msg + ["no case information"]
+    want = job_label(opt)
+    if r.get("label") != want:
+        msg.append(f"label {r.get('label')!r} vs job {want!r}")
+    if "real" in opt:
+        name = _o(opt, "real", "")
+        if case.get("problem") != name or base_name(str(r.get("label", ""))) != name:
+            msg.append(f"real stream {case.get('problem')!r} vs job {name!r}")
+        if int(case.get("batch", -1)) != int(_o(opt, "real_batch", 4)):
+            msg.append(f"rows per batch {case.get('batch')} vs job {_o(opt, 'real_batch', 4)}")
+    else:
+        dx, dt = int(_o(opt, "dx", 1)), int(_o(opt, "dtheta", 1))
+        b = _o(opt, "batch", "fixed")
+        N = int(_o(opt, "batch_size", 20)) * (dx if b == "grow" else 1)
+        got = (case.get("problem"), r.get("dx"), r.get("dth"), case.get("batch"), case.get("N"), case.get("n_segments"))
+        exp = ("addsin", dx, dt, b, N, int(_o(opt, "n_segments", 80)))
+        if tuple(got) != exp:
+            msg.append(f"problem (family, dx, dtheta, batch rule, N, segments) {got} vs job {exp}")
+    M = int(_o(opt, "particles", 1024))
+    if int(r.get("M", -1)) != M:
+        msg.append(f"M {r.get('M')} vs job {M}")
+    mq = _o(opt, "M_query", "auto")
+    dth = int(r.get("dth", 1))
+    mq = (M_QUERY_HD if dth >= 2 else M) if mq == "auto" else int(mq)
+    if int(r.get("M_query", r.get("M", -1))) != mq:
+        msg.append(f"M_query {r.get('M_query')} vs job {mq}")
+    sc = _o(opt, "mc_scale", "auto")
+    ms = r.get("mc_scale", {}) or {}
+    c = float(ms.get("c", float("nan")))
+    if sc == "auto":
+        ref = (float(ms.get("S_1D", float("nan"))) / float(ms.get("S_problem", float("nan")))) if "real" in opt else 1.0
+    else:
+        ref = float(sc)
+    if not (abs(c - ref) <= 1e-9 * max(1.0, abs(ref))):
+        msg.append(f"scale c {c} vs job {sc} ({ref})")
+    if "s2" in opt or "cov" in opt:
+        s2 = opt.get("s2") or ["floor", "nofloor", "nofloor-df"]
+        cov = opt.get("cov") or (["none"] if "real" in opt else ["vol", "mean"])
+        want_v = [f"{a}|{b}" for a in s2 for b in cov]
+        got_v = [v.get("name") for v in r.get("variants", [])]
+        if got_v != want_v:
+            msg.append(f"variants {got_v} vs job {want_v}")
+    return msg
+
+
 def check_jobs(dirs, seeds=None, phase=None):
-    """Lines of the completeness check against <dir>/jobs.txt (None when no job list exists)."""
+    """Completeness check against <dir>/jobs.txt: (lines or None without a job list, expected (seed, phase) per label,
+    failures per label)."""
     out, found = [], False
+    expected, bad_by_label = defaultdict(set), defaultdict(list)
     for d in dirs:
         jf = Path(d) / "jobs.txt"
         if not jf.exists():
@@ -126,38 +219,38 @@ def check_jobs(dirs, seeds=None, phase=None):
                 continue
             if phase and "real" not in opt and phase not in jp:
                 continue
+            lab = job_label(opt)
+            want = {(s, "real" if "real" in opt else p) for s in js for p in jp
+                    if (not seeds or s in seeds) and (not phase or "real" in opt or p == phase)}
+            expected[lab] |= want
             f = Path(d) / f"{name}.json"
+            problem = None
             if not f.exists() or f.stat().st_size == 0:
-                bad.append(f"MISSING {name} (seeds {' '.join(map(str, js))}, phase {' '.join(jp)})")
-                continue
-            try:
-                obj = json.loads(f.read_text(encoding="utf-8"))
-            except ValueError as e:
-                bad.append(f"UNREADABLE {name}: {e}")
-                continue
-            recs = obj.get("records", [obj])
-            have = {(int(r["seed"]), r["phase"]) for r in recs}
-            want = {(s, "real" if "real" in opt else p) for s in js for p in jp}
-            if have != want:
-                bad.append(f"WRONG (seed, phase) in {name}: {sorted(have)} vs job {sorted(want)}")
-                continue
-            r = recs[0]
-            msg = []
-            if "particles" in opt and int(opt["particles"][0]) != int(r["M"]):
-                msg.append(f"M {r['M']} vs job {opt['particles'][0]}")
-            if "M_query" in opt and opt["M_query"][0] != "auto" and int(opt["M_query"][0]) != int(r.get("M_query", r["M"])):
-                msg.append(f"M_query {r.get('M_query')} vs job {opt['M_query'][0]}")
-            if "mc_scale" in opt and opt["mc_scale"][0] != "auto":
-                c = r.get("mc_scale", {}).get("c", 1.0)
-                if abs(float(opt["mc_scale"][0]) - c) > 1e-12:
-                    msg.append(f"scale c {c} vs job {opt['mc_scale'][0]}")
-            if msg:
-                bad.append(f"SETTINGS of {name}: " + "; ".join(msg))
+                problem = f"MISSING {name} (seeds {' '.join(map(str, js))}, phase {' '.join(jp)})"
+            else:
+                try:
+                    obj = json.loads(f.read_text(encoding="utf-8"))
+                except ValueError as e:
+                    obj = None
+                    problem = f"UNREADABLE {name}: {e}"
+                if obj is not None:
+                    recs = obj.get("records", [obj])
+                    have = {(int(r.get("seed", -1)), r.get("phase")) for r in recs}
+                    full = {(s, "real" if "real" in opt else p) for s in js for p in jp}
+                    if have != full or len(recs) != len(full):
+                        problem = f"WRONG (seed, phase) in {name}: {sorted(have)} vs job {sorted(full)}"
+                    else:
+                        msg = sorted({m for r in recs for m in job_mismatch(r, opt)})
+                        if msg:
+                            problem = f"NOT THE JOB'S RECORD {name}: " + "; ".join(msg)
+            if problem:
+                bad.append(problem)
+                bad_by_label[lab].append(problem)
             else:
                 n_ok += 1
         out.append(f"- {d}/jobs.txt: {n_ok} jobs complete" + (f", {len(bad)} NOT: " if bad else " (all)"))
         out += [f"  - {b}" for b in bad]
-    return out if found else None
+    return (out if found else None), expected, bad_by_label
 
 
 SETTING_KEYS = ("version", "M", "M_query", "horizon", "kappa", "eval", "n_eval", "n_segments_cfg", "settings",
@@ -195,7 +288,8 @@ def check_settings(groups):
 def alias_groups(recs):
     """Merged variant rows of a case: [(name shown, representative variant)] -- merged only when aliased in every
     record."""
-    names = [v["name"] for v in recs[0]["variants"]]
+    common = set.intersection(*[{v["name"] for v in r.get("variants", [])} for r in recs]) if recs else set()
+    names = [v["name"] for v in recs[0].get("variants", []) if v["name"] in common]
     target = {}
     for v in names:
         ts = {recs_i["res"][v].get("alias_of") or v for recs_i in recs}
@@ -240,6 +334,15 @@ def per_seed(recs, variant):
         out[p]["ess0"] = arr(E[p]["ess0"])
         out[p]["ess_end"] = arr(E[p]["ess_end"])
     return Q, out
+
+
+def pooled_queries(recs):
+    """Pooled query arrays of a seed's records (variant-free: retrieval)."""
+    Q = defaultdict(list)
+    for r in recs:
+        for k, v in r["queries"].items():
+            Q[k].extend(v)
+    return {k: (np.array(v) if k == "visit" else arr(v)) for k, v in Q.items()}
 
 
 def _m(x):
@@ -342,19 +445,42 @@ def summarize(recs, seeds_expected=None, dirs=None, phase=None):
     head = ["# v4.4 dim screen summary", "",
             "Negative differences = distance has the smaller error.  MAE over coordinates per query, mean over the "
             "queries of a seed (both phase modes pooled), then over seeds; [lo, hi] = paired 95% t interval over seeds.",
-            "Primary and secondary comparisons were fixed before the runs; every other table is DESCRIPTIVE.", "",
+            "Primary and secondary comparisons were fixed before the runs; every other table is DESCRIPTIVE.  An "
+            "INCOMPLETE case gets means only: no interval, no p value, no Holm entry.", "",
             "## checks", ""]
-    jl = check_jobs(dirs or [], seeds_expected, phase)
+    jl, expected, bad = check_jobs(dirs or [], seeds_expected, phase)
     head += jl if jl is not None else ["- no jobs.txt in the folder(s): completeness against a job list not checked"]
+    discarded = []
+    if dirs:
+        load(dirs, phase, discarded)
+    if discarded:
+        head.append(f"- load() DISCARDS {len(discarded)} record(s): "
+                    + "; ".join(f"{Path(f).name} ({why})" for f, why in discarded))
+    incomplete = defaultdict(list)
+    for lab, probs in bad.items():
+        incomplete[lab].append(f"{len(probs)} job(s) not complete")
+    for lab in sorted(set(expected) - set(groups)):
+        incomplete[lab].append("no record")
+        head.append(f"- {lab}: NO RECORD (expected (seed, phase) {' '.join(f'{s}/{p}' for s, p in sorted(expected[lab]))})")
     for label in sorted(groups):
         by_seed = groups[label]
-        miss = [s for s in (seeds_expected or []) if s not in by_seed]
         grid = sorted({(s, r["phase"]) for s, rs in by_seed.items() for r in rs})
+        phases_c = sorted({p for _, p in grid})
+        want = set(expected.get(label, set())) | {(s, p) for s in (seeds_expected or []) for p in phases_c}
+        miss_sp = sorted(want - set(grid))
+        miss = [s for s in (seeds_expected or []) if s not in by_seed]
         dup = [k for k in grid if sum(1 for rs in by_seed.values() for r in rs if (int(r["seed"]), r["phase"]) == k) > 1]
+        if miss_sp:
+            incomplete[label].append("missing (seed, phase) " + " ".join(f"{s}/{p}" for s, p in miss_sp))
+        if dup:
+            incomplete[label].append(f"duplicate (seed, phase) {dup}")
         head.append(f"- {label}: (seed, phase) {' '.join(f'{s}/{p}' for s, p in grid)}"
                     + (f"; MISSING seeds {' '.join(map(str, miss))}" if miss else "")
+                    + (f"; MISSING (seed, phase) {' '.join(f'{s}/{p}' for s, p in miss_sp)}" if miss_sp else "")
                     + (f"; DUPLICATE {dup}" if dup else ""))
     head += check_settings(groups)
+    for lab in sorted(incomplete):
+        head.append(f"- INCOMPLETE {lab}: {'; '.join(incomplete[lab])} -> means only, no interval, p value or Holm entry")
 
     data, lines, retr, essrows, timing = {}, [], [], [], []
     for label in sorted(groups):
@@ -364,17 +490,38 @@ def summarize(recs, seeds_expected=None, dirs=None, phase=None):
         rows = alias_groups(allrecs)
         real = is_real(label)
         fixed = real and base_name(label) in FIXED_REAL
+        inc = label in incomplete
+        interval = not fixed and not inc
         unit = allrecs[0].get("unit", "theta")
         phases = sorted({r["phase"] for r in allrecs})
         secs = [r["seconds"]["total"] for r in allrecs]
         timing.append(f"| {label} | {len(secs)} | {f4(float(np.mean(secs)))} | {f4(float(np.max(secs)))} |")
-        srcs = [p for p in SOURCES if p in allrecs[0]["res"][rows[0][1]]]
-        diffs = [(a, b) for a, b in DIFFS if a in srcs and b in srcs]
         role = f", role: {ROLE[base_name(label)]}" if real else ""
+        # retrieval (variant-free; also for retrieval-only records)
+        R = {s: {} for s in seeds}
+        for s in seeds:
+            Qs = pooled_queries(by_seed[s])
+            for vis in ("rev", "first"):
+                for n in NS:
+                    R[s][(vis, n)] = metrics(Qs, {}, select(Qs, vis, n))
+        for vis in ("rev", "first"):
+            for n in NS:
+                ms = [R[s][(vis, n)] for s in seeds]
+                if not any(m.get("nq") for m in ms):
+                    continue
+                g = lambda k: [m.get(k, float("nan")) for m in ms]
+                retr.append(f"| {label} | {vis} | {n} | {f4(_m(g('match')))} | {f4(_m(g('same_in_Q')))} | {f4(_m(g('diff_in_Q')))} | "
+                            f"{f4(_m(g('wtrue')))} |")
+        if not rows:
+            lines.append(f"\n## DESCRIPTIVE: {label}{role} | retrieval only (no variants) | seeds {' '.join(map(str, seeds))}")
+            continue
+        srcs = [p for p in SOURCES if all(p in r["res"][rows[0][1]] for r in allrecs)]
+        diffs = [(a, b) for a, b in DIFFS if a in srcs and b in srcs]
         for shown, vname, members in rows:
             M = {s: {} for s in seeds}
             for s in seeds:
                 Q, E = per_seed(by_seed[s], vname)
+                E = {p: E[p] for p in srcs if p in E}
                 for vis in VISITS:
                     for n in NS:
                         M[s][(vis, n)] = metrics(Q, E, select(Q, vis, n))
@@ -382,7 +529,8 @@ def summarize(recs, seeds_expected=None, dirs=None, phase=None):
             for v in members:
                 data[(label, v)] = M
             lines.append(f"\n## DESCRIPTIVE: {label}{role} | variant {shown} | unit {unit} | seeds "
-                         f"{' '.join(map(str, seeds))} | phases {' '.join(phases)}")
+                         f"{' '.join(map(str, seeds))} | phases {' '.join(phases)}"
+                         + (f" | INCOMPLETE ({'; '.join(incomplete[label])}): means only" if inc else ""))
             if not fixed:
                 lines.append("\n### per seed (MAE over coordinates; differences a - b)\n")
                 cols = [f"MAE {p}" for p in srcs] + [f"{a} - {b}" for a, b in diffs] + ["RMSE distance - flat"]
@@ -401,6 +549,8 @@ def summarize(recs, seeds_expected=None, dirs=None, phase=None):
             if fixed:
                 lines.append(f"\n### mean over {len(seeds)} seeds (fixed data: the seeds change only the particle noise; "
                              "no interval, no p value)\n")
+            elif inc:
+                lines.append(f"\n### mean over {len(seeds)} seeds (INCOMPLETE case: no interval)\n")
             elif base_name(label) == REPLAY:
                 lines.append(f"\n### mean over seeds, 95% t interval over replay orders of the same rows ({len(seeds)} "
                              "orders = seeds)\n")
@@ -415,33 +565,27 @@ def summarize(recs, seeds_expected=None, dirs=None, phase=None):
                     if not any(m.get("nq") for m in ms):
                         continue
                     g = lambda k: [m.get(k, float("nan")) for m in ms]
-                    vals = ([f4(_m(g(f"mae_{p}"))) for p in srcs] + [fci(g(f"d_mae_{a}-{b}"), not fixed) for a, b in diffs]
-                            + [fci(g("d_rmse_distance-flat"), not fixed), f4(_m(g("match")))])
+                    vals = ([f4(_m(g(f"mae_{p}"))) for p in srcs] + [fci(g(f"d_mae_{a}-{b}"), interval) for a, b in diffs]
+                            + [fci(g("d_rmse_distance-flat"), interval), f4(_m(g("match")))])
                     lines.append("| " + " | ".join([vis, str(n), str(sum(m.get("nq", 0) for m in ms))] + vals) + " |")
             if fixed:
                 lines += per_segment(by_seed, seeds, vname, srcs, diffs)
             ms = [M[s][("all", "all")] for s in seeds]
             hist = [r["res"][vname]["hist_ess"].get("mean") for r in allrecs]
-            essrows.append(f"| {label} | {shown} | {allrecs[0]['M']} | {allrecs[0].get('M_query', allrecs[0]['M'])} | "
+            essrows.append(f"| {label} | {md(shown)} | {allrecs[0]['M']} | {allrecs[0].get('M_query', allrecs[0]['M'])} | "
                            f"{f4(_m([_num(h) for h in hist]))} | "
                            + " | ".join(f"{f4(_m([m.get(f'ess0_{p}') for m in ms]))} / {f4(_m([m.get(f'ess_end_{p}') for m in ms]))}"
                                         for p in ("distance", "all-always", "flat", "carry")) + " |")
-        vname = rows[0][1]
-        for vis in ("rev", "first"):
-            for n in NS:
-                ms = [data[(label, vname)][s][(vis, n)] for s in seeds]
-                if not any(m.get("nq") for m in ms):
-                    continue
-                g = lambda k: [m.get(k, float("nan")) for m in ms]
-                retr.append(f"| {label} | {vis} | {n} | {f4(_m(g('match')))} | {f4(_m(g('same_in_Q')))} | {f4(_m(g('diff_in_Q')))} | "
-                            f"{f4(_m(g('wtrue')))} |")
 
     # primary / secondary (synthetic cases)
-    syn = sorted(l for l in groups if not is_real(l))
+    syn = sorted(l for l in set(groups) | set(expected) if not is_real(l))
+    n_complete = sum(1 for l in syn if l not in incomplete)
     head += ["", "## primary and secondary comparisons (fixed before the runs)", "",
-             f"Revisit queries (all n), variant {PRIMARY_VARIANT}, MAE; per-seed differences, mean over seeds, paired 95% t "
-             f"interval and paired t test over seeds; Holm across the {len(syn)} synthetic cases present within each "
-             "comparison.", ""]
+             f"Revisit queries (all n), variant {md(PRIMARY_VARIANT)}, MAE; per-seed differences, mean over seeds, paired 95% t "
+             f"interval and paired t test over seeds; Holm across the {n_complete} COMPLETE synthetic cases of the "
+             f"{len(syn)} present or expected within each comparison"
+             + (" (incomplete cases get no interval, p value or Holm entry; the Holm family is smaller than planned, so "
+                "these adjusted p values are provisional)." if n_complete < len(syn) else "."), ""]
     for tname, (a, b) in TESTS:
         rows_t, ps = [], []
         for label in syn:
@@ -450,7 +594,7 @@ def summarize(recs, seeds_expected=None, dirs=None, phase=None):
                 rows_t.append((label, None, None, float("nan"))); ps.append(float("nan")); continue
             seeds = sorted(M)
             d = [M[s][("rev", "all")].get(f"d_mae_{a}-{b}", float("nan")) for s in seeds]
-            ps.append(tpval(d))
+            ps.append(float("nan") if label in incomplete else tpval(d))
             rows_t.append((label, d, M, ps[-1]))
         ph = holm(ps)
         head += [f"### {tname}: {a} - {b}", "",
@@ -458,12 +602,18 @@ def summarize(recs, seeds_expected=None, dirs=None, phase=None):
                  "|---|---|---|---|---|---|---|"]
         for (label, d, M, p), pa in zip(rows_t, ph):
             if d is None:
-                head.append(f"| {label} | - | - | variant {PRIMARY_VARIANT} absent | - | - | - |")
+                why = (f"INCOMPLETE ({'; '.join(incomplete[label])})" if label in incomplete
+                       else f"variant {md(PRIMARY_VARIANT)} absent")
+                head.append(f"| {label} | - | - | {why} | - | - | - |")
                 continue
             nq = sum(M[s][("rev", "all")].get("nq", 0) for s in M)
+            if label in incomplete:
+                head.append(f"| {label} | {len(d)} | {nq} | {' '.join(f'{v:+.4f}' for v in d)} | {f4(_m(d))} INCOMPLETE "
+                            f"({md('; '.join(incomplete[label]))}): no interval | - | - |")
+                continue
             head.append(f"| {label} | {len(d)} | {nq} | {' '.join(f'{v:+.4f}' for v in d)} | {fci(d)} | {f4(p)} | {f4(pa)} |")
         head.append("")
-    head += real_side_by_side(groups, data)
+    head += real_side_by_side(groups, data, incomplete)
     head += ["## DESCRIPTIVE: retrieval at eps (variant-free; evaluation only)", "",
              "| case | visit | n | match rate | same-regime windows in Q | other-regime windows in Q | wtrue |", "|" + "---|" * 7] + retr
     head += ["", "## DESCRIPTIVE: effective sample size / particle count", "",
@@ -473,21 +623,24 @@ def summarize(recs, seeds_expected=None, dirs=None, phase=None):
     return "\n".join(head + lines) + "\n"
 
 
-def real_side_by_side(groups, data):
+def real_side_by_side(groups, data, incomplete=None):
     """PlantSim streams: scaled (primary) and unscaled mean curves side by side, per variant and visit."""
     out = []
+    incomplete = incomplete or {}
     for base in ROLE:
         lab = [l for l in groups if base_name(l) == base and "[unscaled]" not in l]
         if not lab:
             continue
         ls, lu = lab[0], lab[0] + "[unscaled]"
         fixed = base in FIXED_REAL
+        inc = [l for l in (ls, lu) if l in incomplete]
         out += [f"## DESCRIPTIVE: {base}, role: {ROLE[base]}: scaled mean curves (primary) | unscaled", "",
                 ("Means over seeds (fixed data: no interval)." if fixed else
-                 "Means over seeds; [lo, hi] = 95% t interval over replay orders of the same rows (the seeds)."), "",
+                 "Means over seeds; [lo, hi] = 95% t interval over replay orders of the same rows (the seeds).")
+                + (f"  INCOMPLETE {', '.join(inc)}: no interval there." if inc else ""), "",
                 "| variant | visit | queries | match | other-regime windows in Q | MAE distance | distance - flat | "
                 "distance - carry | carry - flat |", "|---|---|---|---|---|---|---|---|---|"]
-        variants = [v["name"] for v in next(iter(groups[ls].values()))[0]["variants"]]
+        variants = [v["name"] for v in next(iter(groups[ls].values()))[0].get("variants", [])]
         for v in variants:
             for vis in ("rev", "first"):
                 cells = []
@@ -503,10 +656,10 @@ def real_side_by_side(groups, data):
                         if nq is None:
                             nq = sum(m.get("nq", 0) for m in ms)
                         vals = [m.get(key, float("nan")) for m in ms]
-                        pair.append(fci(vals, (not fixed) and key.startswith("d_")))
+                        pair.append(fci(vals, (not fixed) and l not in incomplete and key.startswith("d_")))
                     cells.append(" / ".join(pair))
                 if nq:
-                    out.append(f"| {v} | {vis} | {nq} | " + " | ".join(cells) + " |")
+                    out.append(f"| {md(v)} | {vis} | {nq} | " + " | ".join(cells) + " |")
         out.append("")
     return out
 

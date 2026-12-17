@@ -620,6 +620,20 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   example), plant1 (non-recurring control), plant1-replay (recurrence test, semi-synthetic). RCAM refused (theta = y - x
   on every row). Seeds 1020-1022; settings of v4o, alt e0.45, not retuned.
 - Particles: query 65536 for dtheta >= 2, history 1024. At (5,5) history 1024 is adequate for distance but makes all
-  worse by about 0.035, so distance - all there is read from the particle check with history 4096.
+  worse by about 0.035. The history-4096 runs of the particle check (nofloor | mean, fixed, reset) are a sensitivity
+  check only: they do not give the prespecified secondary comparison, which stays at history 1024 with that bias.
+- Approximations (second review): Min SSE from 4 starts is a multistart approximation, not the grid minimum. Against
+  64 starts on 150 evenly spaced batches per case (seed 1020, reset): identical at (2,2) and (5,2), fixed and grow;
+  (5,5) fixed: 64 starts lower in 15.3% of the batches, relative excess of the 4-start value median 0, mean 0.5%, 95%
+  quantile 3.0%, max 18.7%, above 2% in 5.3% and above 5% in 4.0% of the batches; (5,5) grow: lower in 2.7%, max 5.1%,
+  above 2% in 1.3%; 128 starts never beat 64. The review's case ((5,5), seed 1020, fixed, reset, t = 540): 3.3938
+  against 3.1180, s_t^2 8.8% too large. Effect on one 20-segment (5,5) fixed stream (seed 1020, reset, same random
+  numbers, 64 starts patched in): variant floor | mean at revisits, MAE distance 0.1595 -> 0.1557, all 0.1639 ->
+  0.1626, flat 0.2123 -> 0.2123, distance - flat -0.0528 -> -0.0566; over the 6 variants distance - flat moves by
+  -0.0002 to -0.0039 (revisits and all queries), i.e. the 4-start search understates the gain slightly; (2,2) and
+  (5,2) are unaffected. The float32 simulator in the particle likelihood at dtheta > 1 is not exact: it changes
+  results very slightly (review: at (5,5), seed 1020, fixed, reset, t = 540, float64 changes 10 of the 65,536 final
+  particles and the MAE by 3.3e-6). --horizon must stay <= m = 6 (a guard goes into the code after the runs). Killing
+  only the supervising bash while its workers survive can duplicate unfinished jobs on restart.
 - Fixed before the runs: primary = distance - flat at revisits, variant floor | mean; secondary = distance - all.
 - Results: none yet.

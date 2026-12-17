@@ -238,30 +238,65 @@ def t_screen_vs_quick():
           flush=True)
 
 
+def _case_record(seed, S, **kw):
+    """A record as dim_screen.main writes it for --dx 2 --dtheta 2 --batch fixed --n_segments 8 --particles 64
+    --M_query 64."""
+    st = D.make_dim_stream(seed, D.DimCfg(dx=2, dth=2, n_segments=8))
+    st.label = "addsin2x2_fixed20"
+    rec = D.screen_stream(st, S, M=64, horizon=3, seed=seed, phase="reset", **kw)
+    rec.update(case=dict(problem="addsin", dx=2, dth=2, batch="fixed", N=20, n_segments=8), argv=[])
+    return rec
+
+
+def _primary_rows(txt):
+    sect = txt.split("## primary and secondary comparisons")[1].split("## DESCRIPTIVE")[0]
+    return [l for l in sect.splitlines() if l.startswith("| addsin2x2_fixed20 |")]
+
+
 def t_json_and_summary():
-    st = D.make_dim_stream(1020, D.DimCfg(dx=2, dth=2, n_segments=6))
-    st.label = "test2x2"
+    from . import dim_summarize as SM
     S = D.load_settings()
+    job = "t{s}|--dx 2 --dtheta 2 --batch fixed --seeds {s} --phase reset --n_segments 8 --particles 64 --M_query 64\n"
     with tempfile.TemporaryDirectory() as td:
         for seed in (1020, 1021):
-            st = D.make_dim_stream(seed, D.DimCfg(dx=2, dth=2, n_segments=6))
-            st.label = "test2x2"
-            rec = D.screen_stream(st, S, M=64, horizon=3, s2_modes=("floor", "nofloor-df"), cov_modes=("vol", "mean"),
-                                  seed=seed, phase="reset")
+            rec = _case_record(seed, S, s2_modes=("floor", "nofloor-df"), cov_modes=("vol", "mean"))
             D.write_json_atomic(str(Path(td) / f"t{seed}.json"), rec)
         back = json.loads((Path(td) / "t1020.json").read_text(encoding="utf-8"))
         ok("JSON written atomically and readable", back["version"] == D.VERSION and not list(Path(td).glob("*.tmp*")))
-        from . import dim_summarize as SM
-        (Path(td) / "jobs.txt").write_text("t1020|--dx 2 --dtheta 2 --seeds 1020 --phase reset --particles 64\n"
-                                           "t1021|--dx 2 --dtheta 2 --seeds 1021 --phase reset --particles 64\n"
-                                           "t1022|--dx 2 --dtheta 2 --seeds 1022 --phase reset --particles 64\n",
-                                           encoding="utf-8")
+        (Path(td) / "jobs.txt").write_text("".join(job.format(s=s) for s in (1020, 1021, 1022)), encoding="utf-8")
+        # complete case: seeds 1020 and 1021 only
+        txt = SM.summarize(SM.load([td]), [1020, 1021], [td])
+        prim = _primary_rows(txt)
+        ok("summary, complete case: per seed and interval tables, primary table with interval, p and Holm",
+           "### per seed" in txt and "paired 95% t interval over 2 seeds" in txt and "2 jobs complete (all)" in txt
+           and "### primary: distance - flat" in txt and "consistent" in txt and len(prim) == 2
+           and all("[" in l and not l.endswith("| - | - |") for l in prim) and "INCOMPLETE addsin" not in txt)
+        ok("summary: '|' of variant names escaped in table cells",
+           "| addsin2x2_fixed20 | floor\\|vol |" in txt and "| addsin2x2_fixed20 | floor|vol |" not in txt)
+        # incomplete case: seed 1022 expected (missing job)
         txt = SM.summarize(SM.load([td]), [1020, 1021, 1022], [td])
-        ok("summary: per seed, mean and interval tables, missing seed and job listed, primary table with Holm",
-           "### per seed" in txt and "paired 95% t interval over 2 seeds" in txt and "MISSING seeds 1022" in txt
-           and "MISSING t1022" in txt and "2 jobs complete" in txt and "### primary: distance - flat" in txt
-           and "p Holm" in txt and "consistent" in txt)
-        ok("summary: Holm adjustment", np.allclose(SM.holm([0.01, 0.04, 0.03, float("nan")])[:3], [0.03, 0.06, 0.06]))
+        prim = _primary_rows(txt)
+        ok("summary, incomplete case: missing job and seed listed, no interval, p value or Holm entry",
+           "MISSING t1022" in txt and "MISSING seeds 1022" in txt and "INCOMPLETE addsin2x2_fixed20" in txt
+           and "paired 95% t interval over 2 seeds" not in txt and "(INCOMPLETE case: no interval)" in txt
+           and len(prim) == 2 and all("INCOMPLETE" in l and "[" not in l and l.endswith("| - | - |") for l in prim))
+        # a stale record for the job of seed 1022: other version and other problem, right seed, phase and M
+        bad = dict(back, seed=1022, version="v4.3 old", dx=5, dth=5, label="addsin5x5_fixed20",
+                   case=dict(back["case"], dx=5, dth=5))
+        D.write_json_atomic(str(Path(td) / "t1022.json"), bad)
+        txt = SM.summarize(SM.load([td]), [1020, 1021, 1022], [td])
+        ok("summary: a record of another version / problem does not complete its job; load()'s discards listed",
+           "NOT THE JOB'S RECORD t1022" in txt and "version 'v4.3 old'" in txt and "problem (family" in txt
+           and "load() DISCARDS 1 record" in txt and "3 jobs complete" not in txt and "INCOMPLETE addsin2x2_fixed20" in txt)
+    with tempfile.TemporaryDirectory() as td2:
+        D.write_json_atomic(str(Path(td2) / "r1020.json"), _case_record(1020, S, s2_modes=(), cov_modes=("mean",)))
+        try:
+            txt = SM.summarize(SM.load([td2]), [1020], [td2])
+            good = "retrieval only (no variants)" in txt and "| addsin2x2_fixed20 | rev | all |" in txt
+        except Exception as e:                      # noqa: BLE001
+            good, txt = False, repr(e)
+        ok("summary: a retrieval-only record gives the retrieval table (no crash)", good, txt[:80] if not good else "")
+    ok("summary: Holm adjustment", np.allclose(SM.holm([0.01, 0.04, 0.03, float("nan")])[:3], [0.03, 0.06, 0.06]))
 
 
 def t_real():

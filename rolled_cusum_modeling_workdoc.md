@@ -6675,6 +6675,17 @@ file figs/recall/s02/v4o/tuned_v4o.json, alt e0.45), not retuned.
     min SSE_t: dtheta = 1 the 1201-point grid of [0, 3] (the fuser's); dtheta > 1 the 1201-point grid per coordinate,
                exact coordinate descent from the 4 best of 512 Sobol points (checked against brute force on the 301^2
                subgrid for dtheta = 2: never worse).
+               Second review: min SSE from 4 starts is a multistart approximation, not the grid minimum.  Against 64
+               starts on 150 evenly spaced batches per case (seed 1020, reset): identical at (2,2) and (5,2), fixed
+               and grow; (5,5) fixed: 64 starts lower in 15.3% of the batches, relative excess of the 4-start value
+               median 0, mean 0.5%, 95% quantile 3.0%, max 18.7%, above 2% in 5.3% and above 5% in 4.0% of the
+               batches; (5,5) grow: lower in 2.7%, max 5.1%, above 2% in 1.3%; 128 starts never beat 64.  The review's
+               case ((5,5), seed 1020, fixed, reset, t = 540): 3.3938 against 3.1180, s_t^2 8.8% too large. Effect on
+               one 20-segment (5,5) fixed stream (seed 1020, reset, same random numbers, 64 starts patched in):
+               variant floor | mean at revisits, MAE distance 0.1595 -> 0.1557, all 0.1639 -> 0.1626, flat 0.2123 ->
+               0.2123, distance - flat -0.0528 -> -0.0566; over the 6 variants distance - flat moves by -0.0002 to
+               -0.0039 (revisits and all queries), i.e. the 4-start search understates the gain slightly; (2,2) and
+               (5,2) are unaffected.
     alpha_t = c_t^4 (--kappa 4; inf = binary gate), c_t of the batch's window:
             vol   c_t = prod_j (hi_j - lo_j)        mean  c_t = mean_j (hi_j - lo_j)
             (dx = 1: both = the window length = quarters / 4 for these windows; a full batch has c_t = 1.
@@ -6736,6 +6747,9 @@ history filter itself is starved at its first batch as well (history ESS/M 5% qu
 History M = 4096 costs 241 s instead of 22 s per variant on this 30-segment stream (about +50-65 min per full (5,5)
 stream with 4-6 variants); the main launcher keeps 1024 and has the switch HIST_M_D5; the particle launcher repeats the
 check at full length on 3 seeds for (2,2), (5,2), (5,5) (history 1024 / 4096 at query 65536, and query 16384 / 65536).
+These history-4096 runs (variant nofloor | mean, batch fixed, phase reset) are a sensitivity check only: they do not
+give the prespecified secondary comparison (floor | mean, both phases, both batch designs), which comes from the main
+runs at history 1024, with the bias above.
 
 #### Agreement with the 1-D screen
 
@@ -6848,7 +6862,9 @@ little on these single-seed smoke runs.
 
 --dx, --dtheta (1 <= dtheta <= dx); --batch fixed|grow, --batch_size 20 (grow: 20 dx); --seeds; --phase reset random;
 --n_segments 80; --particles 1024 (history M); --M_query auto|NUMBER (query and carry filters; auto = 65536 for
-dtheta >= 2, M for dtheta = 1); --horizon 3; --s2 floor nofloor nofloor-df; --cov vol mean (synthetic default) | none
+dtheta >= 2, M for dtheta = 1); --horizon 3 (must stay <= m = 6: a longer horizon lets the last historical
+entrance's window reach the current segment's first batch; a guard goes into the code after the runs);
+--s2 floor nofloor nofloor-df; --cov vol mean (synthetic default) | none
 (real default); --kappa 4 (inf = gate); --eval sobol|mid, --n_eval 64; --sources distance all all-always flat [carry]
 (default: without carry for the synthetic family, with carry for the real streams); --mc_scale auto|NUMBER (response
 scale of the mean curves; auto = S_1D / S for real streams, 1 for the family; 1 = unscaled, label "[unscaled]");
@@ -6869,13 +6885,18 @@ fixed only: grow = fixed at dx = 1) x 3 seeds x reset / random = 66 streams, plu
 seeds x scaled / unscaled = 18 streams; history M = 1024, M_query = 65536 for dtheta >= 2.  Both launchers: SEEDS is
 one variable (1020 1021 1022 now; extend it and rerun, finished JSONs are skipped), xargs -P 5 (main) and -P 4 (particle check), atomic JSON writes, the
 job list in <out>/jobs.txt, log lines DONE <job> rc=<code> and ALLDONE (figs/recall/logs/s02_v44dim_run.log,
-s02_v44dim_ess.log), LF line endings.
+s02_v44dim_ess.log), LF line endings.  Do not kill only the supervising bash: its python workers survive, and a restart
+starts their unfinished jobs again next to them (finished JSONs are safe, atomic writes; the duplicates waste CPU and
+memory); stop the workers too before restarting.
 
 #### Summary and the comparisons fixed before the runs
 
-dim_summarize first checks completeness of (seed, phase) against the launcher's jobs.txt (every job's JSON, the
-record's seed, phase, M, M_query and scale) and the consistency of the settings inside every case and of the tuned
-settings over all cases; variants that are aliases in every record of a case (identical likelihoods) are one row.
+dim_summarize first checks completeness of (seed, phase) against the launcher's jobs.txt (every job's JSON, and
+every record in it against the job: version, seed, phase, dx, dtheta, batch rule, N and segments or the real stream
+and its rows per batch, label, M, M_query, scale, variants; the records load() discards are listed) and the consistency
+of the settings inside every case and of the tuned settings over all cases; an incomplete case gets means only, no
+interval, p value or Holm entry (the Holm family is then the complete cases, and the summary says so); variants that
+are aliases in every record of a case (identical likelihoods) are one row (| escaped in table cells).
 Per seed first (the queries of both phase modes pooled; --phase to split), then over seeds.
     primary    revisit queries (all n), variant floor | mean, MAE difference distance - flat: mean over the 3 seeds,
                paired 95% t interval and paired t test over seeds (2 degrees of freedom), Holm across the 11 synthetic
@@ -6901,8 +6922,10 @@ processes and other runs on the 12-thread machine, times 4.1; the PlantSim strea
     PlantSim  about 0.3 min per stream (15-19 s; 3 variants, 5 sources)
 
 The query filters dominate at dtheta >= 2 (65536 particles; cost ~ N dx per likelihood).  Cost reductions that leave
-the numbers unchanged: float32 simulator in the particle likelihood at dtheta > 1, the first likelihood once per
-distinct particle, all = all-always where both fire (the same prior and generator).  Main launcher (84 streams): about
+the numbers unchanged: the first likelihood once per distinct particle, all = all-always where both fire (the same prior
+and generator); the float32 simulator in the particle likelihood at dtheta > 1 is not exact: it changes results
+very slightly (review: at (5,5), seed 1020, fixed, reset, t = 540, float64 changes 10 of the 65,536 final particles
+and the MAE by 3.3e-6).  Main launcher (84 streams): about
 10 h of CPU, about 1.7-2 h on 6 workers (heaviest first: the 12 (5,5) and 6 (5,2) grow streams start first; the
 longest stream is about 27 min).  With HIST_M_D5 = 4096: about +11 h of CPU, about 3.5-4 h on 6 workers.  Particle
 launcher (27 streams, one variant each): about 2.5 h of CPU, about 30 min on 6 workers (the (5,5) and dtheta = 2 history
