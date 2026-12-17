@@ -1,0 +1,66 @@
+v4.3 screen summary: figs/recall/s02/v4.3/heldout10; source distance; reference kappa 4; online rules alpha-pop, alpha-pop-raw, alpha-pop-exact, alpha-pop-exact-s0, alpha-match, alpha-cum, alpha-pop-s0, alpha-match-s0, alpha-opt, alpha-opt-exact, alpha-opt-exact-rob, alpha-pop-exact-rob, alpha-pop-exact-fine
+
+== H (design H): 10 seed(s), both phases pooled per seed; means over seeds; d = value - value at kappa 4 over the seeds where both are finite: mean [paired 95% t interval, not corrected for multiplicity]
+  kappa                   MAE all MAE first   MAE rev     cov90     width   d MAE all                     d MAE first                   d cov90
+  4                        0.0365    0.0661    0.0327    0.9749    0.2397
+  alpha-pop-exact-rob      0.0341    0.0599    0.0308    0.9709    0.2124   -0.0024 [-0.0042, -0.0006]    -0.0062 [-0.0166, +0.0042]    -0.0040 [-0.0123, +0.0043]
+  alpha of the batches that miss a quarter (means over streams of per-stream numbers; clip: share of batches whose pair estimate is negative; changed: share of query-filter window weights that differ from the stored ones):
+  kappa                   mean    q25    q50    q75   zero        [0,0.5]  [0.25,0.75]      [0.5,1]  fallback  th_err   clip  query q50  changed
+  4                      0.062    nan    nan    nan  0.000            nan          nan          nan
+  alpha-pop-exact-rob    0.251  0.032  0.127  0.425  0.000          0.042        0.186        0.513       8.9   0.044  0.029
+
+== pw75 (--cfg partial_width=0.75): 10 seed(s), both phases pooled per seed; means over seeds; d = value - value at kappa 4 over the seeds where both are finite: mean [paired 95% t interval, not corrected for multiplicity]
+  kappa                   MAE all MAE first   MAE rev     cov90     width   d MAE all                     d MAE first                   d cov90
+  4                        0.0276    0.0406    0.0259    0.9620    0.1805
+  alpha-pop-exact-rob      0.0241    0.0385    0.0222    0.9766    0.1768   -0.0035 [-0.0054, -0.0016]    -0.0020 [-0.0065, +0.0024]    +0.0146 [+0.0036, +0.0255]
+  alpha of the batches that miss a quarter (means over streams of per-stream numbers; clip: share of batches whose pair estimate is negative; changed: share of query-filter window weights that differ from the stored ones):
+  kappa                   mean    q25    q50    q75   zero       [0,0.75]     [0.25,1]  fallback  th_err   clip  query q50  changed
+  4                      0.316    nan    nan    nan  0.000            nan          nan
+  alpha-pop-exact-rob    0.538  0.214  0.577  0.832  0.000          0.280        0.785       8.9   0.040  0.288
+
+== pw25 (--cfg partial_width=0.25): 10 seed(s), both phases pooled per seed; means over seeds; d = value - value at kappa 4 over the seeds where both are finite: mean [paired 95% t interval, not corrected for multiplicity]
+  kappa                   MAE all MAE first   MAE rev     cov90     width   d MAE all                     d MAE first                   d cov90
+  4                        0.0500    0.1002    0.0435    0.9810    0.3387
+  alpha-pop-exact-rob      0.0525    0.0991    0.0466    0.9728    0.3181   +0.0026 [+0.0011, +0.0040]    -0.0011 [-0.0118, +0.0095]    -0.0082 [-0.0140, -0.0025]
+  alpha of the batches that miss a quarter (means over streams of per-stream numbers; clip: share of batches whose pair estimate is negative; changed: share of query-filter window weights that differ from the stored ones):
+  kappa                   mean    q25    q50    q75   zero       [0,0.25]   [0.25,0.5]   [0.5,0.75]     [0.75,1]  fallback  th_err   clip  query q50  changed
+  4                      0.004    nan    nan    nan  0.000            nan          nan          nan          nan
+  alpha-pop-exact-rob    0.032  0.005  0.011  0.027  0.000          0.015        0.027        0.072        0.015       8.9   0.054  0.005
+
+== lam0 (--cfg lam=0.0): 10 seed(s), both phases pooled per seed; means over seeds; d = value - value at kappa 4 over the seeds where both are finite: mean [paired 95% t interval, not corrected for multiplicity]
+  kappa                   MAE all MAE first   MAE rev     cov90     width   d MAE all                     d MAE first                   d cov90
+  4                        0.0215    0.0377    0.0194    0.9477    0.1333
+  alpha-pop-exact-rob      0.0199    0.0241    0.0194    0.9162    0.0879   -0.0016 [-0.0022, -0.0009]    -0.0135 [-0.0185, -0.0086]    -0.0314 [-0.0399, -0.0230]
+  alpha of the batches that miss a quarter (means over streams of per-stream numbers; clip: share of batches whose pair estimate is negative; changed: share of query-filter window weights that differ from the stored ones):
+  kappa                   mean    q25    q50    q75   zero        [0,0.5]  [0.25,0.75]      [0.5,1]  fallback  th_err   clip  query q50  changed
+  4                      0.062    nan    nan    nan  0.000            nan          nan          nan
+  alpha-pop-exact-rob    0.931  0.929  0.990  0.999  0.000          0.930        0.901        0.961       8.9   0.034  0.443
+
+== wide (--cfg b0_lo=3.5 b0_hi=11.5): 10 seed(s), both phases pooled per seed; means over seeds; d = value - value at kappa 4 over the seeds where both are finite: mean [paired 95% t interval, not corrected for multiplicity]
+  kappa                   MAE all MAE first   MAE rev     cov90     width   d MAE all                     d MAE first                   d cov90
+  4                        0.0392    0.0872    0.0330    0.9719    0.2619
+  alpha-pop-exact-rob      0.0358    0.0776    0.0304    0.9738    0.2264   -0.0034 [-0.0058, -0.0010]    -0.0096 [-0.0279, +0.0086]    +0.0019 [-0.0053, +0.0091]
+  alpha of the batches that miss a quarter (means over streams of per-stream numbers; clip: share of batches whose pair estimate is negative; changed: share of query-filter window weights that differ from the stored ones):
+  kappa                   mean    q25    q50    q75   zero        [0,0.5]  [0.25,0.75]      [0.5,1]  fallback  th_err   clip  query q50  changed
+  4                      0.062    nan    nan    nan  0.000            nan          nan          nan
+  alpha-pop-exact-rob    0.240  0.021  0.109  0.431  0.000          0.024        0.162        0.521       7.5   0.056  0.024
+
+== ps100 (--cfg partial_share=1.0): 10 seed(s), both phases pooled per seed; means over seeds; d = value - value at kappa 4 over the seeds where both are finite: mean [paired 95% t interval, not corrected for multiplicity]
+  kappa                   MAE all MAE first   MAE rev     cov90     width   d MAE all                     d MAE first                   d cov90
+  4                        0.0909    0.1270    0.0863    0.9091    0.4129
+  alpha-pop-exact-rob      0.0617    0.0954    0.0574    0.9300    0.3100   -0.0292 [-0.0386, -0.0199]    -0.0316 [-0.0499, -0.0134]    +0.0209 [-0.0177, +0.0595]
+  alpha of the batches that miss a quarter (means over streams of per-stream numbers; clip: share of batches whose pair estimate is negative; changed: share of query-filter window weights that differ from the stored ones):
+  kappa                   mean    q25    q50    q75   zero        [0,0.5]  [0.25,0.75]      [0.5,1]  fallback  th_err   clip  query q50  changed
+  4                      0.062    nan    nan    nan  0.000            nan          nan          nan
+  alpha-pop-exact-rob    0.285  0.029  0.152  0.547  0.000          0.032        0.227        0.597      17.9   0.067  0.039
+
+== ps100pw75 (--cfg partial_share=1.0 partial_width=0.75): 10 seed(s), both phases pooled per seed; means over seeds; d = value - value at kappa 4 over the seeds where both are finite: mean [paired 95% t interval, not corrected for multiplicity]
+  kappa                   MAE all MAE first   MAE rev     cov90     width   d MAE all                     d MAE first                   d cov90
+  4                        0.0520    0.0648    0.0503    0.8852    0.2192
+  alpha-pop-exact-rob      0.0392    0.0627    0.0362    0.9373    0.2190   -0.0127 [-0.0217, -0.0038]    -0.0021 [-0.0206, +0.0164]    +0.0521 [+0.0142, +0.0901]
+  alpha of the batches that miss a quarter (means over streams of per-stream numbers; clip: share of batches whose pair estimate is negative; changed: share of query-filter window weights that differ from the stored ones):
+  kappa                   mean    q25    q50    q75   zero       [0,0.75]     [0.25,1]  fallback  th_err   clip  query q50  changed
+  4                      0.316    nan    nan    nan  0.000            nan          nan
+  alpha-pop-exact-rob    0.554  0.254  0.660  0.805  0.000          0.313        0.793      17.0   0.056  0.081
+
+paired 95% t intervals against kappa 4 (over the seeds, not corrected for multiplicity): 21 of the online rules, 0 of the other non-oracle rows

@@ -536,3 +536,24 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   0.039 / 0.041, P 0.243 / 0.096 / 0.419 (P kinf: prior-only floor). ref k4 - k0: H -0.092 [-0.107, -0.076], P -0.147
   [-0.174, -0.120]; H ref k4 - kinf -0.003 [-0.007, +0.002] (rmse_f: kinf better by 0.016). ref - loc: k0 H -0.000,
   P +0.017; k4 H -0.019, P -0.040 (rev3 -0.053, -0.083).
+
+## v4.3 screen, held-out seeds 1010-1019 (run 2026-12-16; no code change, code c9ded41)
+
+- Question: does alpha-pop-exact-rob, chosen on seeds 1000-1002, beat K = 4 on seeds that neither the rule nor the
+  fuser's settings used? Only these two kappas were run; 7 conditions, both phases, 1024 particles, source distance.
+- Command: `bash figs/recall/logs/s02_v43_heldout.sh` (a finished condition is skipped), then
+  `python -m calib.recall.summarize_v43 figs/recall/s02/v4.3/heldout10`. Outputs in that folder (summary.txt first).
+- MAE all, rule - K = 4, mean [paired 95% t interval, 10 seeds], relative change, Holm-adjusted p over the seven
+  conditions (the p values were computed from summary.json outside the summary tool):
+
+      H          -0.0024 [-0.0042, -0.0006]   -7%   0.032
+      pw75       -0.0035 [-0.0054, -0.0016]  -13%   0.012
+      pw25       +0.0026 [+0.0011, +0.0040]   +5%   0.012   (worse)
+      lam0       -0.0016 [-0.0022, -0.0009]   -7%   0.002
+      wide       -0.0034 [-0.0058, -0.0010]   -9%   0.032
+      ps100      -0.0292 [-0.0386, -0.0199]  -32%   0.0004
+      ps100pw75  -0.0127 [-0.0217, -0.0038]  -24%   0.032
+
+- First visits: lower on the mean in all seven, interval below 0 only in ps100 and lam0; single seeds reach 2.05 (wide)
+  and 1.89 (ps100pw75) times K = 4's error. cov90: 0.916 to 0.977 (K = 4: 0.885 to 0.981).
+- Screen only (known segment boundaries, sigma_eps equal to the true noise sd, no forecast): K = 4 stays the default.
