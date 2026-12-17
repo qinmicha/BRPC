@@ -611,3 +611,15 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   cases; distance - flat there -0.003, +0.012 (nr10 H, P), -0.007, -0.058 (nr18w H, P).
   cycle: distance - flat, after the first super-cycle: short lag -0.050 (H), -0.109 (P); long lag -0.070 (H), -0.094 (P);
   drift 2.5: short -0.047, -0.098; long -0.069, -0.098. Match rate at revisits 0.985 or more.
+
+## v4.4 dim screen: dimension of theta and x, and real data (2026-12-17)
+
+- Screen only, in its own files: calib/recall/dim_screen.py, dim_real.py, dim_summarize.py, test_dim_screen.py (no existing
+  file changed). Workdoc section "v4.4 dim screen". Outputs figs/recall/s02/v4.4dim/ and v4.4dim_ess/ (particle check).
+- Cases (dx, dtheta) = (1,1), (2,1), (2,2), (5,1), (5,2), (5,5), batches of 20 and 20 dx points; PlantSim: plant0 (drift
+  example), plant1 (non-recurring control), plant1-replay (recurrence test, semi-synthetic). RCAM refused (theta = y - x
+  on every row). Seeds 1020-1022; settings of v4o, alt e0.45, not retuned.
+- Particles: query 65536 for dtheta >= 2, history 1024. At (5,5) history 1024 is adequate for distance but makes all
+  worse by about 0.035, so distance - all there is read from the particle check with history 4096.
+- Fixed before the runs: primary = distance - flat at revisits, variant floor | mean; secondary = distance - all.
+- Results: none yet.

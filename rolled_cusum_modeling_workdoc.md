@@ -6570,3 +6570,346 @@ eps, beta, q, h and w_flat are those tuned at noise 0.2 at every noise level and
 aligned windows for a third to over half of the segment starts (read its results by sim / nosim). In the cycle streams
 with drift the confusable partners share the drift sign but reflect independently, so their separation can shrink
 (seed 1022: 0.3 to 0.054).
+
+### v4.4 dim screen (2026-12-17): dimension of theta and x, and real data (PlantSim)
+
+Purpose.  The fast theta screen of v4.1-v4.3 (calib/recall/quick_theta_screen.py) is one-dimensional.  The v4.4 dim
+screen asks whether the method (retrieval of past windows by mean-curve distance, mixture of their smoothed theta laws
+as the prior of the current segment) still lowers the theta error when x lives in [0, 1]^dx and theta in [0, 3]^dtheta,
+for (dx, dtheta) = (1, 1), (2, 1), (2, 2), (5, 1), (5, 2), (5, 5); whether eps = 0.45 still separates same from
+different regimes; how many particles the fuser needs; and how the screen behaves on the repository's real PlantSim
+data.  Code: calib/recall/dim_screen.py (screen, problem family, fuser), calib/recall/dim_real.py (PlantSim adapter),
+calib/recall/dim_summarize.py (tables), calib/recall/test_dim_screen.py (checks).  Nothing existing is changed; the
+1-D modules are not imported by the screen (the tests compare against them).
+
+#### Problem family (AddSinFamily)
+
+Coordinate j of x belongs to theta group k(j) = j mod dtheta (n_k coordinates, w_k = n_k / dx).  With
+s(theta) = E sin(5 theta X) = (1 - cos 5 theta) / (5 theta) and nu(a) = E X cos(aX) = (cos a - 1) / a^2 + sin(a) / a,
+X ~ U[0, 1]:
+
+    y_sim(x, theta) = (1/sqrt dx) sum_j [sin(5 theta_k(j) x_j) + 5 x_j] + (1/dx - 1/sqrt dx) sum_j [s(theta_k(j)) + 2.5]
+    f(x; phi)       = (1/sqrt dx) sum_j [a1 x_j cos(a2_k(j) x_j) + 5 x_j] + (1/dx - 1/sqrt dx) sum_j [a1 nu(a2_k(j)) + 2.5]
+    y = f(x; phi) + N(0, 0.2^2)
+
+Normalisation.  The second sums are intercepts (constant in x) that replace the mean of each coordinate's term, so any
+function of this form, h(x) = (1/sqrt dx) sum_j [h_j(x_j) - E h_j] + (1/dx) sum_j E h_j, has under U[0, 1]^dx
+
+    E h = mean_j E h_j,   Var h = mean_j Var h_j,   ||h||^2 = (mean_j E h_j)^2 + mean_j Var h_j.
+
+When every coordinate carries the same function these are the 1-D numbers.  Consequences: (1, 1) is the 1-D problem of
+multiregime exactly; signal (sd over x of y_sim), discrepancy norm ||f - y_sim(theta*)|| and regime-to-regime distances
+keep their 1-D size in every case (measured on seed 1020, reset:
+
+    case        ||f - y_sim(theta*)|| (median)  sd_x y_sim (median)  regime distance min / median  median min SSE/N
+    (1,1)       0.586                           1.471                0.074 / 0.973                 0.302
+    (2,1),(5,1) = (1,1)                         = (1,1)              = (1,1)                       0.300 / 0.320
+    (2,2)       0.536                           1.516                0.205 / 0.807                 0.246
+    (5,2)       0.542                           1.527                0.204 / 0.780                 0.262
+    (5,5)       0.503                           1.521                0.192 / 0.890                 0.146
+); every (dx, 1) case has the 1-D objective,
+so its theta* path and regime distances equal those of the 1-D regime; noise stays 0.2.  What does change with the
+dimension: each theta_k is informed by its share w_k of the signal variance only, and a batch of N points covers
+[0, 1]^dx more thinly.
+
+Regimes: a1 ~ U[1.5, 3]; per group b0_k ~ U[5, 9.5], b1_k = b0_k + U[-1, 1], a2_k(s) = b0_k + (b1_k - b0_k) s / 29 at
+phase s.  Structure as multiregime.make_stream (K = 10: 8 at pairwise mean-curve distance >= 0.25 plus 2 confusable
+partners shifted by +-0.3 in every b; transitions rho_s 0.25, p_struct 0.9; 80 segments of 8-20 batches; phase mode
+reset or random).  Batches: N = 20 (--batch fixed) or N = 20 dx (--batch grow); with probability 1/2 the window is
+[0, 1]^dx, else every coordinate gets its own [c_j, c_j + 0.5], c_j uniform on {0, 0.25, 0.5}; inputs a Latin hypercube
+in the window.  The (1, 1) stream equals make_stream(seed, MRConfig(design="H", batch_sizes_H=(20,))) bit for bit
+(test).  Why not the repository's high-dimensional simulators: run_synthetic_orthog_highdim_deltaCmp.py
+(sin(theta'x_{1:k}) + 0.15 theta'x_{1:k}) and run_synthetic_highdim_projected_diag.py (additive ridge features, linear
+in theta) do not contain the 1-D problem as a case, so no case of theirs could be checked against the 1-D screen.
+
+#### theta* and identifiability
+
+theta* of a batch is the L2 projection on the full input domain:
+
+    J(theta) = ||f - y_sim(theta)||^2 = (sum_k w_k m_k(theta_k))^2 + sum_k w_k V_k(theta_k),
+    g_k(x; theta_k) = a1 x cos(a2_k x) - sin(5 theta_k x),  m_k = E g_k,  V_k = Var g_k,
+
+(1-D means over 401 points, theta on the 3001-point grid of multiregime).  dtheta = 1: multiregime.theta_star's
+arithmetic.  dtheta > 1: exact coordinate descent on the grid (each coordinate set to its exact grid minimiser given the
+others until nothing changes; J couples the coordinates only through the scalar sum_k w_k m_k) from 2^dtheta starts
+(the 2 best local minima of each group's own 1-D objective) and 32 Sobol starts; the best end point is theta*.
+Identifiability: gap_rel = (J_2 - J_1) / J_1, J_2 the best local minimum farther than 0.05 from theta*_k of the profile
+J(theta_k | theta*_{-k}), smallest over k.  Check (python -m calib.recall.dim_screen --check_theta --dx DX --dtheta DT
+--seeds 1020 1021 1022 --n_segments 40; every (regime, phase) of 6 streams):
+
+    case             (regime, phase)  check                     gap_rel min / q05 / median   share gap < 0.2  2nd minimum at
+    (1,1)=(2,1)=(5,1)  1179           -                         0.164 / 0.218 / 0.985        0.031            1.78 (theta near 0)
+    (2,2)            1246             brute force: identical    0.084 / 0.127 / 0.334        0.181            1.74
+    (5,2)            1246             brute force: identical    0.077 / 0.117 / 0.345        0.211            1.74
+    (5,5)            1171             +512 starts: identical    0.059 / 0.063 / 0.126        0.798            1.80
+
+theta* is unique in every case (all starts end in the same point for dtheta > 1; brute force and the larger search
+agree everywhere); no case has near-equal minima (no gap below 5%); the second minimum is always the far low mode
+(theta_k near 0, the mode the 1-D fuser already knew).  The relative profile gap shrinks roughly like 1/dtheta: each
+coordinate carries only w_k of the signal variance, so J_2 - J_1 along a coordinate is about w_k times the 1-D gap,
+i.e. the data must work harder per coordinate, but theta error stays meaningful.  (2,1) and (5,1) have the 1-D objective
+exactly (test: theta* = multiregime.theta_star).
+
+#### Mean curves and distances
+
+Generalised fingerprint.Fingerprinter: tempered weights w(theta) proportional to exp(-0.1 SSE(theta) / (2 0.2^2)) on
+a theta set (dtheta = 1: the 301-point grid; dtheta > 1: 4096 scrambled Sobol points of [0, 3]^dtheta), plus the GP
+discrepancy with an additive SE kernel sum_j (0.5 / dx) exp(-(u_j - u_j')^2 / (2 0.15^2)) and 12 support points per
+coordinate (the Fingerprinter's projected-process fit per coordinate block; prior precision dx K_ZZ^{-1} per block,
+residual covariance sum_j (1/dx)(k(X_j, X_j) - Q_j) + 0.2^2 I).  The mean curve is evaluated on a FIXED point set P:
+64 scrambled Sobol points of [0, 1]^dx (seed 4242; --n_eval) instead of the 50 midpoints, and
+e(i, j) = mean_P (mu_i - mu_j)^2, D^2(a) = mean_{r < n} e(tau + r, a + r).  With --eval mid and dx = 1 the mean curves
+equal fingerprints() to 1e-14 (test).  Search unchanged: eps = 0.45, beta = 1, m = 6, top 32, q_floor 1e-4 (tuned
+file figs/recall/s02/v4o/tuned_v4o.json, alt e0.45), not retuned.
+
+#### Particle fuser in dtheta dimensions (ThetaPF)
+
+    log L_t(theta) = -alpha_t SSE_t(theta) / (2 s_t^2)
+    s_t^2:  floor       max(0.2^2, min SSE_t / N_t)       (the 1-D fuser's rule)
+            nofloor     min SSE_t / N_t
+            nofloor-df  min SSE_t / (N_t - dtheta)
+    (In this family the floor almost never binds: min SSE_t / N_t has median 0.15-0.32 against 0.2^2 = 0.04, share below
+     0.04: 0-0.4% for dtheta <= 2, 2% at (5, 5) with N = 20; where it never binds in a stream, floor and nofloor are the
+     same fuser (aliased, computed once; one binding batch makes them separate fusers with nearly equal numbers), and
+     the s_t^2 comparison is effectively nofloor vs nofloor-df.  The discrepancy (norm about 0.5-0.6) sets s_t^2.)
+    min SSE_t: dtheta = 1 the 1201-point grid of [0, 3] (the fuser's); dtheta > 1 the 1201-point grid per coordinate,
+               exact coordinate descent from the 4 best of 512 Sobol points (checked against brute force on the 301^2
+               subgrid for dtheta = 2: never worse).
+    alpha_t = c_t^4 (--kappa 4; inf = binary gate), c_t of the batch's window:
+            vol   c_t = prod_j (hi_j - lo_j)        mean  c_t = mean_j (hi_j - lo_j)
+            (dx = 1: both = the window length = quarters / 4 for these windows; a full batch has c_t = 1.
+             For a partial batch at dx = 2 / 5: vol 0.25 / 0.031 (alpha 0.0039 / 1e-6, practically gated),
+             mean 0.5 (alpha 0.0625, as in 1-D).)
+    transition (product density): per coordinate, independently, with prob 1 - h a Gaussian step sd q truncated to
+            [0, 3], with prob h a uniform draw; q = 0.05, h = 0.02;
+            T(theta, theta') = prod_k [(1 - h) phi((theta'_k - theta_k)/q) / (q Z_k(theta_k)) + h / 3].
+            Jump hazard per particle and batch: 1 - (1 - h)^dtheta = 0.020 / 0.040 / 0.096 at dtheta = 1 / 2 / 5, i.e.
+            at dtheta = 5 9.6% of the particles jump in some coordinate at every move (h is the 1-D tuned value, kept
+            per coordinate, not rescaled; this widens every law, the borrowed ones included).
+    history: bootstrap filter over each closed segment from M Latin-hypercube draws of [0, 3]^dtheta, then the FFBSm
+            smoother with the product density (O(M^2 dtheta) per batch); M = --particles = 1024.
+    query: prior (1 - 0.02) sum_a q_a s_a + 0.02 U[0, 3]^dtheta, M_query particles by one systematic draw, filter over
+            tau..t, estimate = posterior mean after batch t.  M_query (--M_query) is separate from the history's M
+            (only the FFBSm is O(M^2); the query filter is O(M_query)): 65536 for dtheta >= 2, M for dtheta = 1, the
+            same for every source and case.  The first likelihood is evaluated once per distinct particle (the
+            borrowed part repeats history particles; same numbers, test).
+            Common random numbers: one generator per (seed, stream number, t) for every source and variant, and a
+            second one (tag 713) for the coordinates k >= 1 of the flat component, whose number of draws depends on
+            the source (it used to come from the first generator, so the filter noise differed between sources at
+            dtheta >= 2; dtheta = 1 draws nothing from it).  The generator's state after a query is the same for
+            every source (test).
+    carry (baseline, source "carry"; default for the PlantSim streams, --sources ... carry elsewhere): one filter over the
+            whole stream per variant, M_query particles, flat start at batch 0, then resample, move with the usual
+            transition and reweight at every batch, no reset at the segment boundaries (its own generator, tag 714, the
+            same for every variant); the query at t uses its posterior mean after batch t.
+dtheta = 1 reproduces theta_fuse_pf.ParticleThetaFuser draw for draw (s_t^2, history filter and smoother, prior
+sample, filter; test).  Sources: distance (the method), all (every candidate, equal weights, fires with the distance
+rule), all-always (the same at every query with candidates), flat (U[0, 3]^dtheta = local), carry (above).  A source
+that does not fire counts with flat.  Error per query: MAE = mean_k |est_k - theta*_k|, RMSE = sqrt(mean_k (est_k - theta*_k)^2).
+
+Particle count.  First check (seed 1020, reset, 30 segments, batch 20, variant nofloor | mean; one M for history and
+query; "bias" = mean over queries of MAE(1024) - MAE(4096) with its standard error):
+
+    case   MAE flat 1024 / 4096   bias flat        bias distance    ESS after batch tau, flat prior (q05)
+    (2,2)  0.2198 / 0.2172        +0.0026 (0.0062) +0.0014 (0.0029) 6 / 25 particles
+    (5,2)  0.2722 / 0.2695        +0.0026 (0.0050) +0.0087 (0.0039) 6 / 17 particles
+    (5,5)  0.3937 / 0.3269        +0.0668 (0.0208) +0.0673 (0.0187) 1 / 1 particle
+
+M = 1024 for the query filter is NOT usable at dtheta = 5, for absolute errors or for comparisons between priors: a
+review run found the gain distance - flat (mean over n) -0.157 at M = 1024 and -0.112 at M = 65536, with 4096 not
+converged either (after the first batch from a flat prior the posterior is far narrower than [0, 3]^5 and almost all
+particles get no weight).  Hence the query filter has its own count, M_query = 65536 for every dtheta >= 2 case and
+every source; the history keeps M = 1024 (its FFBSm is O(M^2)).  With M_query = 65536 the median ESS / M_query after
+batch tau at (5,5), N = 20 is 0.0007-0.0097 for the flat prior (about 45-640 particles) and 0.43-0.50 for the distance
+prior (smoke runs, seed 1020).
+History check at dtheta = 5 (seed 1020, reset, 30 segments, batch 20, variant nofloor | mean, M_query = 65536; flat is
+identical in both runs, the history does not enter it; per query, 4096 minus 1024, standard error in brackets):
+
+    source       revisits: MAE 1024 / 4096   difference       source - flat 1024 / 4096   all queries: difference
+    distance     0.2046 / 0.1979              -0.0067 (0.0107)  -0.1109 / -0.1177          -0.0102 (0.0083)
+    all-always   0.1563 / 0.1146              -0.0417 (0.0120)  -0.1593 / -0.2010          -0.0357 (0.0118)
+
+History M = 1024 is adequate for the distance prior at dtheta = 5 (the change is inside the noise), but not for the
+uniform mixture over all candidates: a better history lowers all-always (and all, which is the same where it fires) by
+0.04, so at M = 1024 the secondary comparison distance - all at (5,5) is biased towards distance by about 0.035.  The
+history filter itself is starved at its first batch as well (history ESS/M 5% quantile 0.002 at 1024, 0.001 at 4096).
+History M = 4096 costs 241 s instead of 22 s per variant on this 30-segment stream (about +50-65 min per full (5,5)
+stream with 4-6 variants); the main launcher keeps 1024 and has the switch HIST_M_D5; the particle launcher repeats the
+check at full length on 3 seeds for (2,2), (5,2), (5,5) (history 1024 / 4096 at query 65536, and query 16384 / 65536).
+
+#### Agreement with the 1-D screen
+
+(1, 1), seed 1020, 40 segments, M = 512, design H with batch 20, kappa 4, floor (test_dim_screen): the same 117
+queries with identical retained-set sizes as quick_theta_screen.screen_stream on the midpoint set; mean errors
+distance 0.0467 vs 0.0464, all 0.0531 vs 0.0520, flat 0.1395 vs 0.1389 (differences within Monte Carlo error: the two
+use other random draws).  With the 64-point Sobol set the match rate is the same (0.949).
+
+#### eps = 0.45 in higher dimensions (not retuned)
+
+Retrieval only (mean curves and selections, no fuser; seeds 1020-1022 x reset / random, 80 segments; per seed, then
+the mean over seeds; same-in-Q = share of the candidate windows of the current true regime inside Q, other-in-Q = share
+of the other regimes' windows inside Q, wtrue = weight of the retained set on the true regime where Q is not empty):
+
+    case   batch    revisits: match  same-in-Q  other-in-Q  wtrue  (n=1/2/3 match)      first visits: match  other-in-Q
+    (1,1)  20                 0.997  0.474      0.075       0.564  1.000/1.000/0.990                  0.654  0.078
+    (2,1)  20                 0.992  0.537      0.071       0.591  0.998/0.995/0.983                  0.623  0.102
+    (2,1)  40                 0.994  0.565      0.074       0.609  0.998/0.995/0.988                  0.623  0.096
+    (2,2)  20                 0.975  0.430      0.040       0.670  0.995/0.983/0.948                  0.519  0.060
+    (2,2)  40                 0.973  0.453      0.041       0.681  1.000/0.979/0.940                  0.469  0.048
+    (5,1)  20                 0.979  0.462      0.053       0.593  1.000/0.976/0.962                  0.574  0.057
+    (5,1)  100                0.995  0.654      0.080       0.654  1.000/0.993/0.993                  0.611  0.098
+    (5,2)  20                 0.932  0.384      0.035       0.658  0.983/0.943/0.869                  0.426  0.040
+    (5,2)  100                0.970  0.607      0.052       0.728  0.993/0.960/0.957                  0.475  0.064
+    (5,5)  20                 0.762  0.145      0.011       0.724  0.907/0.748/0.631                  0.173  0.007
+    (5,5)  100                0.867  0.340      0.013       0.820  0.902/0.871/0.829                  0.191  0.012
+
+Reading: eps = 0.45 still separates (the share of other-regime windows inside Q falls from 0.075 to 0.011-0.013 and the
+weight on the true regime rises from 0.56 to 0.72-0.82), but it becomes stricter with dtheta: at (5,5) with N = 20 only
+76% of revisit queries match (63% at n = 3) and 15% of the true regime's windows pass, because the mean curves of a
+20-point batch in [0, 1]^5 are noisier (median smallest D^2 to a window of the true regime 0.021 at (1,1), 0.161 at
+(5,5)).  Larger batches (N = 20 dx) restore part of it (match 0.87, same-in-Q 0.34).  At first visits (no window of the
+true regime exists) the false-match rate falls from 0.65 to 0.17-0.19.  Not tuned, as asked; a per-dimension eps would
+be a separate decision.  (Script: the --retrieval_only mode of dim_screen prints the same numbers per stream.)
+
+#### Real data
+
+Facts (physical_data.csv, factory_aggregated.npz, nn_std.bundle.joblib, calib/run_plantSim_v3_std.py,
+calib/v3_utils.py; rcam_stream_windjump.csv, calib/run_rcam_bocpd_pf.py, calib/run_rcam6d_bocpd_pf.py):
+
+PlantSim.  x = (W, R, M1, M2, Q), integers (W 10-15, R 50-100, M1 and M2 1-3, Q 50-100), i.i.d. rows, modes 0 and 1
+use the same x at the same t; y = NetRevenue, signed log1p then standardised (y_s); theta = customer inter-arrival time
+CustomerLbd_min, standardised (mean 15.5875, sd 8.3900 of the npz train split); simulator = the repository's MLP
+emulator (6-128-64-32-1, ReLU) on [x_s, theta_s], trained on factory_aggregated.npz (2000 runs, theta 1-30 min integer,
+x box W 10-30, R 50-150, Q 50-150; only 157 npz rows fall in the physical x box).  The bundle holds CUDA tensors: it is
+loaded with map_location = cpu (on this CPU-only torch the runner's own loader fails).  The runner's batch is 4 rows
+(300 batches per mode), its prior U[3, 21] min, sigma_eps 0.05, the truth of a batch = mean theta of its rows.
+  mode 0: theta(t) = 11.5 + 8.5 sin(2 pi t / 400) min (3-20 min, period 400 rows = 100 batches, 3 periods): no
+    changepoints; every level is passed 6 times (rising and falling), and the quarter-period paths repeat EXACTLY every
+    400 rows on fresh rows (max difference between visits 0.0000 min).
+  mode 1: staircase 5, 10, 15, 20, 25, 30 min, 200 rows each, changepoints at rows 200, 400, 600, 800, 1000 (batches
+    50, 100, ...), every jump +5 min: monotone, NO level is revisited; 25 and 30 min lie outside the runner's prior.
+  mode 2: not in the csv; the runner builds it from mode-0 rows with seeded jumps, and its backward jumps re-emit the
+    same rows: not used.
+  Noise: y is deterministic given (x, theta) (two mode-1 rows with equal x and theta give the same revenue); the
+    effective noise is the emulator error.  Misfit y_s - y_sim(x, theta_true): mode 0 mean +0.010, RMS 0.120; mode 1 mean
+    +0.016, RMS 0.100 (sd of y_s 0.70 / 0.56), i.e. about 17% of sd(y); per mode-1 level RMS 0.12, 0.19, 0.045, 0.030,
+    0.040, 0.047 for 5 ... 30 min.  The response is not monotone in theta (peak near 13 min; above 15 min the curves
+    are almost flat in x), so theta near 9 and near 19 min give the same mean level; small batches can leave the
+    likelihood bimodal.
+RCAM wind jump.  y = Va + theta exactly (closed-form simulator, no observation noise, no discrepancy): theta = y - x on
+  every row; x = airspeed (3-d, nearly constant); theta = 3-d wind, a segment level plus N(0, 0.3^2) jitter per row;
+  6 levels at rows 0, 600, ..., 3000 (jumps 2.5-15.5 m/s), rows 3000-5999 theta = 0 (an artifact of the generator,
+  num_segments = 5); no level is revisited (closest pair 2.5 m/s apart).  The csv is the runner's output; its inputs
+  (an external PSim-RCAM file) are not in the repository.  NOT suitable: nothing recurs, and theta is read off one row,
+  so there is nothing for recall to do; dim_real refuses it with this reason.
+
+Adapter (calib/recall/dim_real.py; --real NAME): PlantProblem (dx = 5, dtheta = 1, theta box in theta_s, errors
+reported in minutes), batches of 4 consecutive rows in original order, truth = the runner's batch mean.  Physical x box
+hard-coded as the design ranges W 10-15, R 50-100, M1 1-3, M2 1-3, Q 50-100 (physical_data.csv spans exactly this box).
+    plant0         DRIFT EXAMPLE, NOT A RECALL TEST.  mode 0; segments = quarter periods (25 batches); theta is
+                   continuous at the constructed boundaries t = 100, 200, ... (there is no changepoint, the boundaries
+                   come from the known theta path); label = quarter type (4 types, 3 visits each); prior [3, 21] min.
+    plant1         NON-RECURRING CONTROL.  mode 1; segments at the known changepoints; no revisit (every query a first
+                   visit); prior widened to [1, 30] min (the npz range).
+    plant1-replay  RECURRENCE TEST, SEMI-SYNTHETIC (label and every table): mode-1 rows cut into 4 disjoint 50-row
+                   chunks per level (first 48 rows = 12 batches), the 24 chunks in a seeded order with no level twice in
+                   a row, each level's chunks in their original order; no row is used twice (checked); every level
+                   visited 4 times.
+    Noise sd sigma = 0.10 in the mean curve AND as the floor of s_t^2: the emulator's held-out error, RMS of
+    y_s - y_sim(x, theta) on the npz TEST rows of the runner's split that lie inside the physical x box: 0.1029 over 24
+    rows (mean +0.022; all 400 test rows: 0.189, most outside the box).  This uses neither a physical row nor a true
+    theta of a stream (the misfit at the true theta, 0.10-0.12, is evaluation information and is not used).
+    Mean curve on the 64 Sobol points of the physical x box; GP part on x mapped to [0, 1]^5 by that box.  No input
+    windows: --cov none (alpha_t = 1).
+    Response scale (rule fixed in advance; simulator, prior box and evaluation points only): S^2 = mean over the 64
+    points of Var_theta y_sim(x, theta), theta ~ U(prior box) (301-point grid); c = S_1D / S with S_1D = 0.6135 computed
+    the same way for the 1-D problem (its 64 Sobol points, theta on [0, 3]).  plant0 S = 0.3520, c = 1.743; plant1 and
+    plant1-replay S = 0.4081, c = 1.503.  y and y_sim are multiplied by c in the mean curves (so in the search);
+    eps = 0.45, beta = 1 and k_var = 0.5 stay the synthetic values; the fuser is not scaled.  Every PlantSim stream is
+    run scaled (primary) and unscaled (--mc_scale 1, label "[unscaled]", shown beside it; same random numbers).
+    Carry-over baseline on every PlantSim stream (source carry): the posterior carried across the segment boundary with
+    the usual transition, no reset.  On plant0 this is the natural learner (theta drifts continuously).
+    Intervals: plant0 and plant1 are fixed data (the seeds change only the particle noise): means over seeds, no
+    interval and no p value, plus a per-segment table of the differences.  plant1-replay: the interval is over replay
+    orders of the same rows (one order per seed).
+Smoke runs (seed 1020, M = 1024, all with sigma 0.10; not results; scaled / unscaled):
+    plant0  other quarter types' windows inside Q at revisits 0.171 / 0.389, first visits 0.239 / 0.417 (match rate 1.0
+            in both: neighbouring quarters share their theta values, so first visits always find a near window);
+            MAE (floor | none, all queries) distance 0.938, flat 0.894, carry 0.776 min: the carry-over learner is the
+            best on this drift stream, as expected.
+    plant1  first-visit match rate 0.60 / 1.00, other levels' windows inside Q 0.139 / 0.322; the borrowed prior then
+            starts with ESS/M 0.001-0.003 (history from other levels) and distance - flat is +0.06 to +0.08 min.
+    plant1-replay  revisits: match 1.000 / 1.000, same level inside Q 0.976 / 1.000, other levels 0.116 / 0.294, wtrue
+            0.818 / 0.684; first visits: match 0.40 / 0.60.
+The scale makes the search selective on PlantSim (other-regime windows in Q fall by a factor 2-2.5); the errors move
+little on these single-seed smoke runs.
+
+#### Flags (python -m calib.recall.dim_screen)
+
+--dx, --dtheta (1 <= dtheta <= dx); --batch fixed|grow, --batch_size 20 (grow: 20 dx); --seeds; --phase reset random;
+--n_segments 80; --particles 1024 (history M); --M_query auto|NUMBER (query and carry filters; auto = 65536 for
+dtheta >= 2, M for dtheta = 1); --horizon 3; --s2 floor nofloor nofloor-df; --cov vol mean (synthetic default) | none
+(real default); --kappa 4 (inf = gate); --eval sobol|mid, --n_eval 64; --sources distance all all-always flat [carry]
+(default: without carry for the synthetic family, with carry for the real streams); --mc_scale auto|NUMBER (response
+scale of the mean curves; auto = S_1D / S for real streams, 1 for the family; 1 = unscaled, label "[unscaled]");
+--real plant0|plant1|plant1-replay (rcam refused with the reason), --real_batch 4; --json PATH (atomic write; one
+stream per file); --check_theta (theta* check); --retrieval_only (mean curves and selections, no fuser).  Variants
+(--s2 x --cov) share stream, mean curves and selections; variants with the same likelihood are computed once
+(dx = 1: vol = mean).
+
+#### Commands
+
+    python -m calib.recall.test_dim_screen            # all checks; --quick skips the 1-D comparison and PlantSim
+    bash figs/recall/logs/s02_v44dim_run.sh           # main runs (84 streams, see below)
+    bash figs/recall/logs/s02_v44dim_ess.sh           # particle check at dtheta >= 2: history 1024 vs 4096, query 16384 vs 65536
+    python -m calib.recall.dim_summarize --dir figs/recall/s02/v4.4dim --seeds 1020 1021 1022 --out figs/recall/s02/v4.4dim/summary.md
+
+Main launcher jobs: 11 synthetic case-batch combinations ((2,1), (2,2), (5,1), (5,2), (5,5) x fixed / grow, and (1,1)
+fixed only: grow = fixed at dx = 1) x 3 seeds x reset / random = 66 streams, plus plant0, plant1, plant1-replay x 3
+seeds x scaled / unscaled = 18 streams; history M = 1024, M_query = 65536 for dtheta >= 2.  Both launchers: SEEDS is
+one variable (1020 1021 1022 now; extend it and rerun, finished JSONs are skipped), xargs -P 5 (main) and -P 4 (particle check), atomic JSON writes, the
+job list in <out>/jobs.txt, log lines DONE <job> rc=<code> and ALLDONE (figs/recall/logs/s02_v44dim_run.log,
+s02_v44dim_ess.log), LF line endings.
+
+#### Summary and the comparisons fixed before the runs
+
+dim_summarize first checks completeness of (seed, phase) against the launcher's jobs.txt (every job's JSON, the
+record's seed, phase, M, M_query and scale) and the consistency of the settings inside every case and of the tuned
+settings over all cases; variants that are aliases in every record of a case (identical likelihoods) are one row.
+Per seed first (the queries of both phase modes pooled; --phase to split), then over seeds.
+    primary    revisit queries (all n), variant floor | mean, MAE difference distance - flat: mean over the 3 seeds,
+               paired 95% t interval and paired t test over seeds (2 degrees of freedom), Holm across the 11 synthetic
+               case-batch combinations;
+    secondary  the same for distance - all (Holm across the 11 within this comparison).
+Everything else is labelled DESCRIPTIVE: other variants, first visits, the n = 1, 2, 3 split, RMSE, all-always and
+carry, retrieval, ESS, and the real streams.  Real streams: plant0 and plant1 are fixed data (the seeds change only the
+particle noise): means over seeds without interval or p value, and the per-segment differences (distance - flat,
+distance - all, distance - all-always, distance - carry, carry - flat); plant1-replay: intervals labelled "over replay
+orders of the same rows".  All numbers with 4 decimals.
+
+Run time per stream (history M = 1024, M_query = 65536 for dtheta >= 2 and 1024 for dtheta = 1, all variants (4-6
+distinct fusers), 80 segments, about 1100 batches; measured on 20-segment streams of seed 1020 (reset) with 2 of these
+processes and other runs on the 12-thread machine, times 4.1; the PlantSim streams measured at full length):
+
+    case   batch 20     batch 20 dx
+    (1,1)  0.4 min      - (not run: = batch 20)
+    (2,1)  1.3 min      1.0 min
+    (5,1)  1.2 min      1.4 min
+    (2,2)  10.6 min     9.6 min
+    (5,2)  7.7 min      21.7 min
+    (5,5)  18.3 min     26.8 min
+    PlantSim  about 0.3 min per stream (15-19 s; 3 variants, 5 sources)
+
+The query filters dominate at dtheta >= 2 (65536 particles; cost ~ N dx per likelihood).  Cost reductions that leave
+the numbers unchanged: float32 simulator in the particle likelihood at dtheta > 1, the first likelihood once per
+distinct particle, all = all-always where both fire (the same prior and generator).  Main launcher (84 streams): about
+10 h of CPU, about 1.7-2 h on 6 workers (heaviest first: the 12 (5,5) and 6 (5,2) grow streams start first; the
+longest stream is about 27 min).  With HIST_M_D5 = 4096: about +11 h of CPU, about 3.5-4 h on 6 workers.  Particle
+launcher (27 streams, one variant each): about 2.5 h of CPU, about 30 min on 6 workers (the (5,5) and dtheta = 2 history
+4096 streams, about 12-13 min each, dominate).
+Memory: peak working set 0.36 GB for a 10-segment (5,5) grow stream at M_query = 65536; the stored history laws
+add about 54 MB per variant over a full stream, so about 0.6-0.7 GB per worker at full length (estimate), under 4.5 GB on
+6 workers.
+
+Run in order by figs/recall/logs/s02_v44dim_all.cmd (main runs, then the particle check; log s02_v44dim_all.log, ALLBATCHES
+at the end; rerunning it resumes).  5 and 4 workers instead of the 6 of the time estimates above, to leave memory free.

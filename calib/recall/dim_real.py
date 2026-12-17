@@ -1,0 +1,322 @@
+"""Real-data streams for the v4.4 dim screen (calib/recall/dim_screen.py --real NAME; docs fragment "v4.4 dim screen",
+part "real data").  Run from the repository root:
+
+    python -m calib.recall.dim_real                     # facts of the usable streams (no filtering)
+    python -m calib.recall.dim_screen --real plant0 --seeds 1020 --json out.json
+
+PlantSim (physical_data.csv; simulator = the repository's NN emulator nn_std.bundle.joblib, trained on
+factory_aggregated.npz; the transforms of calib/run_plantSim_v3_std.py, init_pipeline):
+  x = (W, R, M1, M2, Q) standardised with the StandardScaler of the npz train split (train_test_split, test_size 0.2,
+  random_state 0); y = NetRevenue, signed log1p (c = median |y| of the train split) then standardised (y_s);
+  theta = CustomerLbd_min standardised (theta_s = (theta - 15.5875) / 8.3900); y_sim(x, theta) = MLP 6-128-64-32-1
+  (ReLU) on [x_s, theta_s] -> y_s.  Rows of a mode sorted by t; batches of B consecutive rows (B = 4, the runner's
+  default); the true theta of a batch = the mean of its rows' theta (the runner's rule); errors are reported in minutes
+  (err_scale = 8.39).  The bundle was saved with CUDA tensors: it is loaded with map_location = cpu (the only change to
+  the runner's loading).  Physical x box = the design ranges W 10-15, R 50-100, M1 1-3, M2 1-3, Q 50-100 (hard-coded,
+  mapped by the x scaler; physical_data.csv spans exactly this box, the npz design is wider: W to 30, R and Q to 150).  physical_data.csv holds modes 0 and 1 only (1200 rows each; mode 2 of the runner is built
+  from mode-0 rows and re-emits the same rows at its backward jumps, so it is not used).  Noise: y is deterministic
+  given (x, theta); the effective noise is the emulator error (RMS of y_s - y_sim(x, theta_true) about 0.10-0.12, sd of
+  y_s about 0.6-0.7).
+  Streams (original order, no reshuffling) and their roles:
+    plant0         DRIFT EXAMPLE (not a recall test).  mode 0: theta(t) = 11.5 + 8.5 sin(2 pi t / 400) min, no
+                   changepoints: theta is continuous at the constructed boundaries.  Segments = quarter periods
+                   (100 rows = 25 batches; boundaries at t = 100, 200, ...): known by construction, not changepoints;
+                   regime label = quarter type (t - 1) // 100 mod 4 (rising-high, falling-high, falling-low,
+                   rising-low).  Every type recurs 3 times with the same theta path on fresh rows (aligned phases).
+                   Prior box [3, 21] min (the runner's).
+    plant1         NON-RECURRING CONTROL.  mode 1: staircase 5, 10, ..., 30 min, 200 rows per level (changepoints at
+                   rows 200, 400, ...: batches 50, 100, ...).  Monotone, NO level is revisited (every query is a first
+                   visit).  Prior box widened to [1, 30] min (levels 25 and 30 lie outside the runner's [3, 21];
+                   the npz covers 1-30).
+    plant1-replay  RECURRENCE TEST, SEMI-SYNTHETIC (flagged in every output): mode-1 rows cut into 4 disjoint 50-row
+                   chunks per level
+                   (the first 48 rows of a chunk = 12 batches of 4), the 24 chunks re-played in a seeded order without
+                   two consecutive chunks of one level, each level's chunks in their original order; no row is used
+                   twice; every level is visited 4 times.  Prior box [1, 30] min.
+  Noise sd sigma = 0.10 in the mean curve AND as the floor of s_t^2 (variant "floor"): the emulator's held-out error,
+  RMS of y_s - y_sim(x, theta) over the npz TEST rows (the split above) inside the physical x box = 0.103 (24 rows;
+  heldout_rms(); all 400 test rows: 0.189, most of them outside the box).  Not the misfit at the true theta of the
+  physical rows (evaluation information).  The mean curves are evaluated at 64 Sobol points of the physical x box
+  (standardised); the GP part works on x mapped to [0, 1]^5 by that box.  No input windows: alpha_t = 1 (--cov none).
+  Response scale (dim_screen.mc_scale_for, the rule fixed in advance; simulator, prior box and evaluation points only):
+  S^2 = mean over the 64 points of Var_theta y_sim(x, theta), theta ~ U(prior box); c = S_1D / S = 0.6135 / S
+  (plant0 S = 0.352, c = 1.743; plant1 and replay S = 0.408, c = 1.503); y and y_sim are multiplied by c in the mean
+  curves (eps 0.45, beta 1 and k_var 0.5 of the synthetic screen unchanged), not in the fuser.  --mc_scale 1 = unscaled.
+  Carry-over baseline (source "carry", default for these streams): one filter over the whole stream with the usual
+  transition across the segment boundaries (no reset).
+RCAM wind jump (rcam_stream_windjump.csv): NOT used.  y = Va + theta exactly (closed-form simulator, no discrepancy),
+  theta is y - x on every row, the true theta jitters N(0, 0.3^2) around 6 segment levels, none of which is revisited
+  (closest pair 2.5 m/s apart), and rows 3000-5999 are an artifact of the generator (theta = 0).  make_real_stream
+  refuses it with this reason.
+"""
+from __future__ import annotations
+
+import io
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+
+from .dim_screen import SOBOL_EVAL_SEED, sobol
+
+ROOT = Path(__file__).resolve().parents[2]
+REAL = ("plant0", "plant1", "plant1-replay")
+ROLE = {"plant0": "drift example (not a recall test)", "plant1": "non-recurring control",
+        "plant1-replay": "recurrence test [SEMI-SYNTHETIC]"}
+X_COLS = ("W", "R", "M1", "M2", "Q")
+DESIGN_LO = np.array([10.0, 50.0, 1.0, 1.0, 50.0])      # physical x box (design ranges of W, R, M1, M2, Q)
+DESIGN_HI = np.array([15.0, 100.0, 3.0, 3.0, 100.0])
+SIGMA_PLANT = 0.10                                       # held-out emulator error inside the box (heldout_rms: 0.103)
+RCAM_REASON = ("RCAM wind jump is not suitable for the recall screen: y = Va + theta exactly (closed form, no "
+               "discrepancy), so theta = y - x on every row; no theta level is revisited (closest pair 2.5 m/s apart); "
+               "rows 3000-5999 hold theta = 0 (an artifact of the generator).")
+
+
+class PlantSimEmulator:
+    """The runner's transforms and NN emulator (run_plantSim_v3_std.init_pipeline, CPU loading)."""
+
+    def __init__(self, npz: str = "factory_aggregated.npz", bundle: str = "nn_std.bundle.joblib"):
+        import joblib
+        import torch
+        import torch.nn as nn
+        from sklearn.model_selection import train_test_split
+        from sklearn.preprocessing import StandardScaler
+        self.torch = torch
+        d = np.load(ROOT / npz, allow_pickle=True)
+        X, y, th = d["X"], d["y"], d["theta"]
+        X_tr, X_te, y_tr, y_te, th_tr, th_te = train_test_split(X, y, th, test_size=0.2, random_state=0, shuffle=True)
+        self.test = (np.asarray(X_te, float), np.asarray(y_te, float), np.asarray(th_te, float).reshape(-1))
+        self.xs = StandardScaler().fit(X_tr)
+        self.ths = StandardScaler().fit(np.asarray(th_tr).reshape(-1, 1))
+        a = np.abs(np.asarray(y_tr, float))
+        self.c = float(np.median(a[a > 0]))
+        self.ys = StandardScaler().fit(self._ylog(y_tr).reshape(-1, 1))
+        self.theta_mu, self.theta_sd = float(self.ths.mean_[0]), float(self.ths.scale_[0])
+        layers, prev = [], 6
+        for h in (128, 64, 32):
+            layers += [nn.Linear(prev, h), nn.ReLU()]
+            prev = h
+        layers.append(nn.Linear(prev, 1))
+        self.net = nn.Sequential(*layers).eval()
+        orig = torch.storage._load_from_bytes
+        torch.storage._load_from_bytes = lambda b: torch.load(io.BytesIO(b), map_location="cpu", weights_only=False)
+        try:
+            sd = joblib.load(ROOT / bundle)["state_dict"]
+        finally:
+            torch.storage._load_from_bytes = orig
+        sd = {k[len("net."):] if k.startswith("net.") else k: v for k, v in sd.items()}
+        self.net.load_state_dict(sd)
+        for p in self.net.parameters():
+            p.requires_grad_(False)
+
+    def _ylog(self, y):
+        y = np.asarray(y, float).reshape(-1)
+        return np.sign(y) * np.log1p(np.abs(y) / self.c)
+
+    def x_s(self, X):
+        return self.xs.transform(np.asarray(X, float)).astype(np.float32).astype(np.float64)
+
+    def theta_s(self, th_min):
+        return (np.asarray(th_min, float) - self.theta_mu) / self.theta_sd
+
+    def y_s(self, y):
+        return self.ys.transform(self._ylog(y).reshape(-1, 1)).ravel().astype(np.float32).astype(np.float64)
+
+    def y_sim(self, x_s, theta_s):
+        x_s = np.asarray(x_s, np.float32).reshape(-1, 5)
+        th = np.asarray(theta_s, np.float32).reshape(-1)
+        M, N = th.shape[0], x_s.shape[0]
+        Xf = np.concatenate([np.broadcast_to(x_s[None], (M, N, 5)), np.broadcast_to(th[:, None, None], (M, N, 1))], -1)
+        with self.torch.no_grad():
+            out = self.net(self.torch.from_numpy(np.ascontiguousarray(Xf.reshape(M * N, 6))))
+        return out.numpy().reshape(M, N).astype(np.float64)
+
+
+_EMU = None
+_HELD = None
+
+
+def emulator() -> PlantSimEmulator:
+    global _EMU
+    if _EMU is None:
+        _EMU = PlantSimEmulator()
+    return _EMU
+
+
+class PlantProblem:
+    """dim_screen problem: x = standardised (W, R, M1, M2, Q), theta = standardised arrival time (1-D)."""
+    kind = "plant"
+    unit = "min"
+
+    def __init__(self, prior_min=(3.0, 21.0), box=None):
+        self.emu = emulator()
+        self.dx, self.dth = 5, 1
+        self.lo = np.array([self.emu.theta_s(prior_min[0])], float)
+        self.hi = np.array([self.emu.theta_s(prior_min[1])], float)
+        self.prior_min = tuple(float(v) for v in prior_min)
+        self.sigma = SIGMA_PLANT
+        self.sigma_floor = SIGMA_PLANT
+        self.err_scale = self.emu.theta_sd
+        self.box_lo, self.box_hi = box
+        self.name = f"plant[{prior_min[0]:g},{prior_min[1]:g}]"
+
+    def ysim(self, X, TH):
+        return self.emu.y_sim(X, np.asarray(TH, float).reshape(-1, 1)[:, 0])
+
+    def to_unit(self, X):
+        return (np.asarray(X, float).reshape(-1, 5) - self.box_lo) / (self.box_hi - self.box_lo)
+
+    def eval_points(self, n: int):
+        return self.box_lo + (self.box_hi - self.box_lo) * sobol(5, n, SOBOL_EVAL_SEED)
+
+    def min_sse(self, X, y, G: int = 1201):
+        grid = np.linspace(self.lo[0], self.hi[0], G)
+        ys = self.ysim(X, grid[:, None])
+        return float(((np.asarray(y, float)[None, :] - ys) ** 2).sum(1).min())
+
+
+def plant_frame(mode: int):
+    import pandas as pd
+    d = pd.read_csv(ROOT / "physical_data.csv")
+    d = d[d["mode"] == mode].sort_values("t").reset_index(drop=True)
+    return d
+
+
+def _box():
+    """The physical x box (design ranges) in standardised units."""
+    emu = emulator()
+    return emu.x_s(DESIGN_LO[None, :])[0], emu.x_s(DESIGN_HI[None, :])[0]
+
+
+def heldout_rms() -> dict:
+    """Emulator error on the npz test rows (the runner's split) inside the physical x box: the justification of
+    sigma = 0.10 (no physical row and no true theta of a stream is used)."""
+    global _HELD
+    if _HELD is not None:
+        return _HELD
+    emu = emulator()
+    X, y, th = emu.test
+    inb = np.all((X >= DESIGN_LO) & (X <= DESIGN_HI), 1)
+    out = {}
+    for name, sel in (("in_box", inb), ("all", np.ones(len(X), bool))):
+        xs, ys, ts = emu.x_s(X[sel]), emu.y_s(y[sel]), emu.theta_s(th[sel])
+        r = ys - np.array([emu.y_sim(xs[i:i + 1], ts[i:i + 1])[0, 0] for i in range(len(xs))])
+        out[name] = dict(n=int(sel.sum()), rms=float(np.sqrt((r * r).mean())), mean=float(r.mean()))
+    _HELD = out
+    return out
+
+
+def _batches(rows_idx, X_s, Y_s, TH_s, B, seg, reg, t0):
+    out = []
+    for i in range(0, len(rows_idx) - B + 1, B):
+        r = rows_idx[i:i + B]
+        out.append(dict(x=X_s[r], y=Y_s[r], th=np.array([TH_s[r].mean()]), seg=seg, reg=reg, N=B, lo=None, hi=None,
+                        rows=[int(v) for v in r], n_in_seg=len(out) + 1))
+    return out
+
+
+def replay_order(seed: int, n_levels: int = 6, n_chunks: int = 4) -> list:
+    """Seeded order of (level, chunk): each level n_chunks times, chunks of a level in order, no level twice in a row."""
+    rng = np.random.default_rng([int(seed), 991])
+    while True:
+        left = [n_chunks] * n_levels
+        seq, last, ok = [], -1, True
+        for _ in range(n_levels * n_chunks):
+            cand = [l for l in range(n_levels) if left[l] > 0 and l != last]
+            if not cand:
+                ok = False
+                break
+            l = int(rng.choice(cand))
+            seq.append((l, n_chunks - left[l]))
+            left[l] -= 1
+            last = l
+        if ok:
+            return seq
+
+
+def make_real_stream(name: str, seed: int, batch: int = 4):
+    """A dim_screen stream: batches (x, y, th, seg, reg, N), segments (tau, len, reg, revisit), fam = the problem."""
+    if name == "rcam":
+        raise SystemExit(RCAM_REASON)
+    if name not in REAL:
+        raise SystemExit(f"--real {name!r}: one of {', '.join(REAL)} (rcam: refused)")
+    emu = emulator()
+    box = _box()
+    B = int(batch)
+    if name == "plant0":
+        d = plant_frame(0)
+        prob = PlantProblem((3.0, 21.0), box)
+    else:
+        d = plant_frame(1)
+        prob = PlantProblem((1.0, 30.0), box)
+    X_s = emu.x_s(d[["W", "R", "M1", "M2", "Q"]].to_numpy(float))
+    Y_s = emu.y_s(d["NetRevenue"].to_numpy(float))
+    TH = d["CustomerLbd_min"].to_numpy(float)
+    TH_s = emu.theta_s(TH)
+    t_col = d["t"].to_numpy(int)
+    plan = []                        # (rows, regime label)
+    if name == "plant0":
+        for q0 in range(0, len(d), 100):
+            rows = np.arange(q0, min(q0 + 100, len(d)))
+            plan.append((rows, int(((t_col[rows[0]] - 1) // 100) % 4)))
+    elif name == "plant1":
+        for l0 in range(0, len(d), 200):
+            rows = np.arange(l0, min(l0 + 200, len(d)))
+            plan.append((rows, int(l0 // 200)))
+    else:
+        for lev, ch in replay_order(seed):
+            r0 = 200 * lev + 50 * ch
+            plan.append((np.arange(r0, r0 + 48), lev))
+    batches, segments, seen = [], [], set()
+    for k, (rows, lab) in enumerate(plan):
+        bs = _batches(rows, X_s, Y_s, TH_s, B, k, lab, len(batches))
+        segments.append(dict(reg=lab, s0=0, len=len(bs), tau=len(batches), revisit=lab in seen))
+        seen.add(lab)
+        batches.extend(bs)
+    used = [r for b in batches for r in b["rows"]]
+    assert len(used) == len(set(used)), "a row is used twice"
+    sd_y = float(np.std(Y_s))
+    info = dict(name=name, role=ROLE[name], semi_synthetic=(name == "plant1-replay"), rows=len(used), batch=B,
+                n_batches=len(batches), n_segments=len(segments), labels=[s["reg"] for s in segments],
+                prior_min=list(prob.prior_min), sd_y_s=sd_y, sigma=prob.sigma, sigma_floor=prob.sigma_floor,
+                x_box=dict(lo=DESIGN_LO.tolist(), hi=DESIGN_HI.tolist()), heldout=heldout_rms(),
+                changepoints=("none: theta continuous at the constructed boundaries" if name == "plant0" else
+                              "level changes at the segment boundaries"))
+    return SimpleNamespace(seed=int(seed), fam=prob, batches=batches, segments=segments,
+                           label=name + ("[SEMI-SYNTHETIC]" if name == "plant1-replay" else ""),
+                           semi_synthetic=(name == "plant1-replay"), info=info, th_info={})
+
+
+def facts(B: int = 4) -> None:
+    """Prints the facts of the PlantSim streams: theta path, segments, revisits, misfit of the emulator at the truth."""
+    emu = emulator()
+    h = heldout_rms()
+    print(f"emulator error on the npz test rows: inside the physical x box {h['in_box']['n']} rows, RMS "
+          f"{h['in_box']['rms']:.4f} (mean {h['in_box']['mean']:+.4f}) -> sigma = {SIGMA_PLANT}; all {h['all']['n']} "
+          f"test rows RMS {h['all']['rms']:.4f}", flush=True)
+    from .dim_screen import mc_scale_for
+    for name in REAL:
+        st = make_real_stream(name, 1020, B)
+        c, S_p, S1 = mc_scale_for(st.fam, st.fam.eval_points(64), "auto")
+        print(f"{name} ({ROLE[name]}): response scale S {S_p:.4f}, S_1D {S1:.4f}, c {c:.4f}", flush=True)
+        prob = st.fam
+        th = np.array([b["th"][0] for b in st.batches]) * emu.theta_sd + emu.theta_mu
+        r = np.concatenate([b["y"] - prob.ysim(b["x"], b["th"][None, :])[0] for b in st.batches])
+        y = np.concatenate([b["y"] for b in st.batches])
+        print(f"{st.label}: {len(st.batches)} batches of {B} rows, {len(st.segments)} segments "
+              f"(labels {st.info['labels']}), revisit segments {sum(s['revisit'] for s in st.segments)}; theta per batch "
+              f"{th.min():.2f}-{th.max():.2f} min; prior box {prob.prior_min} min; emulator misfit at the truth: mean "
+              f"{r.mean():+.4f}, RMS {np.sqrt((r * r).mean()):.4f} (sd of y_s {y.std():.4f})", flush=True)
+        if name == "plant0":
+            segs = st.segments
+            for lab in range(4):
+                vis = [s for s in segs if s["reg"] == lab]
+                paths = [np.array([st.batches[s["tau"] + i]["th"][0] for i in range(s["len"])]) for s in vis]
+                dmax = max(float(np.abs(p - paths[0]).max()) for p in paths) * emu.theta_sd
+                print(f"  quarter type {lab}: {len(vis)} visits, theta path {paths[0][0] * emu.theta_sd + emu.theta_mu:.2f} -> "
+                      f"{paths[0][-1] * emu.theta_sd + emu.theta_mu:.2f} min, max difference between visits {dmax:.4f} min")
+
+
+if __name__ == "__main__":
+    facts(int(sys.argv[1]) if len(sys.argv) > 1 else 4)
