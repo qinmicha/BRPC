@@ -22,10 +22,12 @@ progress), else the summary stops and names the missing ones (with --allow_missi
 stdout).  --jobs FILE ... checks the given jobs files against all folders instead of each folder's jobs.txt.
 
 Grouping.  Condition = the file-name prefix before the first "__" (the launcher's job name); variant = "<kappa>/<s2>"
-of the run's config (kappa label of the screen, s2 = the fuser's likelihood scale mode).  Every run of one condition
-must have the same configuration apart from kappa and s2 (stream options, design, phases, particles, horizon, sources,
-tuned settings, sigma_eps, mean-curve sigma, noise sd), else the summary stops; the same (condition, variant, seed)
-twice also stops it.  Expected seeds: --seeds (default: every seed found); a (condition, variant) without one of them
+of the run's config (kappa label of the screen, s2 = the fuser's likelihood scale mode).  Every run of the summary
+(every seed, variant and condition, all folders) must have the same gate, oracle gate, v4.2 path, particles, horizon,
+phases, sources and tuned settings (file and values; sigma_eps aside), else the summary stops and names the difference
+(e.g. a leftover smoke JSON with 32 particles); every run of one condition must moreover have the same stream options,
+design, sigma_eps, mean-curve sigma and noise sd (all but kappa and s2); the same (condition, variant, seed) twice also
+stops it.  Expected seeds: --seeds (default: every seed found); a (condition, variant) without one of them
 stops the summary unless --allow_missing (then every comparison uses the seeds both sides have, and every table cell
 with fewer seeds than expected says how many entered, e.g. "(2/3 seeds)").
 
@@ -48,7 +50,9 @@ candidates; a source that does not fire keeps the local estimate, as in the scre
   match rate: share of queries where the grid rule retains an entrance (the method borrows).
   false matches: on first visits (in streams without recurrence: every query) the share matched, the error of
     distance and of local on the matched queries, their difference, and the true-curve window distance of the top
-    retained entrance (dtrue_top).
+    retained entrance (dtrue_top); n_queries of the share = first-visit queries, of the others = matched first visits.
+  n_queries in summary.csv: the queries the row's numbers come from (variant - reference and --compare: the queries of
+    the variant's seeds paired with the other side).
   Holm adjustment within a family of tests over the variants: (condition, split) for distance - flat and for all - flat;
     (condition, source, split) for variant - reference; (condition, source, restriction) for short - long; (A:B, source,
     split) for --compare.  A test whose per-seed values are all exactly 0 leaves its family ("zero"); tests with
@@ -89,14 +93,32 @@ def _fail(msg: str) -> None:
     raise SystemExit(f"summarize_v44: {msg}")
 
 
+RUN_KEYS = ("gate", "oracle_gate", "v42", "particles", "horizon", "phases", "priors")
+
+
+def _tuned(settings: dict) -> dict:
+    """The tuned settings of a run (all but sigma_eps and fp_sigma, its value in the mean-curve
+    fit, set per condition), the tuned file as a posix path."""
+    s = {k: settings.get(k) for k in sorted(settings) if k not in ("sigma_eps", "fp_sigma")}
+    if s.get("tuned") is not None:
+        s["tuned"] = Path(str(s["tuned"])).as_posix()
+    return s
+
+
+def run_key(conf: dict, settings: dict) -> dict:
+    """What every run of a summary must share, across seeds, variants and conditions: gate, oracle gate, v4.2 path,
+    particles, horizon, phases, sources and the tuned settings (file and values)."""
+    return dict({k: conf.get(k) for k in RUN_KEYS}, settings=_tuned(settings))
+
+
 def cond_key(conf: dict, settings: dict) -> str:
     """Everything of a run's configuration that must agree within a condition (all but kappa, s2 and the seeds)."""
     v = dict(conf.get("v44") or {})
     v.pop("s2", None)
     v.pop("kappa_kind", None)
-    c = {k: conf.get(k) for k in ("phases", "cfg", "design", "particles", "horizon", "priors")}
-    s = {k: settings.get(k) for k in sorted(settings) if k not in ("tuned",)}
-    return json.dumps(dict(c, v44=v, settings=s), sort_keys=True)
+    c = {k: conf.get(k) for k in ("cfg", "design") + RUN_KEYS}
+    return json.dumps(dict(c, v44=v, settings=_tuned(settings), sigma_eps=settings.get("sigma_eps"),
+                           fp_sigma=settings.get("fp_sigma")), sort_keys=True)
 
 
 def stream_ident(streams: list) -> str:
@@ -142,8 +164,26 @@ def load(dirs: List[str]) -> List[dict]:
                 seeds[s] = dict(data=seed_data(steps, sc), ident=stream_ident(sts),
                                 streams=[dict(seed=int(st["seed"]), v44=st["v44"], alpha=st.get("alpha")) for st in sts])
             runs.append(dict(path=str(p), cond=cond, var=var, key=cond_key(conf, js["settings"]), seeds=seeds,
+                             run=run_key(conf, js["settings"]),
                              opts=dict(cfg=conf.get("cfg"), noise_sd=conf["v44"].get("noise_sd"))))
     return runs
+
+
+def check_runs(runs: List[dict]) -> None:
+    """Every run (seed, variant, condition) must share run_key, else stop and name the first difference (e.g. a
+    leftover smoke JSON with 32 particles)."""
+    if not runs:
+        return
+    r0 = runs[0]
+    for r in runs[1:]:
+        if r["run"] != r0["run"]:
+            a, b = r0["run"], r["run"]
+            diff = [f"{k}: {a.get(k)!r} vs {b.get(k)!r}" for k in RUN_KEYS if a.get(k) != b.get(k)]
+            diff += [f"settings {k}: {a['settings'].get(k)!r} vs {b['settings'].get(k)!r}"
+                     for k in sorted(set(a["settings"]) | set(b["settings"]))
+                     if a["settings"].get(k) != b["settings"].get(k)]
+            _fail(f"run settings differ between {r0['path']} and {r['path']} ({'; '.join(diff)}); every run of a "
+                  f"summary must have the same gate, particles, horizon, phases, sources and tuned settings")
 
 
 def read_jobs(path: Path) -> List[str]:
@@ -309,6 +349,7 @@ def qkey(v: dict, srcs: tuple, sp: str, seeds) -> str:
 
 # ------------------------------------------------------------------------------------------------------------- summary
 def build(runs: List[dict], seeds_exp: Optional[List[int]], allow_missing: bool, refs: List[str]) -> dict:
+    check_runs(runs)
     conds: Dict[str, dict] = {}
     for r in runs:
         c = conds.setdefault(r["cond"], dict(key=r["key"], first=r["path"], opts=r["opts"], vars={}))
@@ -439,10 +480,12 @@ def tables(B: dict) -> tuple:
                              for vn in vars_}
                 keys = {vn: qkey(V[vn], (dsrc, "flat"), sp, V[vn]["seeds"]) for vn in vars_}
                 fam[dsrc] = family(vars_, dfl[dsrc], keys)
-            dref, href = {}, {}
+            dref, href, nqp = {}, {}, {}
             others = [vn for vn in vars_ if vn != ref]
             if ref is not None:
                 R = V[ref]["seeds"]
+                for vn in others:              # queries of the seeds paired with the reference
+                    nqp[vn] = sum(sb[sp]["n"] for s, sb in V[vn]["seeds"].items() if s in R)
                 for src in SOURCES:
                     keys = {}
                     for vn in others:
@@ -476,7 +519,7 @@ def tables(B: dict) -> tuple:
                 if ref and vn != ref:
                     for src in SOURCES:
                         rows.append(_row(cn, vn, src, sp, "diff_ref", dref[(vn, src)], href[src][0][vn], href[src][1],
-                                         ref=ref, nq=nq[vn]))
+                                         ref=ref, nq=nqp[vn]))
             if ref and others:
                 md.append(f"\nall - ref: " + "; ".join(f"{vn} {ci(dref[(vn, 'all')])} (Holm {pc(href['all'][0][vn])})"
                                                       for vn in others))
@@ -511,18 +554,19 @@ def tables(B: dict) -> tuple:
             md.append("\nHolm families: " + ". ".join(fams) + ".")
         # ---- false matches (first visits)
         md.append(f"\n### {cn}: matches at first visits (false matches; every query when the stream has no revisit)\n")
-        md.append("| variant | first-visit queries | share matched | err distance (matched) | err local (matched) | "
-                  "distance - local (matched) | dtrue_top (matched) |")
-        md.append("|---|---|---|---|---|---|---|")
+        md.append("| variant | first-visit queries | matched | share matched | err distance (matched) | err local "
+                  "(matched) | distance - local (matched) | dtrue_top (matched) |")
+        md.append("|---|---|---|---|---|---|---|---|")
         for vn in vars_:
             S_ = V[vn]["seeds"]
             st_ = {k: stat({s: sb["false"][k] for s, sb in S_.items()}) for k in ("share", "err_dist", "err_local",
                                                                                    "diff", "dtrue_top")}
             nf = sum(sb["false"]["n_first"] for sb in S_.values())
-            md.append(f"| {vn} | {nf} | {ci(st_['share'])} | {ci(st_['err_dist'])} | {ci(st_['err_local'])} | "
+            nm = sum(sb["false"]["n_matched"] for sb in S_.values())
+            md.append(f"| {vn} | {nf} | {nm} | {ci(st_['share'])} | {ci(st_['err_dist'])} | {ci(st_['err_local'])} | "
                       f"{ci(st_['diff'])} | {ci(st_['dtrue_top'])} |")
-            for k, s in st_.items():
-                rows.append(_row(cn, vn, "distance", "first", f"false_{k}", s, nq=nf))
+            for k, s in st_.items():   # share: of the first-visit queries; the others: of the matched ones
+                rows.append(_row(cn, vn, "distance", "first", f"false_{k}", s, nq=nf if k == "share" else nm))
         # ---- s_t^2 / noise variance, cov alphas (streams of the expected seeds)
         md.append(f"\n### {cn}: s_t^2 / noise variance by batch size (share below {LOW}, mean of the stream medians), "
                   f"guard hits; alpha of the cov-* rules\n")
@@ -609,7 +653,9 @@ def compare(B: dict, pairs: List[str]) -> tuple:
                 for v in common:
                     x = st_[v]
                     cells.append(f"{ci(x)} | {pc(res[v])}")
-                    rows.append(dict(_row(f"{a}-{b}", v, src, sp, "diff_cond", x, res[v], m), ref=b))
+                    A = conds[a]["vars"][v]["seeds"]
+                    nqa = sum(A[s][sp]["n"] for s in A if s in conds[b]["vars"][v]["seeds"])
+                    rows.append(dict(_row(f"{a}-{b}", v, src, sp, "diff_cond", x, res[v], m, nq=nqa), ref=b))
                 md.append(f"| {sp} | {src} | " + " | ".join(cells) + f" | {text} |")
     return rows, md
 

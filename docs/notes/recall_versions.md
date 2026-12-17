@@ -579,14 +579,17 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   short_late / long_late (super-cycles after the first) in cycle conditions; match rate, false matches, s_t^2 report
   and cov alphas of the expected seeds; Holm within families, where all-zero tests leave and tests with bit-identical
   per-query inputs count once ("identical to X"), family sizes in every table; seed counts in cells with fewer seeds;
-  a check that every job x seed of the jobs file has its JSON; seeds.csv per seed; --compare A:B paired differences
+  a check that every job x seed of the jobs file has its JSON; the run settings (gate, particles, horizon, phases,
+  sources, tuned settings) checked equal across every seed, variant and condition; query counts of the rows that come
+  from the matched first visits or the paired seeds only; seeds.csv per seed; --compare A:B paired differences
   between conditions, refused unless both are the same streams (phase, t, n, theta*)), calib/recall/test_screen_v44.py,
   launcher figs/recall/logs/s02_v44_run.sh with s02_v44_{batch1, batch2_noise, batch2_noncyclic, batch2_cycle}.jobs.
 - Notes for reading the results: cov-range-adj's cap min(1, .) also gives full batches weights below 1 (mean alpha
   about 0.94 at K = 4 on full windows); Ha5 / Pa5 are not paired with H / P (the a1 range changes the rejection
   sampling and with it the segment lengths); eps, beta, q, h and w_flat stay at their values tuned at noise 0.2 also
   when sigma_eps is told the truth; no_reuse separates phase-averaged curves, so a similar aligned window still exists
-  for a third to over half of the segment starts (hence sim / nosim).
+  for a third to over half of the segment starts (hence sim / nosim); in the cycle streams with drift the confusable
+  partners share the drift sign but reflect independently, so their separation can shrink (seed 1022: 0.3 to 0.054).
 - Commands: `bash figs/recall/logs/s02_v44_run.sh <batch>` (SEEDS in the script; a finished JSON is skipped), then
   `python -m calib.recall.summarize_v44 --dir figs/recall/s02/v4.4/<batch> --seeds 1020 1021 1022` (batch2_noise:
   add `--compare H_n0.1_sigtrue:H_n0.1_sig0.2 ...`).
@@ -596,4 +599,15 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
 - Code: quick_theta_screen.py, theta_fuse_pf.py (s2_mode, batch_scale; default path unchanged), multiregime.py
   (v4.4 fields and plans; defaults unchanged), summarize_v44.py (new), test_screen_v44.py (new). driver.py and the
   full runner unchanged.
-- Results: none yet.
+- Results (validation seeds 1020-1022; theta MAE of the distance source; summaries in figs/recall/s02/v4.4/<batch>/summary;
+  3 seeds, trends only):
+  batch 1: covered length against quarters at K = 4: identical for quarter-aligned windows; uniform starts H 0.0584 -> 0.0423,
+  P 0.1213 -> 0.1045; random widths H 0.0560 -> 0.0350, P 0.1034 -> 0.0768 (only the last survives Holm). No floor: changes
+  of at most 0.0007. a1 = 5: H 0.0363 (flat 0.1386), P 0.1833 (flat 0.2690), 96% of the revisit queries matched.
+  noise: H 0.0346 / 0.0438 / 0.0830 and P 0.0937 / 0.0937 / 0.0942 at noise 0.1 / 0.2 / 0.4 (sigma_eps true, floor); flat
+  H 0.1076 / 0.1325 / 0.1851, P 0.1930 / 0.2007 / 0.2316. No floor: at most +0.0019.
+  non-cyclic: increasing theta with 80 segments: distance 0.028 (H), 0.046 (P) against flat 0.091, 0.189 (a similar window,
+  the segment just before, always exists). no_reuse: queries without a truly similar window are matched in 19-42% of the
+  cases; distance - flat there -0.003, +0.012 (nr10 H, P), -0.007, -0.058 (nr18w H, P).
+  cycle: distance - flat, after the first super-cycle: short lag -0.050 (H), -0.109 (P); long lag -0.070 (H), -0.094 (P);
+  drift 2.5: short -0.047, -0.098; long -0.069, -0.098. Match rate at revisits 0.985 or more.

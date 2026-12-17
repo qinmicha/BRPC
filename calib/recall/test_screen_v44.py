@@ -27,8 +27,11 @@ multiregime.py, summarize_v44.py).
    variant counts once as "identical to", a zero test leaves the family, family sizes), the cov alphas of the expected
    seeds only, the seed count of cells with fewer seeds, the jobs check (missing JSONs named, refused without
    --allow_missing), the sim / nosim split of a no_reuse condition and the short_late / long_late split and short - long
-   table of a cycle condition (by hand), refusals (missing seed, incompatible configurations under one condition name,
-   a seed twice);
+   table of a cycle condition (by hand), the t intervals by hand (2 df; paired for differences, between seeds for
+   levels: a normal or an unpaired interval in their place fails), the query counts (matched first visits for the
+   matched-only false-match numbers, paired seeds for variant - reference), refusals (missing seed, incompatible
+   configurations under one condition name, run settings that differ between runs of a summary: particles, gate,
+   horizon, tuned settings; a seed twice);
 9. the launcher has LF line endings and parses (bash -n).
 """
 from __future__ import annotations
@@ -451,6 +454,36 @@ def test_summary():
     dr = np.mean([per[("cov-range:4/nofloor", s)][0] - per[("4/floor", s)][0] for s in (1020, 1021, 1022)])
     assert abs(float(row("cov-range:4/nofloor", "distance", "all", "diff_ref")["mean"]) - dr) < 6e-5
     assert row("cov-range:4/nofloor", "distance", "all", "diff_ref")["ref"] == "4/floor"
+    # intervals by hand: the difference's t interval (2 df) of the per-seed differences (paired); the level's t interval
+    # of the per-seed MAEs (between seeds); a normal interval or an unpaired one in their place is told apart
+    from scipy.stats import t as tdist
+    t2 = float(tdist.ppf(0.975, 2))
+    dd = np.array([per[("cov-range:4/nofloor", s)][0] - per[("4/floor", s)][0] for s in (1020, 1021, 1022)])
+    se = float(dd.std(ddof=1)) / math.sqrt(3)
+    r_ = row("cov-range:4/nofloor", "distance", "all", "diff_ref")
+    lo, hi, pv = float(r_["lo"]), float(r_["hi"]), float(r_["p"])
+    assert abs(lo - (dd.mean() - t2 * se)) < 6e-5 and abs(hi - (dd.mean() + t2 * se)) < 6e-5
+    assert abs(pv - 2.0 * float(tdist.sf(abs(dd.mean()) / se, 2))) < 6e-5
+    assert (t2 - 1.959964) * se > 2e-4, "the per-seed differences do not tell a normal interval from the t interval"
+    assert abs(hi - (dd.mean() + 1.959964 * se)) > 1e-4                       # a normal interval would fail above
+    xa = np.array([per[("cov-range:4/nofloor", s)][0] for s in (1020, 1021, 1022)])
+    xb = np.array([per[("4/floor", s)][0] for s in (1020, 1021, 1022)])
+    se_u = math.sqrt(xa.var(ddof=1) / 3 + xb.var(ddof=1) / 3)                 # unpaired (Welch) standard error
+    assert abs(se_u - se) * t2 > 2e-4 and abs(hi - (dd.mean() + t2 * se_u)) > 1e-4
+    r_ = row("4/floor", "distance", "all", "mae")
+    se_l = float(xb.std(ddof=1)) / math.sqrt(3)
+    assert abs(float(r_["hi"]) - (xb.mean() + t2 * se_l)) < 6e-5 and abs(float(r_["lo"]) - (xb.mean() - t2 * se_l)) < 6e-5
+    assert abs(float(r_["hi"]) - (xb.mean() + 1.959964 * se_l)) > 1e-4
+    # query counts: the share of first visits matched counts first visits; the matched-only numbers count matched ones
+    nf = nm = 0
+    for s in (1020, 1021, 1022):
+        st = json.loads((d / f"H__k4_floor__s{s}.json").read_text(encoding="utf-8"))["streams"][0]["steps"]
+        nf += sum(q["visit"] == "first" for q in st)
+        nm += sum(q["visit"] == "first" and q["matched"] for q in st)
+    assert 0 < nm < nf
+    assert row("4/floor", "distance", "first", "false_share")["n_queries"] == str(nf)
+    for k in ("err_dist", "err_local", "diff", "dtrue_top"):
+        assert row("4/floor", "distance", "first", f"false_{k}")["n_queries"] == str(nm)
     # seeds.csv; --compare between two conditions (a copy of H under another name: every difference 0)
     sr = list(csv.DictReader(open(tmp / "o" / "seeds.csv", encoding="utf-8")))
     x = [r for r in sr if r["variant"] == "4/floor" and r["seed"] == "1021" and r["split"] == "all"][0]
@@ -576,6 +609,14 @@ def test_summary():
         SV.main(["--dir", str(d), "--seeds", "1020", "1021", "1022", "--allow_missing", "--out", str(tmp / "o3")])
     m3 = (tmp / "o3" / "tables.md").read_text(encoding="utf-8")
     assert "MISSING" in m3 and "(2/3 seeds)" in m3
+    # with a seed missing on the reference side, variant - reference counts the queries of the paired seeds only
+    r3 = [x for x in csv.DictReader(open(tmp / "o3" / "summary.csv", encoding="utf-8"))
+          if x["variant"] == "cov-range:4/nofloor" and x["split"] == "all" and x["source"] == "distance"]
+    nall = [x for x in r3 if x["metric"] == "mae"][0]["n_queries"]
+    xr = [x for x in r3 if x["metric"] == "diff_ref"][0]
+    npair = sum(len(json.loads((d / f"H__covrange4_nofloor__s{s}.json").read_text(encoding="utf-8"))["streams"][0]["steps"])
+                for s in (1020, 1021))
+    assert xr["n_seeds"] == "2" and xr["n_queries"] == str(npair) and int(nall) > npair
     shutil.move(str(tmp / "moved.json"), str(d / "H__k4_floor__s1022.json"))
     d2 = tmp / "bad"
     d2.mkdir()
@@ -586,6 +627,19 @@ def test_summary():
         raise AssertionError("incompatible configurations accepted")
     except SystemExit as e:
         assert "another configuration" in str(e)
+    # run settings shared by every seed, variant and condition: particles, gate, horizon, tuned settings
+    for name, edit in (("S__k4_floor__s1020.json", lambda j: j["config"].update(particles=32)),
+                       ("H__k4_floor__s1023.json", lambda j: j["config"].update(particles=32)),
+                       ("S__k4_floor__s1021.json", lambda j: j["config"].update(gate=True)),
+                       ("S__k4_floor__s1022.json", lambda j: j["config"].update(horizon=2)),
+                       ("S__covrange4_nofloor__s1020.json", lambda j: j["settings"].update(eps=0.5)),
+                       ("S__covrange4_nofloor__s1021.json", lambda j: j["settings"].update(tuned="other.json"))):
+        dx = tmp / f"set_{name}"
+        dx.mkdir()
+        j = json.loads((d / "H__k4_floor__s1020.json").read_text(encoding="utf-8"))
+        edit(j)
+        (dx / name).write_text(json.dumps(j), encoding="utf-8")
+        _sv_fails(["--dir", str(d), str(dx), "--out", str(tmp / "o6")], "run settings differ")
     d3 = tmp / "dup"
     d3.mkdir()
     shutil.copy(d / "H__k4_floor__s1020.json", d3 / "H__k4_floor__s1020.json")

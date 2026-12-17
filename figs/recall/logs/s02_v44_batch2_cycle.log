@@ -1,0 +1,26 @@
+START batch2_cycle seeds=[1020 1021 1022] Thu, Dec 17, 2026  2:25:56 PM
+DONE H_cyc__covlen4_floor s1021 rc=0 Thu, Dec 17, 2026  2:27:50 PM
+DONE H_cyc__k4_floor s1021 rc=0 Thu, Dec 17, 2026  2:27:50 PM
+DONE H_cyc__k4_floor s1022 rc=0 Thu, Dec 17, 2026  2:27:50 PM
+DONE H_cyc__k4_floor s1020 rc=0 Thu, Dec 17, 2026  2:27:50 PM
+DONE H_cyc__covlen4_floor s1022 rc=0 Thu, Dec 17, 2026  2:27:50 PM
+DONE H_cyc__covlen4_floor s1020 rc=0 Thu, Dec 17, 2026  2:27:50 PM
+DONE H_cycd2.5__k4_floor s1021 rc=0 Thu, Dec 17, 2026  2:30:01 PM
+DONE H_cycd2.5__k4_floor s1020 rc=0 Thu, Dec 17, 2026  2:30:01 PM
+DONE H_cycd2.5__covlen4_floor s1021 rc=0 Thu, Dec 17, 2026  2:30:01 PM
+DONE H_cycd2.5__k4_floor s1022 rc=0 Thu, Dec 17, 2026  2:30:02 PM
+DONE H_cycd2.5__covlen4_floor s1020 rc=0 Thu, Dec 17, 2026  2:30:02 PM
+DONE H_cycd2.5__covlen4_floor s1022 rc=0 Thu, Dec 17, 2026  2:30:02 PM
+DONE P_cyc__k4_floor s1021 rc=0 Thu, Dec 17, 2026  2:31:36 PM
+DONE P_cyc__k4_floor s1020 rc=0 Thu, Dec 17, 2026  2:31:36 PM
+DONE P_cyc__covlen4_floor s1021 rc=0 Thu, Dec 17, 2026  2:31:37 PM
+DONE P_cyc__k4_floor s1022 rc=0 Thu, Dec 17, 2026  2:31:37 PM
+DONE P_cyc__covlen4_floor s1022 rc=0 Thu, Dec 17, 2026  2:31:37 PM
+DONE P_cyc__covlen4_floor s1020 rc=0 Thu, Dec 17, 2026  2:31:37 PM
+DONE P_cycd2.5__k4_floor s1021 rc=0 Thu, Dec 17, 2026  2:34:13 PM
+DONE P_cycd2.5__k4_floor s1020 rc=0 Thu, Dec 17, 2026  2:34:13 PM
+DONE P_cycd2.5__covlen4_floor s1021 rc=0 Thu, Dec 17, 2026  2:34:13 PM
+DONE P_cycd2.5__k4_floor s1022 rc=0 Thu, Dec 17, 2026  2:34:13 PM
+DONE P_cycd2.5__covlen4_floor s1022 rc=0 Thu, Dec 17, 2026  2:34:14 PM
+DONE P_cycd2.5__covlen4_floor s1020 rc=0 Thu, Dec 17, 2026  2:34:14 PM
+ALLDONE batch2_cycle Thu, Dec 17, 2026  2:34:14 PM

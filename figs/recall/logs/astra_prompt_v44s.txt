@@ -1,0 +1,13 @@
+You are an independent code reviewer (second review). Read-only: do not modify files. Short python checks are fine (interpreter .venv\Scripts\python from the repository root, OMP_NUM_THREADS=1, CUDA_VISIBLE_DEVICES empty), nothing long: experiments are running on this machine.
+
+The last commit (`git show HEAD`) adds experiment version "v4.4 screen" (docs: section "v4.4 screen" of rolled_cusum_modeling_workdoc.md, last entry of docs/notes/recall_versions.md) to the fast theta screen. Ignore untracked files.
+Intended, all opt-in, default outputs bit-identical:
+- --kappa cov-len:K / cov-range:K / cov-range-adj:K: alpha_t = c_t^K, c_t = input window width / max(x)-min(x) / min(1,(max-min)N/(N-1)).
+- --s2 floor | nofloor | nofloor-df: s_t^2 = max(sigma_eps^2, min SSE/N) | min SSE/N | min SSE/(N-1).
+- stream options partial_start, partial_width_range, a1_lo/a1_hi, noise_sd, trend stairs|ramp, cycle=[P,R,G]; --sigma_eps (noise the method assumes).
+- summarize_v44.py: per seed first, paired 95% t intervals over 3 seeds, Holm families without duplicate or identically zero tests.
+
+Look for: (a) wrong formulas; (b) truth leaking into a method; (c) random-number or stream-number mistakes that make a "paired" comparison unpaired; (d) wrong visit, lag, short/long or similar/no-similar-window labels; (e) statistics errors in the summary; (f) tests that would pass with the feature broken; (g) documentation claims the code does not support; (h) launcher faults on kill or restart.
+A first review recomputed the local estimates and MAE tables independently and found the screen correct; its findings were in the summary, labels and docs, and are fixed in this commit. Known and accepted: the resume script logs ALLBATCHES whatever the return codes (the summary checks completeness instead); eps, beta, q, h, w_flat stay tuned at noise 0.2.
+
+Report findings by severity with file:line, why, and a concrete failing scenario, and whether existing results would change; then what you verified; then what you could not check. Brief and specific. If nothing serious, say so plainly.

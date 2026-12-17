@@ -6459,8 +6459,9 @@ the tuned sigma_eps, noise sd 0.2 (bias oracles: SIGMA) and windows on the quart
   replaced, so segment lengths and design draws are those of the default stream. Visit kinds (segment field
   visit_kind, block in block): first, short (previous visit in the same block), long (previous visit in an earlier
   block: the first return in a new super-cycle). [2, 2, 5] with 80 segments: 10 regimes, 4 super-cycles, first 10,
-  short 40 (lag 2 segments), long 30 (lag 18). Works with drift (the confusable partners of group G - 1 move with their
-  base regime). Refused: P G < 2 n_confusable, P = 1 with R > 1 or G = 1 (a regime in consecutive segments), recur,
+  short 40 (lag 2 segments), long 30 (lag 18). Works with drift, but a confusable partner only shares the drift sign
+  of its base regime: each reflects independently at the drift bounds, so their separation can shrink (seed 1022: from
+  0.3 to 0.054). Refused: P G < 2 n_confusable, P = 1 with R > 1 or G = 1 (a regime in consecutive segments), recur,
   no_reuse.
 - `no_reuse` (v4.1) covers "no similar regime"; it uses the a1 range. Its feasible n_segments at d = 0.45 (v4.1: 10
   with the base b0 range, 18 with b0 in [3.5, 11.5]) also holds for seeds 1020-1022 (smoke test). no_reuse separates
@@ -6503,9 +6504,11 @@ folder>/summary). Condition = file-name prefix before "__"; variant = "<kappa>/<
   first super-cycle have little history) and a table short - long (per seed MAE short - MAE long, paired by seed) on
   all super-cycles and after the first.
 - Match rate; matches at first visits (false matches; in streams without recurrence every query): share matched, error
-  of distance and of local on those queries, their difference, dtrue_top; s_t^2 / noise variance by batch size (pooled
-  share below 0.25, mean of the stream medians, guard hits) and the alpha of the cov-* rules on full and partial
-  windows, both on the streams of the expected seeds.
+  of distance and of local on those queries, their difference, dtrue_top (query counts: first visits for the share,
+  matched first visits for the others); s_t^2 / noise variance by batch size (pooled share below 0.25, mean of the
+  stream medians, guard hits) and the alpha of the cov-* rules on full and partial windows, both on the streams of the
+  expected seeds. n_queries in summary.csv counts the queries a row's numbers come from: for variant - reference and
+  --compare only those of the seeds paired with the other side.
 - Holm within a family over the variants: (condition, split) for distance - flat and for all - flat; (condition,
   source, split) for variant - reference; (condition, source, restriction) for short - long; (A:B, source, split) for
   --compare. A test whose per-seed values are all exactly 0 leaves its family ("zero"); tests with bit-identical
@@ -6523,8 +6526,11 @@ folder>/summary). Condition = file-name prefix before "__"; variant = "<kappa>/<
   folders; the launcher logs ALLDONE whatever the return codes, so the summary checks the files; a .json.part is a run
   in progress), stops the summary unless --allow_missing: then tables.md and stdout name the missing ones, comparisons
   use the seeds both sides have, and every cell with fewer seeds than expected says how many entered ("(2/3 seeds)").
-- Numbers to 4 decimals. It also stops on a non-v4.4 or --grid file, on two runs of one condition with different
-  configurations apart from kappa and s2, and on a seed twice.
+- Numbers to 4 decimals. It also stops on a non-v4.4 or --grid file; on run settings that differ between any two runs
+  of the summary (every seed, variant and condition, all folders: gate, oracle gate, v4.2 path, particles, horizon,
+  phases, sources, tuned settings with the tuned file; sigma_eps aside), so that e.g. a leftover smoke JSON with 32
+  particles is refused; on two runs of one condition with different configurations apart from kappa and s2 (stream
+  options, design, sigma_eps, mean-curve sigma, noise sd as well); and on a seed twice.
 
 **Launcher** `bash figs/recall/logs/s02_v44_run.sh <batch>` (batch1, batch2_noise, batch2_noncyclic, batch2_cycle).
 SEEDS = "1020 1021 1022" in the script (validation seeds no earlier run used; extend the list there: finished JSONs are
@@ -6561,4 +6567,6 @@ floor the likelihood of a small batch can be over-sharp (B). The trend streams h
 phases that do not change their curves. Three validation seeds give 2 degrees of freedom per t interval. The
 cov-range-adj cap keeps full-window weights below 1 (mean about 0.94 at K = 4). Ha5 / Pa5 are not paired with H / P.
 eps, beta, q, h and w_flat are those tuned at noise 0.2 at every noise level and sigma_eps. no_reuse leaves similar
-aligned windows for a third to over half of the segment starts (read its results by sim / nosim).
+aligned windows for a third to over half of the segment starts (read its results by sim / nosim). In the cycle streams
+with drift the confusable partners share the drift sign but reflect independently, so their separation can shrink
+(seed 1022: 0.3 to 0.054).

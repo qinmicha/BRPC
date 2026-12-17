@@ -1,0 +1,65 @@
+# v4.4 screen jobs: <condition>__<variant>|<options>; run by figs/recall/logs/s02_v44_run.sh <batch>
+H__k4_floor|--design H --kappa 4 --s2 floor
+H__covlen4_floor|--design H --kappa cov-len:4 --s2 floor
+H__covrange4_floor|--design H --kappa cov-range:4 --s2 floor
+H__covrangeadj4_floor|--design H --kappa cov-range-adj:4 --s2 floor
+H__k4_nofloor|--design H --kappa 4 --s2 nofloor
+H__k4_nofloordf|--design H --kappa 4 --s2 nofloor-df
+H__covlen4_nofloor|--design H --kappa cov-len:4 --s2 nofloor
+H__covlen4_nofloordf|--design H --kappa cov-len:4 --s2 nofloor-df
+Hu__k4_floor|--design H --cfg partial_start=uniform --kappa 4 --s2 floor
+Hu__covlen4_floor|--design H --cfg partial_start=uniform --kappa cov-len:4 --s2 floor
+Hu__covrange4_floor|--design H --cfg partial_start=uniform --kappa cov-range:4 --s2 floor
+Hu__covrangeadj4_floor|--design H --cfg partial_start=uniform --kappa cov-range-adj:4 --s2 floor
+Hu__k4_nofloor|--design H --cfg partial_start=uniform --kappa 4 --s2 nofloor
+Hu__k4_nofloordf|--design H --cfg partial_start=uniform --kappa 4 --s2 nofloor-df
+Hu__covlen4_nofloor|--design H --cfg partial_start=uniform --kappa cov-len:4 --s2 nofloor
+Hu__covlen4_nofloordf|--design H --cfg partial_start=uniform --kappa cov-len:4 --s2 nofloor-df
+Hw__k4_floor|--design H --cfg partial_width_range=[0.2,0.9] --kappa 4 --s2 floor
+Hw__covlen4_floor|--design H --cfg partial_width_range=[0.2,0.9] --kappa cov-len:4 --s2 floor
+Hw__covrange4_floor|--design H --cfg partial_width_range=[0.2,0.9] --kappa cov-range:4 --s2 floor
+Hw__covrangeadj4_floor|--design H --cfg partial_width_range=[0.2,0.9] --kappa cov-range-adj:4 --s2 floor
+Hw__k4_nofloor|--design H --cfg partial_width_range=[0.2,0.9] --kappa 4 --s2 nofloor
+Hw__k4_nofloordf|--design H --cfg partial_width_range=[0.2,0.9] --kappa 4 --s2 nofloor-df
+Hw__covlen4_nofloor|--design H --cfg partial_width_range=[0.2,0.9] --kappa cov-len:4 --s2 nofloor
+Hw__covlen4_nofloordf|--design H --cfg partial_width_range=[0.2,0.9] --kappa cov-len:4 --s2 nofloor-df
+P__k4_floor|--design H --cfg partial_share=1.0 --kappa 4 --s2 floor
+P__covlen4_floor|--design H --cfg partial_share=1.0 --kappa cov-len:4 --s2 floor
+P__covrange4_floor|--design H --cfg partial_share=1.0 --kappa cov-range:4 --s2 floor
+P__covrangeadj4_floor|--design H --cfg partial_share=1.0 --kappa cov-range-adj:4 --s2 floor
+P__k4_nofloor|--design H --cfg partial_share=1.0 --kappa 4 --s2 nofloor
+P__k4_nofloordf|--design H --cfg partial_share=1.0 --kappa 4 --s2 nofloor-df
+P__covlen4_nofloor|--design H --cfg partial_share=1.0 --kappa cov-len:4 --s2 nofloor
+P__covlen4_nofloordf|--design H --cfg partial_share=1.0 --kappa cov-len:4 --s2 nofloor-df
+Pu__k4_floor|--design H --cfg partial_share=1.0 partial_start=uniform --kappa 4 --s2 floor
+Pu__covlen4_floor|--design H --cfg partial_share=1.0 partial_start=uniform --kappa cov-len:4 --s2 floor
+Pu__covrange4_floor|--design H --cfg partial_share=1.0 partial_start=uniform --kappa cov-range:4 --s2 floor
+Pu__covrangeadj4_floor|--design H --cfg partial_share=1.0 partial_start=uniform --kappa cov-range-adj:4 --s2 floor
+Pu__k4_nofloor|--design H --cfg partial_share=1.0 partial_start=uniform --kappa 4 --s2 nofloor
+Pu__k4_nofloordf|--design H --cfg partial_share=1.0 partial_start=uniform --kappa 4 --s2 nofloor-df
+Pu__covlen4_nofloor|--design H --cfg partial_share=1.0 partial_start=uniform --kappa cov-len:4 --s2 nofloor
+Pu__covlen4_nofloordf|--design H --cfg partial_share=1.0 partial_start=uniform --kappa cov-len:4 --s2 nofloor-df
+Pw__k4_floor|--design H --cfg partial_share=1.0 partial_width_range=[0.2,0.9] --kappa 4 --s2 floor
+Pw__covlen4_floor|--design H --cfg partial_share=1.0 partial_width_range=[0.2,0.9] --kappa cov-len:4 --s2 floor
+Pw__covrange4_floor|--design H --cfg partial_share=1.0 partial_width_range=[0.2,0.9] --kappa cov-range:4 --s2 floor
+Pw__covrangeadj4_floor|--design H --cfg partial_share=1.0 partial_width_range=[0.2,0.9] --kappa cov-range-adj:4 --s2 floor
+Pw__k4_nofloor|--design H --cfg partial_share=1.0 partial_width_range=[0.2,0.9] --kappa 4 --s2 nofloor
+Pw__k4_nofloordf|--design H --cfg partial_share=1.0 partial_width_range=[0.2,0.9] --kappa 4 --s2 nofloor-df
+Pw__covlen4_nofloor|--design H --cfg partial_share=1.0 partial_width_range=[0.2,0.9] --kappa cov-len:4 --s2 nofloor
+Pw__covlen4_nofloordf|--design H --cfg partial_share=1.0 partial_width_range=[0.2,0.9] --kappa cov-len:4 --s2 nofloor-df
+Ha5__k4_floor|--design H --cfg a1_lo=5 a1_hi=5 --kappa 4 --s2 floor
+Ha5__covlen4_floor|--design H --cfg a1_lo=5 a1_hi=5 --kappa cov-len:4 --s2 floor
+Ha5__covrange4_floor|--design H --cfg a1_lo=5 a1_hi=5 --kappa cov-range:4 --s2 floor
+Ha5__covrangeadj4_floor|--design H --cfg a1_lo=5 a1_hi=5 --kappa cov-range-adj:4 --s2 floor
+Ha5__k4_nofloor|--design H --cfg a1_lo=5 a1_hi=5 --kappa 4 --s2 nofloor
+Ha5__k4_nofloordf|--design H --cfg a1_lo=5 a1_hi=5 --kappa 4 --s2 nofloor-df
+Ha5__covlen4_nofloor|--design H --cfg a1_lo=5 a1_hi=5 --kappa cov-len:4 --s2 nofloor
+Ha5__covlen4_nofloordf|--design H --cfg a1_lo=5 a1_hi=5 --kappa cov-len:4 --s2 nofloor-df
+Pa5__k4_floor|--design H --cfg partial_share=1.0 a1_lo=5 a1_hi=5 --kappa 4 --s2 floor
+Pa5__covlen4_floor|--design H --cfg partial_share=1.0 a1_lo=5 a1_hi=5 --kappa cov-len:4 --s2 floor
+Pa5__covrange4_floor|--design H --cfg partial_share=1.0 a1_lo=5 a1_hi=5 --kappa cov-range:4 --s2 floor
+Pa5__covrangeadj4_floor|--design H --cfg partial_share=1.0 a1_lo=5 a1_hi=5 --kappa cov-range-adj:4 --s2 floor
+Pa5__k4_nofloor|--design H --cfg partial_share=1.0 a1_lo=5 a1_hi=5 --kappa 4 --s2 nofloor
+Pa5__k4_nofloordf|--design H --cfg partial_share=1.0 a1_lo=5 a1_hi=5 --kappa 4 --s2 nofloor-df
+Pa5__covlen4_nofloor|--design H --cfg partial_share=1.0 a1_lo=5 a1_hi=5 --kappa cov-len:4 --s2 nofloor
+Pa5__covlen4_nofloordf|--design H --cfg partial_share=1.0 a1_lo=5 a1_hi=5 --kappa cov-len:4 --s2 nofloor-df
