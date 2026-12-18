@@ -33,6 +33,14 @@ factory_aggregated.npz; the transforms of calib/run_plantSim_v3_std.py, init_pip
                    (the first 48 rows of a chunk = 12 batches of 4), the 24 chunks re-played in a seeded order without
                    two consecutive chunks of one level, each level's chunks in their original order; no row is used
                    twice; every level is visited 4 times.  Prior box [1, 30] min.
+  --real_batch 20 (the 20-row control of v4.5; the original paper's main PlantSim experiment uses 20 points per batch):
+    plant1         10 batches per level (6 segments).
+    plant1-replay  2 chunks per level, rows 0-119 and 120-199 of the level (6 + 4 batches of 20), the 12 chunks in a
+                   seeded order as above (each level visited twice; no row used twice).  A level's first chunk is the
+                   only one long enough to become history (m = 6 batches: 200 rows hold one such window per level),
+                   the second (4 batches) is the revisit; first visits are queried up to n = 6, revisits up to n = 4.
+    plant0         quarter segments of 5 batches: no window of m = 6 batches, so no candidate ever (not run).
+  Labels of streams with other than 4 rows per batch end in [B<rows>] (their own random numbers).
   Noise sd sigma = 0.10 in the mean curve AND as the floor of s_t^2 (variant "floor"): the emulator's held-out error,
   RMS of y_s - y_sim(x, theta) over the npz TEST rows (the split above) inside the physical x box = 0.103 (24 rows;
   heldout_rms(); all 400 test rows: 0.189, most of them outside the box).  Not the misfit at the true theta of the
@@ -235,6 +243,10 @@ def replay_order(seed: int, n_levels: int = 6, n_chunks: int = 4) -> list:
             return seq
 
 
+REPLAY_CHUNKS = {4: [(50 * c, 48) for c in range(4)],      # (first row in the level, rows) per chunk: 12 batches each
+                 20: [(0, 120), (120, 80)]}                # 6 + 4 batches of 20 (v4.5 control)
+
+
 def make_real_stream(name: str, seed: int, batch: int = 4):
     """A dim_screen stream: batches (x, y, th, seg, reg, N), segments (tau, len, reg, revisit), fam = the problem."""
     if name == "rcam":
@@ -265,9 +277,10 @@ def make_real_stream(name: str, seed: int, batch: int = 4):
             rows = np.arange(l0, min(l0 + 200, len(d)))
             plan.append((rows, int(l0 // 200)))
     else:
-        for lev, ch in replay_order(seed):
-            r0 = 200 * lev + 50 * ch
-            plan.append((np.arange(r0, r0 + 48), lev))
+        chunks = REPLAY_CHUNKS.get(B, REPLAY_CHUNKS[4])          # other batch sizes: the 4-row design's chunks
+        for lev, ch in replay_order(seed, n_chunks=len(chunks)):
+            r0 = 200 * lev + chunks[ch][0]
+            plan.append((np.arange(r0, r0 + chunks[ch][1]), lev))
     batches, segments, seen = [], [], set()
     for k, (rows, lab) in enumerate(plan):
         bs = _batches(rows, X_s, Y_s, TH_s, B, k, lab, len(batches))
@@ -284,7 +297,7 @@ def make_real_stream(name: str, seed: int, batch: int = 4):
                 changepoints=("none: theta continuous at the constructed boundaries" if name == "plant0" else
                               "level changes at the segment boundaries"))
     return SimpleNamespace(seed=int(seed), fam=prob, batches=batches, segments=segments,
-                           label=name + ("[SEMI-SYNTHETIC]" if name == "plant1-replay" else ""),
+                           label=name + ("[SEMI-SYNTHETIC]" if name == "plant1-replay" else "") + (f"[B{B}]" if B != 4 else ""),
                            semi_synthetic=(name == "plant1-replay"), info=info, th_info={})
 
 

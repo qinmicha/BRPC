@@ -1,0 +1,591 @@
+"""Borrow rules of v4.5 "when to borrow" for the dim screen (python -m calib.recall.dim_screen ... --borrow RULE ...;
+workdoc "v4.5 borrow rules (PlantSim)").  Opt-in: without --borrow the screen and its records are unchanged.
+
+Question: with few observations, when is history worth borrowing, which history, and how much.  At a query after
+batch t = tau + n - 1 of a segment (tau its first batch) the screen has the candidates a (entrances of closed segments,
+windows of m = 6 batches), the distances D_n(a)^2 = mean_{r < n} e(tau + r, a + r) of the mean curves, the existing rule
+(Q = {D_n^2 <= eps^2}, weights softmax(-beta n D_n^2) on Q, the top 32 with q >= 1e-4) and the existing prior of a
+selection (a_j, q_j):  rec = (1 - w_flat) sum_j q_j s_{a_j} + w_flat U(box), s_a = the smoothed theta law of the
+candidate's entrance batch, w_flat = 0.02; loc = U(box) (the flat / local learner).  Rules (constants fixed in advance):
+  original       the existing rule (the same numbers as the source "distance").
+  strict:E       the existing rule with eps = E.
+  accum:K        no borrowing for n < K (counts with flat); from n = K the existing rule on the n aligned batches.
+  accum-pool:K   the same with ONE mean curve fitted to the pooled points of the n aligned batches, against the
+                 candidate's pooled window: D^2(a) = mean_P (mu_pool(tau..t) - mu_pool(a..a+n-1))^2, then the existing
+                 rule with this D^2 (weights softmax(-beta n D^2)).
+  mix:U:A        two filters from tau (common random numbers): rec from the existing selection, loc from U(box); trust
+                 lambda_0 = 0.5 where rec fires (else lambda = 0: local).  At every batch s = tau..t, before the filters
+                 use it: lambda <- lambda u_rec / (lambda u_rec + (1 - lambda) u_loc), then lambda <- (1 - A) lambda + A / 2
+                 (fixed share; borrow_rules.lambda_path).  u of a filter = its predictive value of batch s under its current particles (equal weights
+                 after the resample-move step; the prior draw at s = tau):
+                     log    u = mean_i exp(-alpha_s SSE_s(theta_i) / (2 s_s^2))  (the fuser's own tempered likelihood)
+                     logpt  u^(1 / N_s)
+                     sq     u = exp(-e / (2 s_s^2)), e = mean over the batch of (y - mean_i y_sim(x, theta_i))^2
+                 (the factors common to both filters cancel).  Estimate after t: (1 - lambda) mean_loc + lambda mean_rec.
+                 The existing prior is (1 - w_flat) rec + w_flat loc with w_flat = 0.02: mix:log:0 is in expectation one
+                 filter with w_flat = 0.5 (Bayes model averaging with the filters' evidence estimates).
+  pred[:nodelta] matching by predictive density.  For candidate a and aligned batch r < n, with b = a + r and the current
+                 batch c = tau + r:
+                     p_r(a) = sum_i ws_i prod_{points} N(y; y_sim(x, theta_i) + d_b(x), s_c^2 + v_b(x))
+                 (theta_i, ws_i) = the smoothed law of batch b (the candidate's aligned batch); d_b, v_b = posterior mean and
+                 variance at x of batch b's fitted discrepancy (the mean curve's GP: delta = G(x) beta, beta | data ~
+                 N(mbar, C); response scale c removed); s_c^2 = the fuser's s^2 of batch c.  ":nodelta": d = v = 0.
+                     S_n(a) = -(1 / sum_r N_r) sum_r log p_r(a)
+                 Reference S_n(0): the flat theta law (the mean curve's theta set, equal weights), d = 0, v = the prior
+                 variance of G(x) beta (nodelta: v = 0).  Retain a iff S_n(a) < S_n(0), the 32 smallest S, weights
+                 proportional to exp(-20 (S_n(a) - min S)) (borrow_rules.pred_select; unlike the existing selection no
+                 1e-4 floor); prior of the existing form.  The same batches are used for matching and for the update
+                 (the filter then reweights with them again): only an untempered evidence would be a coherent joint update.
+  pred+mix       pred for which history, then mix:logpt:0.1 for how much.
+  pred-chi:L     pred's S_n(a) for the ranking and the weights; acceptance by an absolute adequacy test instead of
+                 S_n(a) < S_n(0): with the components i of a's predictive mixture (pred's density, with the
+                 discrepancy) z_ri(a) = sum_x (y - y_sim(x, theta_i) - d_b(x))^2 / (s_c^2 + v_b(x)) and the
+                 responsibilities rho_ri (the components' posterior weights given batch c), Q_r(a) = sum_i rho_ri z_ri(a);
+                 accept a iff sum_{r<n} Q_r(a) <= the L quantile of chi-square with N_tot = sum_r N_r degrees of freedom
+                 (borrow_rules.pred_chi_quad, pred_chi_accept); among the accepted the 32 smallest S, weights as pred.
+  pred-chi:L:sig the same with sigma_fit^2 (the mean-curve fit's noise variance, prob.sigma^2 = 0.01 on PlantSim) in
+                 place of the fuser's s_c^2 everywhere: the density (S_n, the weights), the reference S_n(0) (variance
+                 sigma_fit^2 + the prior variance of G(x) beta), z and rho.  With s2 = floor and the floor's sigma equal
+                 to the fit's (both 0.10 on PlantSim) the two rules coincide at every query whose aligned batches all
+                 have the floor binding (s_c^2 = sigma_fit^2); the record counts those (chi_diag s2_is_sig).
+  ugate:P        keep eps; accept a iff Pr(D_n(a) <= eps | data) >= P, the probability from 200 posterior draws of the two
+                 mean curves at the evaluation points (independent between batches and so between windows); weights as
+                 now (softmax(-beta n D_n^2) of the plug-in distance) among the accepted.  One draw of batch b's curve:
+                 theta_j ~ the mean curve's tempered weights w (categorical on its theta set), beta_j ~ N(mbar(theta_j), C)
+                 with mbar(theta) = C G^T R^-1 (y - y_sim(x, theta)) (the mean curve's GP posterior given that theta),
+                 curve_j(P) = y_sim(P, theta_j) + G(P) beta_j (scaled units); its mean over draws is the mean curve.
+Every rule's filter is the screen's filter of the query with the screen's generators (common random numbers: a rule
+whose prior equals another rule's or source's gives the same numbers; "original" = "distance").  No rule reads the
+truth: fired / estimate / selection come from the data; the errors and the match diagnostics are computed afterwards
+(evaluation only, test: scrambling the truth changes none of the decisions): the weight on the true regime (stream
+labels) and, as the 1-D screen's dtrue, the true-curve distance of every candidate window
+    Dtrue_n(a)^2 = mean_{r<n} mean_P (c y_sim(P, theta*_{a+r}) - c y_sim(P, theta*_{tau+r}))^2
+(the simulator at the batches' true thetas, the search's evaluation points P and response scale c); "a truly similar
+window exists" iff min_a Dtrue_n(a) <= eps (0.45); the candidates and, per rule with an acceptance set (original,
+strict, accum-pool, pred, pred-chi, ugate; before the cap of 32), the accepted candidates counted in the bins of Dtrue
+(DTRUE_BINS: (0, 0.45], (0.45, 0.7], (0.7, 1.0], (1.0, 1.5], above 1.5).
+
+Shared formulas: calib/recall/borrow_rules.py (rule parsing, lambda path with fixed share, predictive values, mixture
+estimate, pred log densities / scores / selection, ugate acceptance, Spearman) -- the module of the 1-D screen; here
+only what depends on the dim screen (filters, smoothed laws, mean-curve GP, draws) and accum-pool:K.
+"""
+from __future__ import annotations
+
+import math
+import time
+from typing import Dict, List, Sequence
+
+import numpy as np
+from scipy.linalg import cho_factor, cho_solve
+from scipy.special import logsumexp
+
+from . import borrow_rules as BR
+from . import dim_screen as D
+
+BORROW_VERSION = "v4.5 borrow"
+ALL_RULES = BR.RULES_V45[:4] + ("accum-pool:3",) + BR.RULES_V45[4:]     # the shared module's 15 rules + accum-pool:3
+DTRUE_BINS = (0.45, 0.7, 1.0, 1.5)   # true-curve distance bins of the acceptance counts (the 1-D screen's; evaluation)
+ACC_KINDS = ("original", "strict", "accum-pool", "pred", "pred-chi", "ugate")   # rules with an acceptance set
+CHI_KEYS = ("S0", "S_min", "n_below", "n_acc", "thr_pt", "z2_top", "z2_min", "s2_is_sig")
+T_UGATE = 715            # tag of a batch's generator of the posterior mean-curve draws (ugate)
+UTILS = BR.MIX_UTILS     # ("log", "logpt", "sq"): index of a filter step's predictive values
+
+
+# ------------------------------------------------------------------------------------------------ rules
+def parse_rule(s: str) -> dict:
+    """borrow_rules.parse_rule, plus accum-pool:K (dim screen only)."""
+    p = str(s).strip().split(":")
+    if p[0] == "accum-pool" and len(p) == 2 and p[1].isdigit() and int(p[1]) >= 1:
+        return dict(label=str(s).strip(), kind="accum-pool", K=int(p[1]))
+    return BR.parse_rule(s)
+
+
+def expand(rules: Sequence[str]) -> List[str]:
+    """Rule labels of a run: "all" = ALL_RULES; "original" first (the reference), each rule once."""
+    out = ["original"]
+    for r in rules:
+        for x in (ALL_RULES if r == "all" else [y for y in str(r).split(",") if y.strip()]):
+            lab = parse_rule(x)["label"]
+            if lab not in out:
+                out.append(lab)
+    return out
+
+
+def lam_of(sp: dict):
+    """(util, share) of a rule with lambda, else None."""
+    if sp["kind"] == "mix":
+        return sp["util"], sp["share"]
+    if sp["kind"] == "pred" and sp.get("mix"):
+        return tuple(sp["mix"])
+    return None
+
+
+def has_lambda(rule: str) -> bool:
+    return lam_of(parse_rule(rule)) is not None
+
+
+def lam_after(rec_steps, loc_steps, util: str, share: float) -> float:
+    """lambda after the last batch from the two filters' per-batch predictive values (tuples in the order of UTILS),
+    lambda_0 = LAM0 (rec fires)."""
+    j = UTILS.index(util)
+    return float(BR.lambda_path([s[j] for s in rec_steps], [s[j] for s in loc_steps], lam0=BR.LAM0,
+                                share=float(share))[-1])
+
+
+# ------------------------------------------------------------------------------------------------ mean-curve GP
+def gp_fit(mc, x, y) -> dict:
+    """MeanCurves.mean of one batch with its GP posterior: the same arithmetic (mu equal to mc.mean(x, y)), plus
+    C (posterior covariance of beta), A (mbar = A (y_c - Ys w) for the residual of any theta mixture) and Ys."""
+    prob = mc.prob
+    nv = (mc.c * prob.sigma) ** 2
+    yc = mc.c * np.asarray(y, float).reshape(-1)
+    Ys = mc.c * prob.ysim(x, mc.TH)
+    lw = -mc.eta_theta * ((yc[None, :] - Ys) ** 2).sum(1) / (2 * nv)
+    w = np.exp(lw - logsumexp(lw))
+    U = prob.to_unit(x)
+    G = mc.G(U)
+    s = 1.0 / mc.dx
+    p = len(mc.Z)
+    R = nv * np.eye(len(yc))
+    for j in range(mc.dx):
+        Gj = G[:, j * p:(j + 1) * p]
+        R += s * (mc.k1(U[:, j], U[:, j]) - Gj @ mc.k1(mc.Z, U[:, j]))
+    Rc = cho_factor(0.5 * (R + R.T))
+    Cinv = mc.P0inv + mc.eta_delta * G.T @ cho_solve(Rc, G)
+    C = np.linalg.inv(0.5 * (Cinv + Cinv.T))
+    mbar = C @ (mc.eta_delta * G.T @ cho_solve(Rc, yc - w @ Ys))
+    A = C @ (mc.eta_delta * G.T @ cho_solve(Rc, np.eye(len(yc))))
+    return dict(w=w, Ys=Ys, yc=yc, C=C, mbar=mbar, A=A, mu=w @ mc.YSP + mc.GP @ mbar)
+
+
+# ------------------------------------------------------------------------------------------------ evaluator
+class Borrow:
+    """Evaluates the borrow rules inside dim_screen.screen_stream (hooks setup, query, result)."""
+
+    def __init__(self, rules: Sequence[str], n_draws: int = BR.UGATE_DRAWS):
+        self.rules = expand(rules)
+        self.spec = {r: parse_rule(r) for r in self.rules}
+        self.n_draws = int(n_draws)
+        self.seconds = 0.0
+        sps = list(self.spec.values())
+        self.chi_rules = [(sp["label"], sp["level"], sp["sig"]) for sp in sps if sp["kind"] == "pred-chi"]
+        modes = set()
+        for sp in sps:
+            if sp["kind"] == "pred":
+                modes.add("delta" if sp["delta"] else "nodelta")
+            elif sp["kind"] == "pred-chi":
+                modes.add("sig" if sp["sig"] else "delta")
+        self.pred_modes = tuple(m for m in ("delta", "nodelta", "sig") if m in modes)
+        self.ugate_levels = [sp["level"] for sp in sps if sp["kind"] == "ugate"]
+        self.acc_rules = [r for r in self.rules if self.spec[r]["kind"] in ACC_KINDS]
+        self.trace = False           # tests: keep the particle sets of every filter step (run(...)["trace"])
+
+    # ---- once per stream
+    def setup(self, st, S: dict, mc, mse, seed: int, sid: int, Mq: int, fusers: dict) -> None:
+        self.st, self.S, self.mc, self.mse = st, S, mc, np.asarray(mse, float)
+        self.prob = st.fam
+        self.seed, self.sid, self.Mq = int(seed), int(sid), int(Mq)
+        self.names = list(fusers)
+        keys = ("fired", "est", "mae", "rmse", "k", "wtrue", "lam", "ess_end")
+        self.res = {nm: {r: {k: [] for k in keys} for r in self.rules} for nm in self.names}
+        self.pdiag = {nm: {k: [] for k in PDIAG_KEYS} for nm in self.names}
+        self.udiag = {nm: {k: [] for k in ("n_acc", "pr_max", "infl_med")} for nm in self.names}
+        self.cdiag = {nm: {lab: {k: [] for k in CHI_KEYS} for lab, _, _ in self.chi_rules} for nm in self.names}
+        self.accb = {nm: {r: [] for r in self.acc_rules} for nm in self.names}
+        self.truth = dict(dtrue_all=[], dtrue_bins=[])
+        self.sig2 = float(self.prob.sigma) ** 2      # sigma_fit^2: the mean-curve fit's noise variance (unscaled)
+        # evaluation only (never read by a rule): the simulator at every batch's true theta on the search's points
+        th_star = np.array([np.asarray(b["th"], float).reshape(-1) for b in st.batches])
+        self._F = mc.c * self.prob.ysim(mc.P, th_star)                       # [T, |P|]
+        self._gp: Dict[int, dict] = {}
+        self._G: Dict[int, np.ndarray] = {}
+        self._ysTH: Dict[int, np.ndarray] = {}
+        self._draws: Dict[int, np.ndarray] = {}
+        self._pool: Dict[tuple, np.ndarray] = {}
+        self._cys: Dict[tuple, np.ndarray] = {}
+        self._cys_tau = None
+        P0 = np.linalg.inv(mc.P0inv)
+        self._P0 = 0.5 * (P0 + P0.T)
+
+    # ---- caches
+    def gp(self, b: int) -> dict:
+        if b not in self._gp:
+            bb = self.st.batches[b]
+            self._gp[b] = gp_fit(self.mc, bb["x"], bb["y"])
+        return self._gp[b]
+
+    def Gx(self, c: int) -> np.ndarray:
+        if c not in self._G:
+            self._G[c] = self.mc.G(self.prob.to_unit(self.st.batches[c]["x"]))
+        return self._G[c]
+
+    def ys_flat(self, c: int) -> np.ndarray:
+        """y_sim of batch c's inputs on the flat theta law (the mean curve's theta set)."""
+        if c not in self._ysTH:
+            self._ysTH[c] = self.prob.ysim(self.st.batches[c]["x"], self.mc.TH)
+        return self._ysTH[c]
+
+    def cand_ys(self, name: str, pf, b: int, c: int) -> np.ndarray:
+        """y_sim of batch c's inputs at the particles of batch b's smoothed law (cleared at every new segment)."""
+        key = (name, b, c)
+        if key not in self._cys:
+            self._cys[key] = self.prob.ysim(self.st.batches[c]["x"], pf.smo[b][0])
+        return self._cys[key]
+
+    def draws(self, b: int) -> np.ndarray:
+        """n_draws posterior draws of batch b's mean curve at the evaluation points [n_draws, |P|] (module text)."""
+        if b not in self._draws:
+            g = self.gp(b)
+            rng = np.random.default_rng([self.seed, self.sid, int(b), T_UGATE])
+            idx = rng.choice(len(g["w"]), size=self.n_draws, p=g["w"] / g["w"].sum())
+            z = rng.standard_normal((self.n_draws, g["C"].shape[0]))
+            L = np.linalg.cholesky(0.5 * (g["C"] + g["C"].T) + 1e-12 * np.eye(g["C"].shape[0]))
+            beta = (g["yc"][None, :] - g["Ys"][idx]) @ g["A"].T + z @ L.T
+            self._draws[b] = self.mc.YSP[idx] + beta @ self.mc.GP.T
+        return self._draws[b]
+
+    def pooled(self, b0: int, n: int) -> np.ndarray:
+        key = (int(b0), int(n))
+        if key not in self._pool:
+            bs = [self.st.batches[b0 + r] for r in range(n)]
+            self._pool[key] = self.mc.mean(np.concatenate([b["x"] for b in bs]), np.concatenate([b["y"] for b in bs]))
+        return self._pool[key]
+
+    # ---- filters
+    @staticmethod
+    def _ll(pf, s: int, th: np.ndarray):
+        """pf.loglik(s, th) (the same arithmetic) and the simulator values (None for a batch without data)."""
+        d = pf.data[s]
+        if d is None:
+            return np.zeros(len(th)), None
+        x, y, s2, a = d
+        if pf.d > 1 and hasattr(pf.prob, "ysim32"):
+            ys = pf.prob.ysim32(x, th)
+            r = y.astype(np.float32)[None, :] - ys
+            sse = (r * r).sum(1, dtype=np.float64)
+            return ((a * (-0.5 * sse / s2)) if a != 1.0 else (-0.5 * sse / s2)), ys
+        ys = pf.prob.ysim(x, th)
+        r = y[None, :] - ys
+        if a != 1.0:
+            return a * (-0.5 * (r * r).sum(1) / s2), ys
+        return -0.5 * (r * r).sum(1) / s2, ys
+
+    @staticmethod
+    def _step(pf, s: int, ll: np.ndarray, ys, w=None) -> tuple:
+        """Predictive values of batch s under the filter's particles before it assimilates s (weights w; None = equal
+        weights after the resample-move step): (log u, log u / N_s, log u of sq), in the order of UTILS.  A batch
+        without data: (0, 0, 0) (no update)."""
+        d = pf.data[s]
+        if d is None or ys is None:
+            return 0.0, 0.0, 0.0
+        x, y, s2, a = d
+        lu = BR.log_value(ll, w)
+        ys = np.asarray(ys, float)
+        yhat = ys.mean(0) if w is None else np.asarray(w, float) @ ys
+        e = float(((y - yhat) ** 2).mean())
+        return lu, float(BR.per_point(lu, len(y))), float(BR.sq_log_value(e, s2))
+
+    def run(self, cache: dict, pf, a, w, flat_only: bool, tau: int, t: int) -> dict:
+        """The screen's query filter (dim_screen.ThetaPF.prior_sample + filter_from, the same generators and draws) with
+        the predictive values per batch; cached per prior (equal priors give equal numbers)."""
+        fo = bool(flat_only or len(a) == 0)
+        key = (fo,) if fo else (tuple(int(v) for v in a), tuple(float(v) for v in w))
+        if key in cache:
+            return cache[key]
+        rng = np.random.default_rng([self.seed, self.sid, int(t), D.T_FILTER])
+        rng_flat = np.random.default_rng([self.seed, self.sid, int(t), D.T_FLAT])
+        th, keys = pf.prior_sample(a, w, self.S["wflat"], fo, self.Mq, rng, rng_flat=rng_flat, return_keys=True)
+        _, first, inv = np.unique(keys, return_index=True, return_inverse=True)
+        inv = inv.reshape(-1)
+        ll_d, ys_d = self._ll(pf, tau, th[first])            # once per distinct particle, as filter_from
+        ll = ll_d[inv]
+        cnt = np.bincount(inv, minlength=len(first)).astype(float)
+        steps = [self._step(pf, tau, ll_d, ys_d, w=cnt / cnt.sum())]
+        trace = [th] if self.trace else None
+        wt = D.norm_w(ll)
+        for s in range(tau + 1, t + 1):
+            th = pf.move(th[D.systematic(wt, len(th), rng.random())], rng)
+            ll, ys = self._ll(pf, s, th)
+            steps.append(self._step(pf, s, ll, ys))
+            if trace is not None:
+                trace.append(th)
+            wt = D.norm_w(ll)
+        out = dict(est=wt @ th, steps=steps, ess_end=D.ess(wt) / len(th))
+        if trace is not None:
+            out["trace"] = trace
+        cache[key] = out
+        return out
+
+    # ---- selections (data only)
+    def pred_scores(self, name: str, pf, ents: np.ndarray, n: int, tau: int, modes=("delta",)) -> dict:
+        """The pred family's scores at a query (module text), one pass over the aligned batches, per mode: "delta"
+        (pred, pred+mix, pred-chi:L: the fuser's s2 and the discrepancy), "nodelta" (pred:nodelta: d = v = 0), "sig"
+        (pred-chi:L:sig: sigma_fit^2 in place of s2).  Each: S [nc], S0, Svar, S0var (log-variance terms), sel (pred's
+        selection S < S0, None if empty), NR, Q [nc, n] (pred-chi's statistic per aligned batch; delta and sig) and
+        s2_is_sig (share of the aligned batches whose fuser s2 equals sigma_fit^2: there "delta" and "sig" coincide);
+        "delta" also the diagnostic with v replaced by its median."""
+        c_mc = self.mc.c
+        nc = len(ents)
+        acc = {m: dict(lp=[], lv=[], lp0=[], lv0=[], Q=[]) for m in modes}
+        NR, parts, eq = [], [], []
+        for r in range(n):
+            c = tau + r
+            y = np.asarray(self.st.batches[c]["y"], float)
+            s2 = pf.data[c][2] if pf.data[c] is not None else pf.s2_of(self.mse[c], len(y))
+            NR.append(len(y))
+            eq.append(float(s2) == self.sig2)
+            bs = [int(b) for b in ents + r]
+            Y = np.stack([self.cand_ys(name, pf, b, c) for b in bs])                  # [nc, M, N]
+            W = np.stack([pf.smo[b][1] for b in bs])                                  # [nc, M]
+            Y0 = self.ys_flat(c)
+            R0 = (y[None, :] - Y0)[None]
+            W0 = np.full((1, len(Y0)), 1.0 / len(Y0))
+            if "delta" in modes or "sig" in modes:
+                Gc = self.Gx(c)
+                d = np.stack([Gc @ self.gp(b)["mbar"] for b in bs]) / c_mc
+                v = np.stack([np.einsum("ij,jk,ik->i", Gc, self.gp(b)["C"], Gc) for b in bs]) / c_mc ** 2
+                v0 = np.einsum("ij,jk,ik->i", Gc, self._P0, Gc) / c_mc ** 2
+                R = y[None, None, :] - Y - d[:, None, :]
+                for m, s2m in (("delta", s2), ("sig", self.sig2)):
+                    if m not in modes:
+                        continue
+                    var = np.asarray(s2m + v, float)
+                    qf = (R * R / var[:, None, :]).sum(-1)                            # [nc, M]
+                    a_lp, a_lv = BR.pred_logp_quad(qf, var, W)
+                    b_lp, b_lv = BR.pred_logp(R0, (s2m + v0)[None], W0)
+                    A = acc[m]
+                    A["lp"].append(a_lp); A["lv"].append(a_lv); A["lp0"].append(b_lp[0]); A["lv0"].append(b_lv[0])
+                    A["Q"].append(BR.pred_chi_quad(qf, W))
+                if "delta" in modes:
+                    parts.append((R, W, v, s2))
+            if "nodelta" in modes:
+                z = np.zeros((nc, len(y)))
+                a_lp, a_lv = BR.pred_logp(y[None, None, :] - Y - z[:, None, :], s2 + z, W)
+                b_lp, b_lv = BR.pred_logp(R0, (s2 + np.zeros(len(y)))[None], W0)
+                A = acc["nodelta"]
+                A["lp"].append(a_lp); A["lv"].append(a_lv); A["lp0"].append(b_lp[0]); A["lv0"].append(b_lv[0])
+        out = {}
+        for m in modes:
+            A = acc[m]
+            S = BR.pred_score(np.stack(A["lp"], 1), NR)
+            o = dict(S=S, S0=float(BR.pred_score(np.array([A["lp0"]]), NR)[0]),
+                     Svar=BR.pred_score(np.stack(A["lv"], 1), NR), S0var=float(BR.pred_score(np.array([A["lv0"]]), NR)[0]),
+                     NR=list(NR), s2_is_sig=float(np.mean(eq)))
+            if A["Q"]:
+                o["Q"] = np.stack(A["Q"], 1)
+            pos, w = BR.pred_select(S, o["S0"])
+            o["sel"] = dict(pos=pos, w=w, k=len(pos)) if len(pos) else None
+            out[m] = o
+        if "delta" in modes and nc:
+            o = out["delta"]
+            vmed = float(np.median(np.concatenate([p[2].reshape(-1) for p in parts])))
+            lpm = np.stack([BR.pred_logp(R, np.full(v.shape, s2 + vmed), W)[0] for R, W, v, s2 in parts], 1)
+            o.update(Smed=BR.pred_score(lpm, NR), vmean=np.mean([p[2].mean(1) for p in parts], axis=0), vmed=vmed,
+                     s2mean=float(np.mean([p[3] for p in parts])))
+            pm, wm = BR.pred_select(o["Smed"], o["S0"])
+            o["sel_med"] = dict(pos=pm, w=wm, k=len(pm)) if len(pm) else None
+        return out
+
+    def chi_sel(self, P: dict, level: float) -> tuple:
+        """pred-chi at one query from the scores of its mode: (selection or None, accepted bool [nc], diagnostic)."""
+        z2, thr, ok = BR.pred_chi_accept(P["Q"], P["NR"], level)
+        pos, w = BR.pred_select_ok(P["S"], ok)
+        i = int(np.argmin(P["S"]))
+        dg = dict(S0=float(P["S0"]), S_min=float(P["S"][i]), n_below=int((P["S"] < P["S0"]).sum()), n_acc=int(ok.sum()),
+                  thr_pt=float(thr / np.sum(P["NR"])), z2_top=float(z2[i]), z2_min=float(z2.min()),
+                  s2_is_sig=float(P["s2_is_sig"]))
+        return (dict(pos=pos, w=w, k=len(pos)) if len(pos) else None), ok, dg
+
+    def ugate_probs(self, ents: np.ndarray, n: int, tau: int, D2: np.ndarray) -> tuple:
+        """Draws of D_n(a)^2 from the paired posterior draws of the current and the candidate's batches [n_cand,
+        n_draws], and diagnostics (largest acceptance probability, median over candidates of E D^2_draw - D^2)."""
+        d2 = np.zeros((len(ents), self.n_draws))
+        for r in range(n):
+            cur = self.draws(tau + r)
+            cand = np.stack([self.draws(int(a) + r) for a in ents])
+            d2 += ((cand - cur[None, :, :]) ** 2).mean(2)
+        d2 /= n
+        pr = BR.accept_prob(d2, self.S["eps"])
+        return d2, dict(pr_max=float(pr.max()) if len(pr) else float("nan"),
+                        infl_med=float(np.median(d2.mean(1) - D2)) if len(D2) else float("nan"))
+
+    def ugate_sel(self, d2: np.ndarray, n: int, D2: np.ndarray, level: float):
+        acc = BR.ugate_accept(d2, self.S["eps"], level)
+        if not acc.any():
+            return None
+        q, keep, qsel = D.select_q(-self.S["beta"] * n * D2, acc)
+        return dict(pos=np.flatnonzero(acc)[keep], w=qsel, k=len(qsel))
+
+    # ---- one query of the screen
+    def query(self, fusers: dict, ents: np.ndarray, n: int, tau: int, t: int, D2: np.ndarray, g, same: np.ndarray,
+              th_star_t: np.ndarray) -> None:
+        """Every rule at the query after batch t (D2, g: the screen's distances and existing selection).  same and
+        th_star_t (truth) are used only by _record and _truth, after the decisions."""
+        t0 = time.perf_counter()
+        S = self.S
+        if self._cys_tau != tau:
+            self._cys = {}
+            self._cys_tau = tau
+        ams = {}
+        for name, (pf, _al) in fusers.items():
+            cache: dict = {}
+            loc = self.run(cache, pf, [], [], True, tau, t)
+            prs = self.pred_scores(name, pf, ents, n, tau, self.pred_modes) if self.pred_modes else {}
+            if prs.get("delta") is not None or prs.get("nodelta") is not None:
+                self._pred_diag(name, prs.get("delta"), prs.get("nodelta"))
+            chi = {}
+            for lab, lv, sig in self.chi_rules:
+                sel_c, ok, dg = self.chi_sel(prs["sig" if sig else "delta"], lv)
+                chi[lab] = (sel_c, ok)
+                for kk, vv in dg.items():
+                    self.cdiag[name][lab][kk].append(vv)
+            if self.ugate_levels:
+                d2u, ud = self.ugate_probs(ents, n, tau, D2)
+                ud["n_acc"] = int(BR.ugate_accept(d2u, S["eps"], min(self.ugate_levels)).sum())
+                for kk, vv in ud.items():
+                    self.udiag[name][kk].append(vv)
+            am_f = {}
+            for rl in self.rules:
+                sp = self.spec[rl]
+                k = sp["kind"]
+                am = None                # accepted candidates before the cap (evaluation counts only)
+                if k == "original":
+                    sel, am = g, D2 <= S["eps"] ** 2
+                elif k == "strict":
+                    sel, am = D.rule(D2, n, dict(S, eps=sp["eps"]))[0], D2 <= sp["eps"] ** 2
+                elif k == "accum":
+                    sel = g if n >= sp["K"] else None
+                elif k == "accum-pool":
+                    sel = None
+                    if n >= sp["K"]:
+                        cur = self.pooled(tau, n)
+                        D2p = np.array([((self.pooled(int(a), n) - cur) ** 2).mean() for a in ents])
+                        sel, am = D.rule(D2p, n, S)[0], D2p <= S["eps"] ** 2
+                elif k == "mix":
+                    sel = g
+                elif k == "pred":
+                    P = prs["delta" if sp["delta"] else "nodelta"]
+                    sel, am = P["sel"], P["S"] < P["S0"]
+                elif k == "pred-chi":
+                    sel, am = chi[rl]
+                elif k == "ugate":
+                    sel = self.ugate_sel(d2u, n, D2, sp["level"])
+                    am = BR.ugate_accept(d2u, S["eps"], sp["level"])
+                else:
+                    raise ValueError(k)
+                am_f[rl] = am
+                lm = lam_of(sp)
+                lam = float("nan") if lm is None else 0.0
+                if not sel:
+                    est, ess_end = loc["est"], loc["ess_end"]
+                else:
+                    rec = self.run(cache, pf, ents[sel["pos"]], sel["w"], False, tau, t)
+                    est, ess_end = rec["est"], rec["ess_end"]
+                    if lm is not None:
+                        lam = lam_after(rec["steps"], loc["steps"], *lm)
+                        est = BR.mix_estimate(loc["est"], rec["est"], lam)
+                self._record(name, rl, sel, est, lam, ess_end, same, th_star_t)
+            ams[name] = am_f
+        self._truth(ents, n, tau, ams)
+        self.seconds += time.perf_counter() - t0
+
+    def _truth(self, ents: np.ndarray, n: int, tau: int, ams: dict) -> None:
+        """Evaluation only, after every decision of the query: true-curve distances of the candidate windows (module
+        text), the nearest one, the candidates per distance bin, and per rule the accepted candidates per bin (None
+        where the rule has no acceptance set at this n, e.g. accum-pool:K for n < K)."""
+        r = np.arange(n)
+        ia = ents[:, None] + r[None, :]
+        dtr = np.sqrt(((self._F[ia] - self._F[tau + r][None, :, :]) ** 2).mean(2).mean(1))
+        bi = np.searchsorted(np.asarray(DTRUE_BINS), dtr, side="left")
+        nb = len(DTRUE_BINS) + 1
+        self.truth["dtrue_all"].append(float(dtr.min()))
+        self.truth["dtrue_bins"].append(np.bincount(bi, minlength=nb).tolist())
+        for name, am_f in ams.items():
+            for rl in self.acc_rules:
+                am = am_f.get(rl)
+                self.accb[name][rl].append(None if am is None else np.bincount(bi[np.asarray(am, bool)], minlength=nb).tolist())
+
+    def _pred_diag(self, name: str, pr, prn) -> None:
+        dg = self.pdiag[name]
+        nan = float("nan")
+        if pr is not None and len(pr["S"]):
+            S, sel = pr["S"], pr["sel"]
+            i = int(np.argmin(S))
+            dg["n_ret"].append(int(sel["k"]) if sel else 0)
+            dg["S0"].append(float(pr["S0"])); dg["Smin"].append(float(S[i]))
+            dg["fit_top"].append(float(S[i] - pr["Svar"][i])); dg["logvar_top"].append(float(pr["Svar"][i]))
+            dg["fit_ref"].append(float(pr["S0"] - pr["S0var"])); dg["logvar_ref"].append(float(pr["S0var"]))
+            dg["rank_corr_med"].append(BR.spearman(S, pr["Smed"]))
+            dg["top1_same_med"].append(float(int(np.argmin(pr["Smed"])) == i))
+            a = set(sel["pos"].tolist()) if sel else set()
+            b = set(pr["sel_med"]["pos"].tolist()) if pr.get("sel_med") else set()
+            dg["jacc_med"].append(float(len(a & b) / len(a | b)) if (a | b) else nan)
+            dg["corr_v_S"].append(BR.spearman(pr["vmean"], S))
+            dg["v_ret_over_med"].append(float(pr["vmean"][sel["pos"]].mean() / np.median(pr["vmean"])) if sel else nan)
+            dg["v_med"].append(float(pr["vmed"])); dg["s2_mean"].append(float(pr["s2mean"]))
+        else:
+            for kk in PDIAG_KEYS[:12] + ("v_med", "s2_mean"):
+                dg[kk].append(nan)
+        if prn is not None and len(prn["S"]):
+            dg["n_ret_nodelta"].append(int(prn["sel"]["k"]) if prn["sel"] else 0)
+            dg["S0_nodelta"].append(float(prn["S0"])); dg["Smin_nodelta"].append(float(prn["S"].min()))
+        else:
+            for kk in PDIAG_KEYS[12:]:
+                dg[kk].append(nan)
+
+    def _record(self, name: str, rl: str, sel, est, lam: float, ess_end: float, same, th_star_t) -> None:
+        """Errors and match diagnostics (evaluation only: the truth enters here)."""
+        R = self.res[name][rl]
+        err = np.abs(np.asarray(est, float) - th_star_t) * self.prob.err_scale
+        R["fired"].append(bool(sel))
+        R["est"].append([float(v) for v in np.asarray(est, float).reshape(-1)])
+        R["mae"].append(float(err.mean()))
+        R["rmse"].append(float(math.sqrt((err ** 2).mean())))
+        R["k"].append(int(sel["k"]) if sel else 0)
+        R["wtrue"].append(float(np.asarray(sel["w"]) @ same[sel["pos"]]) if sel else float("nan"))
+        R["lam"].append(float(lam))
+        R["ess_end"].append(float(ess_end))
+
+    # ---- record
+    def result(self, variants: list, alias: dict) -> dict:
+        res, pd, ud, cd, ab = {}, {}, {}, {}, {}
+        for v in variants:
+            src = alias[v["name"]]
+            res[v["name"]] = dict(self.res[src], alias_of=src if src != v["name"] else None)
+            pd[v["name"]] = self.pdiag[src]
+            ud[v["name"]] = self.udiag[src]
+            cd[v["name"]] = self.cdiag[src]
+            ab[v["name"]] = self.accb[src]
+        return dict(version=BORROW_VERSION, rules=list(self.rules), n_draws=self.n_draws, pred_beta=BR.PRED_BETA,
+                    pred_max=BR.PRED_MAX, lam0=BR.LAM0, share_target=BR.SHARE_TARGET, sigma_fit2=self.sig2,
+                    borrow_dtrue_bins=list(DTRUE_BINS), dsim=float(self.S["eps"]), truth=self.truth, res=res,
+                    pred_diag=pd, ugate_diag=ud, chi_diag=cd, acc_bins=ab, seconds=self.seconds)
+
+
+PDIAG_KEYS = ("n_ret", "S0", "Smin", "fit_top", "logvar_top", "fit_ref", "logvar_ref", "rank_corr_med", "top1_same_med",
+              "jacc_med", "corr_v_S", "v_ret_over_med", "n_ret_nodelta", "S0_nodelta", "Smin_nodelta", "v_med", "s2_mean")
+# v_med: median of v_b(x) over candidates, points and aligned batches; s2_mean: the fuser's s2 of the aligned batches
+# (the two parts of the pred density's variance s2 + v)
+
+
+def brief(rec: dict) -> str:
+    """Lines per variant and rule: MAE at revisits / first visits (non-firing rules count with flat), share fired."""
+    b = rec.get("borrow")
+    if not b:
+        return ""
+    vis = np.array(rec["queries"]["visit"])
+    lines = [f"  borrow rules ({b['version']}; {b['seconds']:.1f} s): MAE rev / first, fired rev / first, mean lambda rev / first"]
+    for v, rr in b["res"].items():
+        for rl in b["rules"]:
+            r = rr[rl]
+            mae = np.array(r["mae"], float)
+            fired = np.array(r["fired"], bool)
+            lam = np.array(r["lam"], float)
+            parts = []
+            for s in ("rev", "first"):
+                m = vis == s
+                parts.append((f"{mae[m].mean():.4f}" if m.any() else "-", f"{fired[m].mean():.2f}" if m.any() else "-",
+                              f"{np.nanmean(lam[m]):.3f}" if m.any() and np.isfinite(lam[m]).any() else "-"))
+            lines.append(f"  {v:<12} {rl:<14} MAE {parts[0][0]} / {parts[1][0]}  fired {parts[0][1]} / {parts[1][1]}"
+                         + (f"  lambda {parts[0][2]} / {parts[1][2]}" if has_lambda(rl) else ""))
+    return "\n".join(lines)

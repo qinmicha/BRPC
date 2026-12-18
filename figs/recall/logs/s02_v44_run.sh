@@ -9,12 +9,17 @@
 # (START, DONE <job> s<seed> rc=..., ALLDONE).
 # Overrides for smoke tests only (environment): V44_SEEDS (seed list), V44_OUT (output folder), V44_EXTRA (options
 # appended to every job, e.g. "--particles 32"), V44_NSEG (--n_segments for jobs that do not set it), V44_P (workers).
+# Other batches (opt-in): V44_JOBS (jobs file instead of figs/recall/logs/s02_v44_<batch>.jobs) with V44_OUT (required
+# with V44_JOBS: refused without it) and V44_LOG, e.g. the v4.5 borrow batch:
+#     V44_JOBS=figs/recall/logs/s02_v45_borrow.jobs V44_OUT=figs/recall/s02/v4.5/borrow
+#     V44_LOG=figs/recall/logs/s02_v45_borrow.log bash figs/recall/logs/s02_v44_run.sh borrow
 # Summary: python -m calib.recall.summarize_v44 --dir figs/recall/s02/v4.4/<batch> --seeds $SEEDS
 cd "$(dirname "$0")/../../.." || exit 1
 SEEDS="${V44_SEEDS:-1020 1021 1022}"            # validation seeds of v4.4; extend here
 B="$1"
-JOBS="figs/recall/logs/s02_v44_${B}.jobs"
+JOBS="${V44_JOBS:-figs/recall/logs/s02_v44_${B}.jobs}"
 [ -n "$B" ] && [ -f "$JOBS" ] || { echo "usage: $0 <batch> (jobs file figs/recall/logs/s02_v44_<batch>.jobs)"; exit 1; }
+[ -z "${V44_JOBS:-}" ] || [ -n "${V44_OUT:-}" ] || { echo "$0: V44_JOBS needs V44_OUT (the output folder of that batch)"; exit 1; }
 export O="${V44_OUT:-figs/recall/s02/v4.4/$B}"
 export LOG="${V44_LOG:-figs/recall/logs/s02_v44_${B}.log}"
 export COMMON="--particles 1024 --horizon 3 --steps --priors distance all flat --by_n --v44 ${V44_EXTRA:-}"

@@ -136,6 +136,9 @@ def job_label(opt) -> str:
     if "real" in opt:
         name = _o(opt, "real", "")
         lab = name + ("[SEMI-SYNTHETIC]" if name == REPLAY else "")
+        rb = int(_o(opt, "real_batch", 4))
+        if rb != 4:                               # dim_real labels other batch sizes [B<rows>] (v4.5)
+            lab += f"[B{rb}]"
         sc = _o(opt, "mc_scale", "auto")
         if sc != "auto" and float(sc) == 1.0:
             lab += "[unscaled]"

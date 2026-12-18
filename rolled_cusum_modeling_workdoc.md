@@ -6655,6 +6655,258 @@ method's learner (and its discrepancy) is not run. The method moves its particle
 batch; the screen resamples, moves and reweights at the next batch: the same law. A segment shorter than F never
 freezes. Late-stage numbers come from the longer segments only (see the counts).
 
+### v4.5 borrow rules (screen) (2026-12-17): when, what and how much history to borrow
+
+Purpose. Recall helps where regimes recur and costs where they do not (no_reuse streams, first visits): the method
+must also be able to refuse history. v4.5 screens fixed borrow rules in the 1-D fast theta screen, all on the same
+queries and random numbers: when to borrow (strict, accum, ugate), which history (pred) and how much (mix, a trust
+weight lambda between the recalled and the local filter). No constant is tuned; the floor of s_t^2 stays. Screen
+only: `calib/recall/quick_theta_screen.py` (`--borrow`), `calib/recall/borrow_rules.py` (new: the rule arithmetic, pure
+functions shared with the dimension screen), `calib/recall/summarize_v45.py` (new), `calib/recall/test_borrow_rules.py`
+and `calib/recall/test_borrow_v45.py` (new), `figs/recall/logs/s02_v45_borrow.jobs` (new). driver.py, the fuser and the
+full runner are unchanged.
+
+**Notation (the screen as it is).** Segment start tau (known), query after batch t = tau + n - 1. Candidates a: the
+entrances of aligned windows of closed segments (a + m - 1 <= segment end, m = 6). Mean curve mu_b of batch b
+(fingerprint.Fingerprinter: tempered theta weights w_k on 301 grid values theta_k, eta_theta = 0.1, sigma 0.2;
+discrepancy on 12 support points Z with an SE kernel of variance 0.5 and length 0.15; mu_b = sum_k w_k [y_sim(., theta_k)
++ k(., Z) K_ZZ^-1 m_k]) on the 50-point grid g with weights h = 1/50, y_sim(x, theta) = sin(5 theta x) + 5 x.
+
+    D_n(a)^2 = (1/n) sum_{r<n} sum_g h_g (mu_{a+r}(g) - mu_{tau+r}(g))^2
+    method:  Q = {a: D_n(a)^2 <= eps^2}, eps = 0.45;  q(a) = softmax over Q of -beta n D_n(a)^2 (beta = 1), the 32
+             largest with q >= 1e-4, renormalised;  prior pi_rec = (1 - w_flat) sum_a q(a) s_a + w_flat U[0, 3],
+             w_flat = 0.02, s_a = the smoothed theta law of batch a (pf.smo[a]);  local = U[0, 3]
+    filter of a prior (filter_from): M particles by one systematic draw; weights by L_tau; for s = tau + 1..t:
+             systematic resample, move by T (truncated normal step q = 0.05, uniform jump h = 0.02), weights by L_s;
+             log L_s(theta) = -alpha_s SSE_s(theta) / (2 s_s^2) (alpha_s of cov-len:4, s_s^2 with the floor)
+    generator of a query: (seed, stream number, t, T_FILTER = 712), fresh for every prior: common random numbers.
+
+**Rules** (`--borrow`; constants of `borrow_rules`). A rule that does not borrow keeps the local estimate.
+- `original`: the method (= the distance source of the screen, number for number).
+- `strict:E`: the method with eps = E (0.30, 0.20).
+- `accum:K`: does not borrow for n < K (counts with local); n >= K: the method (its rule over the n aligned batches; at
+  n = K = 3 the three batches). The pooled variant (one mean curve of the pooled points of the 3 batches against the
+  candidate's pooled window) is left out: it needs a new mean-curve fit of every candidate window at every query.
+- `mix:U:A`: rec = the method's prior, loc = local, both filtered from tau with the query's generator; with the
+  predictive values u_s of batch s under each filter's particles before it assimilates s (at s = tau the prior draw,
+  after it the resampled and moved particles; equal weights):
+
+      log:    u_s = (1/M) sum_i exp(log L_s(theta_i))          (the fuser's own tempered likelihood)
+      logpt:  u_s^(1/N_s)
+      sq:     u_s = exp(-e_s / (2 s_s^2)),  e_s = (1/N_s) sum_x (y_x - (1/M) sum_i y_sim(x, theta_i))^2   (no alpha_s)
+      lambda_0 = 0.5 where rec fires (else lambda = 0: local);  for s = tau..t:
+          lambda <- lambda u_rec / (lambda u_rec + (1 - lambda) u_loc);  lambda <- (1 - A) lambda + A * 0.5
+      estimate = (1 - lambda_t) mean_loc + lambda_t mean_rec
+
+  A gated batch (alpha 0, no data) has u = 1 for both. Rules mix:log:0, mix:log:0.1, mix:logpt:0.1, mix:sq:0,
+  mix:sq:0.1. The update in logs (borrow_rules.lambda_update): only ratios of u enter, so constant factors cancel.
+  Hand check (test): lambda_0 = 0.5 with u_rec / u_loc = 0.2/0.8, 0.1/0.5, 0.2/0.6 gives 1/5, 1/21, 1/61 = 0.2,
+  0.0476, 0.0164 (the specification's 0.0159 is a rounding slip).
+  Relation to the present prior: the product of the u_s is the evidence Z of the batches tau..t under a filter's prior,
+  so lambda_t (A = 0) = 0.5 Z_rec / (0.5 Z_rec + 0.5 Z_loc) is the posterior weight of rec in the mixture prior
+  0.5 pi_rec + 0.5 U, and the mix estimate is that mixture's posterior mean. Since pi_rec already holds w_flat = 0.02 of
+  U, the mixture is (0.49) sum q s_a + 0.51 U: mix:log:0 is in expectation the present method with w_flat = 0.51
+  (about 0.5). Numerically (test_mix_wflat, 512 particles, 58 queries with a match): mean |mix:log:0 - filter of the
+  w_flat = 0.51 prior| = 0.0033 against 0.0114 between that filter and original; the rest is Monte Carlo error.
+- `pred` / `pred:nodelta`: matching by predictive density. For candidate a and aligned batch r < n (current batch
+  tau + r, candidate batch a + r: the specification's "a's smoothed law" read as the law aligned with the current batch,
+  as in D_n):
+
+      log p_r(a) = log sum_i w_i prod_x N(y_x; y_sim(x, theta_i) + d_a(x), s2 + v_a(x))
+      (theta_i, w_i) = pf.smo[a + r] (M particles);  s2 = the fuser's s_s^2 of batch tau + r (with the floor)
+      d_a(x) = g(x)^T mbar,  mbar = sum_k w_k m_k                      g(x) = K_ZZ^-1 k(Z, x)
+      v_a(x) = g(x)^T [C + sum_k w_k (m_k - mbar)(m_k - mbar)^T] g(x) + k(x, x) - k(x, Z) K_ZZ^-1 k(Z, x)
+               (w_k, m_k, C: the mean-curve fit of batch a + r; C = the posterior covariance of the support values,
+               the same for every theta_k; the middle term is the between-theta variance of the fit's mixture, the last
+               the GP's conditional variance given the support; nodelta: d = 0, v = 0)
+      S_n(a) = -(1 / sum_r N_r) sum_{r<n} log p_r(a)
+      S_n(0) = the same with the flat theta law (the fuser's 1201-point grid on [0, 3], equal weights), d = 0 and
+               v = k(x, x) = 0.5 (nodelta: v = 0)
+      retained: S_n(a) < S_n(0), the 32 smallest S;  omega(a) = exp(-20 (S_n(a) - min S)) normalised
+      prior: (1 - w_flat) sum_a omega(a) s_a + w_flat U  (the method's mixture with these weights)
+
+  The theta law of the density (smoothed particles) and the theta weights behind d_a, v_a (the mean-curve fit) are two
+  different laws; a coherent joint law would use delta given theta_i (the fit's m at theta_i, variance
+  g^T C g + conditional) - not run. Same batches for matching and update: pred chooses with the densities of batches
+  tau..t and the chosen prior is then filtered over the same batches, so the data count twice; the evidence is
+  untempered while the update is tempered (alpha_s, the floor). Only an untempered evidence used as the weight of each
+  candidate's own filtered posterior (p(a | data) proportional to the evidence, with the update's likelihood) would be
+  a coherent joint update.
+  Diagnostic (pred with the discrepancy): v_a does not depend on theta_i, so S splits exactly into
+  S_var(a) = (1 / sum N) sum_r sum_x 0.5 log(2 pi (s2 + v_a(x))) and S_fit = S - S_var; per query the record has the
+  Spearman correlation over the candidates between the mean v_a and S (negative: wide v_a favoured), whether the best
+  candidate stays when v_a is replaced by the median of v over the candidates and points of each aligned batch, the
+  Jaccard overlap of the two retained sets, and S_var, S_fit of the best candidate and of the median candidate.
+  Arithmetic: E_ix = y_x - y_sim(x, theta_i) once per candidate and particle, sum_x (E_ix - d_x)^2 / var_x expanded
+  (borrow_rules.pred_logp_quad); the terms of an aligned batch are computed once per segment.
+- `pred+mix`: pred's prior as rec, then mix:logpt:0.1.
+- `pred-chi:0.9` (added after the review, before the run): pred's S_n(a) for the ranking and the weights; the
+  acceptance S_n(a) < S_n(0) replaced by an absolute adequacy test fixed in advance. With component i of a's
+  predictive mixture (pred's density, with the discrepancy) for aligned batch r:
+
+      z_ri(a) = sum_x (y_x - y_sim(x, theta_i) - d_a(x))^2 / (s2 + v_a(x))
+      rho_ri  = w_i prod_x N(y_x; y_sim(x, theta_i) + d_a(x), s2 + v_a(x)) / p_r(a)   (responsibilities given the batch)
+      Q_r(a)  = sum_i rho_ri z_ri(a);   z2_n(a) = sum_{r<n} Q_r(a) / N_tot,  N_tot = sum_{r<n} N_r
+      accept a iff N_tot z2_n(a) <= chi2_0.9(N_tot) (the 0.9 quantile, N_tot degrees of freedom);
+      retained: the 32 smallest S_n among the accepted, omega(a) = exp(-20 (S_n(a) - min S)) as pred
+
+  Why the responsibilities (the average that is a proper chi-square under a's own model): under the density the
+  component I ~ w and y | I ~ N(y_sim(., theta_I) + d_a, diag(s2 + v_a)), so z_rI ~ chi2(N_r) given I. A component drawn
+  from rho has the joint law of (I, y), so z at that draw is exactly chi2(N_r), and under the product density the
+  batches are independent, so the sum over r is exactly chi2(N_tot). Q_r is the conditional mean of that draw given the
+  data: mean N_r, less dispersed (exactly chi2 for a point-mass theta law). The prior-weighted mean sum_i w_i z_ri adds
+  the theta spread a second time (mean above N_r); the residual of the mixture's mean over its total variance
+  (s2 + v_a + the theta variance of y_sim) has mean N_r but is over-dispersed (the points of a batch share theta).
+  Simulated share of the model's own batches that the 0.9 test rejects (N = 20, 64 particles, theta spread 0 to 0.3;
+  scratch check and test_borrow_rules): responsibilities 0.09-0.10, mixture mean 0.10-0.17, prior-weighted mean
+  0.09-1.00. Arithmetic: borrow_rules.pred_chi_quad on pred's quadratic forms (no extra pass over the particles),
+  pred_chi_accept (statistic, threshold, accepted), pred_select_ok; pred_chi(R, var, w) from residuals.
+  Measured before the run (diagnostic on the screen's queries, n <= 3, design H, reset; not a result): as specified the
+  test is more lenient than pred's reference. Accepted share of the candidates by true-curve distance (<= 0.45 /
+  0.45-0.7 / 0.7-1.0 / 1.0-1.5 / > 1.5):
+
+      seed 1021, 40 segments, 1024 particles:  original 0.37 / 0.05 / 0.02 / 0.006 / 0.001
+                                               pred     0.99 / 0.74 / 0.37 / 0.18 / 0.06
+                                               pred-chi 0.99 / 0.84 / 0.61 / 0.43 / 0.18
+      seed 1020, 16 segments, 128 particles:   pred     1.00 / 0.91 / 0.65 / 0.21 / 0.09
+                                               pred-chi 1.00 / 0.93 / 0.79 / 0.41 / 0.27
+      seed 1020, 80 segments, 1024 particles, both phases (the full H job): see pred-chi:0.9:sig below.
+
+  Two reasons. (1) s2 is the fuser's s_s^2: the fuser has no discrepancy, so its scale absorbs it (median 0.30 in the
+  16-segment run, against the noise variance 0.04 = the mean-curve fit's sigma^2; the mean square of y about
+  y_sim(theta*) is 0.38), while d_a and v_a model the discrepancy again; for the truly nearest candidate Q/N has median
+  0.38 per point, far below the threshold per point (1.2-1.4 for N_tot = 60-20). (2) The responsibilities let the
+  best-fitting particles of a wide smoothed theta law carry Q. Two variants were measured in a scratch diagnostic, seed
+  1021 as above: the fit's sigma^2 in place of s2 (the noise under which d_a and v_a are derived) 0.68 / 0.22 / 0.21 /
+  0.11 / 0.05; with also the mixture-mean statistic 0.61 / 0.11 / 0.07 / 0.04 / 0.01 (its size is 0.10-0.17, not 0.10;
+  not implemented). The jobs run pred-chi:0.9 as specified (it documents the double counting) and the first variant:
+- `pred-chi:0.9:sig`: pred-chi with sigma_fit^2 = the noise variance of the mean-curve fit (fp.cfg.sigma^2, 0.04; the
+  noise under which d_a and v_a are derived) in place of the fuser's s2 everywhere: the density (so S_n, the reference
+  S_n(0) with variance sigma_fit^2 + k(x, x), the ranking and the weights) and z, rho, Q - one predictive model
+  y | i ~ N(y_sim(., theta_i) + d_a, diag(sigma_fit^2 + v_a)). The statistic is the responsibilities' (exactly sized).
+  Not blind: the variant was chosen after looking at the acceptance shares of one 40-segment stream of validation
+  seed 1021 (the table above). Size under its own model, inside a run: batches drawn from the predictive mixtures of
+  three real candidates (component ~ w, y = y_sim(x, theta_i) + d_a(x) + N(0, sigma_fit^2 + v_a(x)) at the current
+  batch's points), 1500 each: 0.095, 0.106, 0.101 rejected (test_borrow_v45). In the seed 1020 H job (80 segments,
+  both phases, 1024 particles, n <= 3) it accepts 0.72 / 0.30 / 0.21 / 0.12 / 0.08 of the candidates by true distance
+  (<= 0.45 / 0.45-0.7 / 0.7-1.0 / 1.0-1.5 / > 1.5; pred-chi:0.9 0.99 / 0.89 / 0.77 / 0.45 / 0.27, pred 0.98 / 0.83 /
+  0.56 / 0.18 / 0.12, original 0.37 / 0.07 / 0.02 / 0.01 / 0.002) and borrows at 9 of the 18 queries without a truly
+  similar window (pred 13, pred-chi:0.9 18, original 1). parse_rule: sig = True (pred-chi:L: sig = False).
+- `ugate:0.9`: the method's eps; a is accepted iff Pr(D_n(a) <= eps | data) >= 0.9; weights: the method's softmax over
+  the accepted (top 32, q >= 1e-4). Draws: per batch b, 200 joint posterior draws of its mean curve on the grid:
+  k ~ Categorical(w) (the fit's tempered theta weights), u | k ~ N(m_k, C) (support values of the discrepancy), curve
+  = y_sim(g, theta_k) + k(g, Z) K_ZZ^-1 u (its expectation is mu_b; the Cholesky factor of C + 1e-12 I, as in the
+  dimension screen); generator (seed, stream number, b, T_UGATE = 717),
+  so a batch has the same draws in every query and draws of different batches are independent. With draw j of every
+  batch: D_j^2(a) = (1/n) sum_{r<n} sum_g h_g (f^j_{a+r}(g) - f^j_{tau+r}(g))^2; Pr = share of j with D_j^2 <= eps^2.
+  E[D_j^2] = D_n^2 + the posterior spread of both curves, so the rule is strict by construction.
+
+**Review notes (2026-12-17, before the run).**
+(i) mix:logpt:0.1, hence pred+mix, is close to a fixed 50/50 average in the 1-D screen: lambda 0.51-0.53 whether the
+retained set is the right regime or the wrong one (the review; seed 1020 of the check run below: 0.533 right, 0.525
+wrong; pred+mix 0.531 / 0.521). The per-point power 1/N_s of a tempered value moves lambda little per batch, and the
+fixed share pulls it back towards 0.5 at every batch. mix:log:0 separates, but weakly, in 1-D: 0.83 wrong against 0.92
+right (the review; seed 1020: 0.82 / 0.89); alpha is about 0.06 on partial windows, which flattens the predictive values
+of both filters alike. The summary has lambda with a right / wrong retained set (truth: wtrue >= 0.5 / < 0.5).
+(ii) lambda is in-sample with respect to the selection: at query n the recalled prior is chosen with the batches
+tau..t (D_n, or pred's densities, read them) and lambda is then replayed over the same batches tau..t. No later data
+enter, so the rules stay causal, but lambda scores the chosen prior on the data that chose it.
+(iii) pred's reference is lenient: S_n(0) (flat theta law, variance s2 + 0.5, no discrepancy mean) is about 1.15 nats
+per point (the review). Accepted share of the candidates by true-curve distance 0.45-0.7 / 0.7-1.0 / 1.0-1.5 / > 1.5
+(the review): pred 77-100% / 36-69% / 17-46% / 3-35%, the existing rule 5-24% / 0.5-8% / 0.3-4% / 0-3%; pred fires at
+71-100% of the queries without a truly similar window. Where pred lowers the error without a similar window, an
+unconditional population prior does about as well (the summary now puts pop-fallback beside every rule).
+pred-chi:0.9 is the review's absolute test; as specified it does not tighten the acceptance, pred-chi:0.9:sig does
+(above).
+
+**Flags.** `--borrow RULE [RULE ...]` (repeatable, commas allowed; original is always added first; each rule once):
+only in a v4.4 run (`--v44` or another v4.4 option); refused with a v4.3 rule and with `--grid`. `--borrow_horizon H`:
+queries n = 1..min(segment length, H), 1 <= H <= m, default m = 6 (independent of `--horizon`, which keeps the steps);
+accum:K needs K <= H. Without `--borrow` every number, line and file is the earlier one.
+
+**Output.** JSON stream "borrow": one record per (segment with candidates, n): seg, visit, vkind, n, len, tau, t,
+theta_star, reg, n_cand, n_same, dtrue_all (true-curve distance of the nearest aligned window), dtrue_same, k_grid, N_t,
+alpha_t, est_local, err_local, dtrue_bins, and per rule: fired, est, err, k (retained set size), wtrue (weight on the
+true regime), has; mix rules lam (lambda_t, 0 where rec does not fire) and est_rec; pred S0, S_min, n_below and (with
+the discrepancy) rho_vS, top1_same, jaccard, k_med, v_top, v_med, Svar_top, Svar_med, Sfit_top, Sfit_med; pred-chi S0,
+S_min, n_below (pred's; with :sig those of its own S_n with sigma_fit^2), n_acc (accepted), thr_pt (threshold /
+N_tot), z2_top (z2 of the smallest S), z2_min; ugate
+n_acc and p_top (the probability of the candidate with the smallest D_n); original, strict, pred, pred-chi and ugate
+acc_bins. dtrue_bins / acc_bins (evaluation only): the candidates / the candidates the rule accepts before the cap of 32
+(original and strict D_n <= eps, pred S_n < S_n(0), pred-chi the chi-square test, ugate the probability) by true-curve
+distance in (0, 0.45], (0.45, 0.7], (0.7, 1.0], (1.0, 1.5], above 1.5. Config v44 borrow (rule list), borrow_horizon,
+borrow_dtrue_bins. The
+stream line adds "borrow: K records (R rules, n <= H)"; after the tables, per rule MAE and borrow share pooled over
+seeds and phases (n <= horizon and n <= H). The truth (theta*, regimes, true curves) enters only errors and
+diagnostics (tested by scrambling it).
+
+**Summary** `python -m calib.recall.summarize_v45 --dir <folder> [...] [--seeds ...] [--nmax N] [--allow_missing]
+[--out DIR]` -> `tables.md`, `summary.csv`, `seeds.csv` (DIR default `<first folder>/summary`). Per condition, rule
+and split (all, first, rev, sim = dtrue_all <= 0.45, nosim), queries n <= N (default the run's horizon 3), per seed
+first (phases pooled), then over seeds: MAE (between-seed t interval), rule - original and rule - flat (paired by seed:
+mean, t interval, two-sided t-test p), fired (in nosim and first: mismatch rate; in rev: match rate), wtrue, lambda
+(0 where rec does not fire) and lambda where it fires, the pred diagnostic; by n (every n <= H): MAE, the differences,
+fired, lambda. Primary table: nosim queries and revisit queries side by side per rule. No multiplicity adjustment.
+Comparators beside every rule: local (flat) and pop-fallback, the population comparator of the same query from the
+stream's steps (n <= the run's horizon 3; it keeps the local estimate where it does not fire), with rule - pop
+(paired by seed) in the primary (nosim, rev) and first-visit tables; a line per condition "beats local at nosim": the
+seeds with MAE(rule) < MAE(local) at nosim. mix rows: lambda where rec fires with a right / wrong retained set (truth:
+wtrue >= 0.5 / < 0.5; per seed, then over seeds). Accepted share of the candidates by true distance (all / nosim
+queries; per seed the sum of accepted over the sum of candidates of the bin) for original, strict, pred, pred-chi and
+ugate.
+
+**Launcher.** `figs/recall/logs/s02_v44_run.sh` gained an opt-in `V44_JOBS` (a jobs file instead of
+`s02_v44_<batch>.jobs`; default unchanged; refused without `V44_OUT`). Jobs `s02_v45_borrow.jobs`: H, P (batch 1) and
+H_nr10, P_nr10, H_nr18w, P_nr18w (batch 2 non-cyclic), all cov-len:4 / floor with the v4.4 options of those jobs,
+`--borrow_horizon 6 --borrow` and the 15 rules (the specification's 13, pred-chi:0.9 and pred-chi:0.9:sig); seeds
+of the launcher
+(1020 1021 1022). Run:
+`V44_JOBS=figs/recall/logs/s02_v45_borrow.jobs V44_OUT=figs/recall/s02/v4.5/borrow V44_LOG=figs/recall/logs/s02_v45_borrow.log V44_P=4 bash figs/recall/logs/s02_v44_run.sh borrow`,
+then `python -m calib.recall.summarize_v45 --dir figs/recall/s02/v4.5/borrow --seeds 1020 1021 1022`.
+
+**Checks.** `python -m calib.recall.test_borrow_rules` (lambda by hand, fixed share, log values, pred densities
+against a brute-force product, pred_score with unequal batch sizes, selection, acceptance shares; pred-chi against
+brute-force responsibilities, a point-mass law, the threshold, pred_select_ok, and its simulated size) and
+`python -m calib.recall.test_borrow_v45`: default
+output pinned and equal to a run with --borrow apart from the borrow fields; original and local = the steps (n <= 3)
+and a --horizon 6 run (n <= 6), strict:0.45 = original, accum:3 = local then original; filter_trace = filter_from bit
+for bit; every lambda and mix estimate recomputed from the two traces; a wrong match (history at theta 2.5, current
+1.0): lambda below 0.15 from the first batch on, the mixture's error within 0.01 of local; a right one: lambda 0.97;
+the w_flat = 0.51 equivalence; fit_post = Fingerprinter.fit, log p_r(a) and S_n(0) against brute force; at one
+query inside a run every candidate's S_n, S_n(0), the retained set and weights (through the estimate of the filter they
+start), the pred+mix lambda and estimate, pred-chi and pred-chi:0.9:sig (S_n, S_n(0) with sigma_fit^2 for the
+latter; z2, threshold, accepted, estimate) recomputed by brute force, and the sig test's size under its own model;
+ugate recomputed from the cached draws; truth scrambled -> every rule's estimate, firing, set and lambda unchanged;
+refusals; jobs file and the launcher's V44_JOBS-without-V44_OUT refusal; summarize_v45 on hand-made records
+(pop-fallback, beats local, lambda right / wrong, accepted shares included). The earlier checks pass (pinned digests
+unchanged after pred-chi, pred-chi:sig, the acceptance bins and the Cholesky jitter); 18 default command lines against
+the code before
+the option identical (JSON and stdout; checked before this revision).
+
+**Cost and smoke.** One process alone, 1024 particles, borrow horizon 6, design H (80 segments), seed 1020: with the
+15 rules 130 s per stream (reset 130.0 s, random 128.6 s; job 268 s); with 14 rules (before pred-chi:0.9:sig) 112 s;
+the first measurement with the 13 rules gave 171 s and 161 s (the machine's load from other jobs differs between these
+measurements); 19.5 s without --borrow. P_nr18w 11-12 s per stream (13 rules). pred-chi adds no pass over the
+particles (its statistic comes from pred's quadratic forms), only the filter of its retained set where that differs
+from pred's; pred-chi:sig adds one more quadratic form per candidate and particle (sigma_fit^2) and its filter. pred's
+densities (every candidate, particle and point) are about half of the cost. JSON of an H job 6.7 MB (1.0 MB without; the
+acceptance bins added about 1 MB). The batch (6 conditions x 3 seeds = 18 jobs) needs about 30-40 minutes of one
+core, H and P most of it; with V44_P=4 about 10-15 minutes. The acceptance shares of that H job: under
+pred-chi:0.9:sig above.
+Smoke run of the jobs through the launcher (64 particles, H and P with 12 segments by V44_NSEG, one worker): 18 jobs in
+5.4 minutes, summary written. Seed 1020, 1024 particles, design H, both phases, n <= 3 (a check of the code, not a
+result): MAE over all queries original 0.054, local 0.153, strict:0.30 0.056, strict:0.20 0.083, accum:3 0.137,
+mix:log:0 0.078, mix:sq:0 0.079, mix:logpt:0.1 0.098, pred 0.036, pred:nodelta 0.093, pred+mix 0.088, ugate:0.9 0.138;
+borrow share at revisits 0.99 (original), 0.30 (ugate:0.9), 1.00 (pred); at queries without a truly similar window
+0.06 (original), 0.72 (pred). One seed only, and only 18 of its 474 queries (n <= 3) have no truly similar window
+(1 and 13 of them borrowed): no conclusion on pred or on any rule.
+
+**Limits.** Screen only, known boundaries. mix needs two filters per query and pred a density per candidate, particle
+and point (the dominant cost). The predictive values of mix use the tempered likelihood (log, logpt) or no tempering
+(sq), as specified; with cov-len:4 partial windows weigh little in both filters alike. pred's d_a, v_a and theta law
+come from two fits (see above); its evidence counts the same batches as the update. ugate's draws include the fit's
+tempered theta spread, which dominates D_j^2, so it rarely accepts. Three seeds: trends only.
+
 ### v4.4 dim screen (2026-12-17): dimension of theta and x, and real data (PlantSim)
 
 Purpose.  The fast theta screen of v4.1-v4.3 (calib/recall/quick_theta_screen.py) is one-dimensional.  The v4.4 dim
@@ -7020,3 +7272,212 @@ add about 54 MB per variant over a full stream, so about 0.6-0.7 GB per worker a
 
 Run in order by figs/recall/logs/s02_v44dim_all.cmd (main runs, then the particle check; log s02_v44dim_all.log, ALLBATCHES
 at the end; rerunning it resumes).  5 and 4 workers instead of the 6 of the time estimates above, to leave memory free.
+
+#### v4.5 borrow rules (PlantSim)
+
+Question (v4.5 "when to borrow"): with few observations, when is history worth borrowing, which history, and how much.
+The rules of the v4.5 specification on the PlantSim streams of the dim screen; the 1-D screen has the same rules
+(quick_theta_screen.py --borrow, section "v4.5 borrow rules (screen)"), and the formulas that do not depend on the
+screen are shared (calib/recall/borrow_rules.py: rule parsing, lambda path with fixed share, predictive values, the
+mixture estimate, pred densities / scores / selection, ugate acceptance).  Code here: calib/recall/dim_borrow.py (the
+rules on the dim screen's filters, smoothed laws and mean curves), hooks in dim_screen.screen_stream (borrow=...:
+setup before the first segment, query after the sources of every query, result into the record key "borrow"),
+`--borrow RULE ...` (or all), default off: without it every record and number is unchanged (test: pinned digest of the
+v4.4 code's record, and the sources' numbers are identical with and without --borrow).  Every rule's filter is the
+screen's query filter with the screen's generators (common random numbers: original = the source distance, query by
+query; two rules with the same prior give the same numbers).  No rule reads the truth; fired, retained set, weights,
+lambda and estimate come from the data, the errors and match diagnostics are computed afterwards.
+
+Notation: query after batch t = tau + n - 1 of a segment; candidates a = entrances of closed segments (windows of
+m = 6 batches); D_n(a)^2 = mean_{r < n} e(tau + r, a + r) (mean curves, scaled responses); existing rule: Q = {D_n^2 <=
+eps^2}, eps = 0.45, weights softmax(-beta n D_n^2) (beta = 1), top 32 with q >= 1e-4; prior of a selection (a_j, q_j):
+rec = (1 - w_flat) sum_j q_j s_{a_j} + w_flat U(box) (s_a = smoothed theta law of the entrance batch, w_flat = 0.02);
+loc = U(box) (the flat / local learner); the fuser's likelihood log L_s(theta) = -alpha_s SSE_s(theta) / (2 s_s^2)
+(s2 = floor: s_s^2 = max(0.10^2, min SSE_s / N_s) on PlantSim, alpha_s = 1).
+    original       the existing rule.
+    strict:E       eps = E (0.30, 0.20).
+    accum:3        no borrowing for n < 3 (counts with flat); for n >= 3 the existing rule on the n aligned batches.
+    accum-pool:3   (added; cheap) for n >= 3 one mean curve fitted to the pooled points of the n aligned batches, the
+                   candidate's pooled window likewise: D^2(a) = mean_P (mu_pool(tau..t) - mu_pool(a..a + n - 1))^2, then
+                   the existing rule with this D^2 (weights softmax(-beta n D^2)).
+    mix:U:A        two filters from tau with the query's generator: rec (the existing selection) and loc; lambda_0 = 0.5
+                   where rec fires, else lambda = 0 (local).  For s = tau..t, before the filters use batch s:
+                       lambda <- lambda u_rec / (lambda u_rec + (1 - lambda) u_loc),  lambda <- (1 - A) lambda + A / 2
+                   u = the filter's predictive value of batch s under its particles before s (the prior draw at tau,
+                   evaluated once per distinct particle with the counts as weights; equal weights after the
+                   resample-move step at s > tau):
+                       log    u = sum_i w_i exp(log L_s(theta_i))           (the fuser's own tempered likelihood)
+                       logpt  u^(1 / N_s)
+                       sq     u = exp(-e / (2 s_s^2)), e = mean over the batch of (y - sum_i w_i y_sim(x, theta_i))^2
+                              (alpha does not enter; = 1 on PlantSim)
+                   factors common to both filters cancel in the ratio.  Estimate after t: (1 - lambda_t) mean_loc +
+                   lambda_t mean_rec, lambda_t after the update with batch t (recorded per query).  Runs: log:0, log:0.1,
+                   logpt:0.1, sq:0, sq:0.1.
+                   mix:log:0 is in expectation ONE filter from 0.5 rec + 0.5 U(box) (Bayesian model averaging with the
+                   filters' evidence estimates, the product of the u's), i.e. the existing prior with w_flat = 0.51 (rec
+                   itself holds 2% U).  Numerical check (plant1-replay, 4 and 20 rows, 2 seeds, 151 queries where rec
+                   fires, same generator): |mix:log:0 - one filter w_flat 0.51| mean 0.0093 min (median 0.0057), the
+                   Monte Carlo scale (one filter w_flat 0.51 vs 0.50: 0.0097); |mix:log:0 - original| 0.045 min.
+    pred[:nodelta] matching by predictive density.  For candidate a and aligned batch r < n, b = a + r, c = tau + r:
+                       p_r(a) = sum_i ws_i prod_{x in batch c} N(y; y_sim(x, theta_i) + d_b(x), s_c^2 + v_b(x))
+                   (theta_i, ws_i) = the smoothed law of the candidate's ALIGNED batch b (choice: the spec's "a's
+                   smoothed law" read per aligned batch, like the distance); d_b, v_b = posterior mean and variance at
+                   x of batch b's fitted discrepancy, i.e. the mean curve's projected-process GP delta(x) = G(x) beta,
+                   beta | data ~ N(mbar_b, C_b), divided by the response scale c (by c^2 for v); the Nystroem residual
+                   of the projection (part of the mean curve's correlated noise) is not in v; mbar_b is the fit to the
+                   residual of the mean curve's own tempered theta mixture.  s_c^2 = the fuser's s^2 of batch c.
+                   ":nodelta": d = v = 0.
+                       S_n(a) = -(1 / sum_r N_r) sum_r log p_r(a)
+                   Reference S_n(0): the flat theta law (the mean curve's 301-point theta grid, equal weights), d = 0,
+                   v = the prior variance of G(x) beta (G P0 G^T / c^2 = 0.5 / c^2 on PlantSim; nodelta: v = 0).  Retain a iff
+                   S_n(a) < S_n(0), the 32 smallest, weights proportional to exp(-20 (S_n(a) - min S)) (no 1e-4 floor,
+                   unlike the existing selection); prior of the existing form.  The same batches are used for matching
+                   and then again by the filter's update: only an untempered evidence would be a coherent joint update
+                   (here the score is a predictive density with the fitted discrepancy, the update the fuser's tempered
+                   likelihood).  Diagnostic per query: S split into the fit term -(1 / sum N) sum_r log sum_i ws_i
+                   exp(-0.5 sum_x R^2 / V) and the log-variance term (1 / sum N) sum_r 0.5 sum_x log(2 pi V), for the
+                   best candidate and the reference; the ranking with v_b replaced by the median of v over candidates,
+                   points and r (rank correlation, top-1 agreement, Jaccard of the retained sets); corr(mean v_a, S)
+                   and mean v of the retained / median (wide v favoured if the correlation is negative and the ratio
+                   above 1).
+    pred+mix       pred for which history (retained set and weights), mix:logpt:0.1 for how much.
+    pred-chi:0.9   (added after the review; in the shared module's rule list) pred's S_n(a) (with the discrepancy) for
+                   the ranking and the weights; the acceptance S_n(a) < S_n(0) replaced by an absolute adequacy test:
+                       z_ri(a) = sum_x (y - y_sim(x, theta_i) - d_b(x))^2 / (s_c^2 + v_b(x))   (component i, batch c)
+                       rho_ri  = the responsibility of component i of a's predictive mixture given batch c
+                       accept a iff sum_{r<n} sum_i rho_ri z_ri(a) <= chi2_0.9(N_tot),  N_tot = sum_r N_r
+                   (borrow_rules.pred_chi_quad on pred's quadratic forms, pred_chi_accept, pred_select_ok); among the
+                   accepted the 32 smallest S, weights exp(-20 (S - min S)).  Definition and why the responsibilities:
+                   section "v4.5 borrow rules (screen)".
+    pred-chi:0.9:sig  the same with sigma_fit^2 = prob.sigma^2 (the mean-curve fit's noise variance, 0.01 on PlantSim)
+                   in place of s_c^2 everywhere: the density (S_n, the weights), the reference S_n(0) (variance
+                   sigma_fit^2 + the prior variance of G(x) beta) and z, rho.  On PlantSim with s2 = floor the floor's
+                   sigma is the fit's (0.10): s_c^2 = sigma_fit^2 wherever the floor binds, and the two rules coincide
+                   at a query whose aligned batches all have the floor binding (record: chi_diag s2_is_sig).  Smoke
+                   (seed 1020): the share of queries whose aligned batches all have the floor binding is 0.56
+                   (plant0), 0.87 (plant1) and 0.73 (plant1-replay) at 4 rows, 0.80 and 0.78 at 20 rows; the two
+                   rules' decisions or estimates differ at 0.36 (plant0) and 0.23 (plant1-replay, 4 rows) of the
+                   queries and at none on the other three streams.
+    ugate:0.9      eps kept; accept a iff Pr(D_n(a) <= eps | data) >= 0.9; weights as now (softmax(-beta n D_n^2) of
+                   the plug-in distance) among the accepted.  The probability is the share of 200 paired draws with
+                   D^2 <= eps^2; one draw of batch b's curve (scaled units, at the 64 evaluation points P):
+                       theta_j ~ the mean curve's tempered weights w (categorical on its theta grid),
+                       beta_j ~ N(mbar(theta_j), C), mbar(theta) = C G^T R^-1 (y - y_sim(x, theta)) (the mean curve's GP
+                       posterior given theta; C, R as in the mean curve), curve_j = y_sim(P, theta_j) + G(P) beta_j;
+                   its mean over draws is the mean curve (test).  Draws are independent between batches (generator
+                   (seed, stream number, batch, 715)), so between windows; draw j of the current batch is paired with
+                   draw j of the candidate's.  Diagnostic: largest acceptance probability and the inflation
+                   E D^2_draw - D^2 (median over candidates).
+                   Consequence (smoke, seed 1020): the two curves are drawn independently, so E D^2_draw = D^2 + the
+                   mean over P of the two posterior curve variances; the inflation is 0.78 (4 rows) and 0.32 (20 rows)
+                   in scaled units, above eps^2 = 0.2025, so Pr(D <= eps) <= 0.07 at every candidate and ugate:0.9
+                   never fires on PlantSim (= flat).  As specified; not changed (a variant on the posterior of the
+                   difference of the two mean curves, or a larger eps, would be a new rule).
+
+Outputs (record key "borrow", version "v4.5 borrow"): per variant, rule and query: fired, estimate, MAE and RMSE (minutes),
+retained-set size, weight on the true regime (evaluation), lambda (rules with lambda; 0 where rec does not fire, nan for
+the others), ESS / M at t; pred diagnostics (with v_med, the median of v over candidates, points and aligned batches,
+and s2_mean, the fuser's s2), pred-chi diagnostics per rule (S0, S_min, n_below, n_acc, thr_pt = threshold / N_tot,
+z2_top, z2_min, s2_is_sig) and ugate diagnostics per query; truth (dtrue_all, dtrue_bins per query) and acc_bins per
+variant and rule (below); seconds.  The existing truth diagnostics (n_same, n_same_in, n_diff_in, wtrue of the existing
+rule) are in "queries".
+
+Evaluation: a truly similar window (as the 1-D screen's dtrue; never read by a rule, test: scrambling the truth changes
+no estimate, firing, retained set, weight or lambda).
+    Dtrue_n(a)^2 = mean_{r<n} mean_P (c y_sim(P, theta*_{a+r}) - c y_sim(P, theta*_{tau+r}))^2
+(the simulator at the batches' true thetas, the search's points P and scale c); a truly similar window exists iff
+min_a Dtrue_n(a) <= eps = 0.45, else the query is "nosim".  dtrue_bins: the candidates per bin of Dtrue ((0, 0.45],
+(0.45, 0.7], (0.7, 1.0], (1.0, 1.5], above 1.5; record key borrow_dtrue_bins, the 1-D screen's); acc_bins: per rule with
+an acceptance set the accepted candidates per bin, before the cap of 32 (original and strict D_n^2 <= eps^2, accum-pool
+its pooled D^2 <= eps^2 at n >= K, pred and pred+mix S_n < S_n(0), pred-chi the chi-square test, ugate Pr >= 0.9).
+On PlantSim a first visit is not the same as nosim: plant1's true level curves 4 and 5 are 0.39 apart and 5 and 6 0.31
+(scaled units; every other pair 0.55 or more), so a first visit of level 5 or 6 after the nearer level has a truly
+similar window.  The mismatch rate proper is the share fired at nosim queries.  Counts (n <= 3, seed 1020):
+first-visit queries / of them nosim: plant1 15 / 9 and plant1-replay 15 / 9 (4 and 20 rows), plant0 9 / 1; revisits
+never nosim.  The existing rule fires at 0.40 of the first visits of plant1-replay (both batch sizes) and of plant1
+[B20] but at none of their nosim queries (all its first-visit matches there are truly similar levels); plant1 at 4 rows:
+0.60 of the first visits, 0.33 of the nosim queries.
+
+Differences from the 1-D part that change what a rule means:
+    pred's v       here v_b(x) = G(x) C_b G(x)^T / c^2 only: the posterior variance of the projected discrepancy given
+                   batch b (C_b the same for every theta of the mean curve; mbar_b fitted to the residual of its
+                   tempered theta mixture).  The 1-D screen adds the between-theta spread of the fit's discrepancy
+                   means (sum_k w_k (m_k - mbar)(m_k - mbar)^T) and the GP's conditional variance given the support
+                   points (here the Nystroem residual, left out).
+    density        the variance of pred's density, s2 + v, is dominated by v here and by s2 in 1-D: median v
+                   0.11-0.15 at 4 rows and 0.03 at 20 rows against s2 at the floor 0.01 (median; smoke, seed 1020).
+                   So here the score weighs a candidate by its discrepancy fit and its v (corr(v_a, S) and the S split
+                   in the pred table); in 1-D by the fit of y_sim under the fuser's wide s2 (median 0.30).
+    mix "log"      untempered here: alpha_s = 1 on PlantSim (complete batches, --cov none), u is the full predictive
+                   with s2 at the floor 0.01, and lambda is decisive: mix:log:0 gives lambda 0.93 / 0.91 with a right
+                   retained set (plant1-replay at 20 / 4 rows) and 0.02 with a wrong one at 20 rows and on plant1
+                   (first visits); the wrong sets of the 4-row replay (mostly revisit mixtures with weight < 0.5 on the
+                   true level) get 0.48 (smoke, seed 1020; summary table "lambda where rec fires, by the retained
+                   set").  In 1-D it is tempered (alpha about 0.06 on partial windows) and weak (0.83 with a wrong set
+                   against 0.92 right).
+    in-sample      lambda is in-sample with respect to the selection: the recalled prior is chosen with batches tau..t
+                   (D_n or pred's densities read them) and lambda is replayed over the same batches tau..t; no later
+                   data enter, so the rules stay causal, but lambda scores the chosen prior on the data that chose it.
+    default path   without --borrow every record is unchanged, except: --horizon > m (= 6) is refused (no run used
+                   it), and --real_batch other than 4 (new) labels the stream ...[B<rows>], which also changes its
+                   stream number and so its random numbers; the 4-row streams keep their labels and numbers (test).
+
+20-row control (--real_batch 20; the original paper's main PlantSim experiment uses 20 points per batch; labels end in
+[B20], their own random numbers):
+    plant1         10 batches of 20 per level, 6 segments, no revisit.
+    plant1-replay  redesigned: 2 chunks per level, rows 0-119 and 120-199 of the level = 6 + 4 batches of 20, the 12
+                   chunks in a seeded order without a level twice in a row, each level's chunks in order (replay_order
+                   with 2 chunks); no row used twice; every level visited twice.  Reason: with m = 6 only a visit of
+                   >= 6 batches becomes history, and 200 rows hold 10 batches, so one 6-batch visit (history, 1
+                   entrance) and one 4-batch revisit per level is the most revisits without reusing rows.
+    plant0         not run: its quarter segments hold 5 batches of 20 (< m), so no candidate ever exists.
+Queries per stream (every seed; n <= 3 / n <= 6):
+    stream                 rows  segments x batches     revisits         first visits
+    plant0                 4     12 x 25                24 / 48          9 / 18
+    plant1                 4     6 x 50                 0 / 0            15 / 30
+    plant1-replay          4     24 x 12                54 / 108         15 / 30
+    plant1 [B20]           20    6 x 10                 0 / 0            15 / 30
+    plant1-replay [B20]    20    12 x (6 or 4)          18 / 24          15 / 30
+Run: --s2 floor (sigma 0.10), --cov none, scaled mean curves (auto, as v4.4), history and query M = 1024, --horizon 6
+(the rules with lambda are read at n = 4..6 too; the others at n <= 3, n = 4..6 shown for reference); seeds 1020 1021
+1022; sources distance, all, all-always, flat and carry kept for reference.  --horizon > m (= 6) is now refused by
+screen_stream (the guard announced for after the v4.4 runs).
+
+Summary (calib/recall/dim_borrow_summarize.py): completeness with dim_summarize.check_jobs (version, seed, stream, rows
+per batch, label, M, M_query, scale, variants of every record) plus the borrow version, rule list and horizon against the
+job; per stream and rule: theta MAE (minutes) at revisits and first visits (n <= 3; n = 4..6 for the rules with lambda
+and original), rule - original, rule - flat, rule - carry (paired per query); a rule that does not fire counts with flat;
+mismatch = share fired at first visits (no same-regime candidate exists), share fired at nosim queries (the mismatch
+rate proper) and at queries with a truly similar window, and at revisits the retained set's weight on other regimes
+(1 - wtrue; for the rules with lambda also lambda (1 - wtrue)); the accepted share of the candidates by Dtrue bin (per
+seed the sum of the accepted over the sum of the candidates of the bin, then the mean over seeds; all and nosim
+queries); lambda by n and lambda with a right / wrong retained set (wtrue >= 0.5 / < 0.5); pred (with median v / mean
+s2), pred-chi (with the queries where pred-chi:0.9 and pred-chi:0.9:sig coincide and the share where they differ) and
+ugate diagnostics; seconds.
+Intervals: plant0 and plant1 are fixed data (means only); plant1-replay: paired 95% t interval over the seeds =
+over replay orders of the same rows.  Everything DESCRIPTIVE (3 seeds, no multiplicity adjustment).
+
+Run time per stream with all 16 rules (seed 1020, one process, single thread, machine shared with 2 other runs):
+wall (process) / in-record total / of which borrow rules: plant1-replay 50 / 44 / 37 s, plant0 38 / 32 / 26 s, plant1
+25 / 19 / 14 s, plant1-replay [B20] 14 / 9 / 4 s, plant1 [B20] 16 / 11 / 7 s; 2.4 min per seed, about 7 min of CPU for
+the 15 streams (about 4 min with 2 workers).  (The first smoke, 14 rules, took 79 / 61 / 32 / 22 / 28 s wall under a
+heavier load: the load dominates the difference.)
+Launcher figs/recall/logs/s02_v45_real_run.sh: 15 streams (5 stream designs x 3 seeds), --borrow all (16 rules), 2
+workers, output figs/recall/s02/v4.5/real/, log figs/recall/logs/s02_v45_real_run.log (DONE per job, ALLDONE), resumable;
+it refuses to start (message, nothing written) while dim_screen.py / dim_real.py lack the v4.5 changes.
+Checks (python -m calib.recall.test_dim_borrow, 62 checks, about 20 s): rule list and parsing; lambda by hand with
+different values in the log / logpt / sq columns and the share; _ll = ThetaPF.loglik, predictive values, gp_fit = the
+mean curve, the draws' mean; default record pinned (v4.4 digest) and --borrow leaving every existing output unchanged;
+original = distance, accum:3, strict nesting, lambda bounds; pred, pred:nodelta, pred-chi:0.9 and pred-chi:0.9:sig
+at a revisit query inside a run against brute force (S_n of every candidate, S_n(0), responsibilities, chi-square
+threshold, acceptance, selection and weights, the screen's retained k); pred-chi = pred-chi:sig where the floor binds
+at every aligned batch; acceptance and truth counts against the screen's Q and n_cand; truth scrambled (16 rules, every
+decision compared); one query's two filters against the screen's prior_sample + filter_from, their predictive values
+recomputed from the kept particle sets, lambda by a plain loop and the mix estimate of every rule with lambda;
+accum-pool:3 recomputed by hand at every query; ugate's probability recomputed from the stored draws by loops and its
+selection on a constructed case; Dtrue by brute force and the plant1 level distances; the 20-row designs; a wrong
+first-visit match that mix:log:0 recovers from; the summary (complete, incomplete, all tables).
+Commands:
+    python -m calib.recall.test_dim_borrow                     # checks (default unchanged, glue, pred brute force, ...)
+    bash figs/recall/logs/s02_v45_real_run.sh
+    python -m calib.recall.dim_borrow_summarize --dir figs/recall/s02/v4.5/real --seeds 1020 1021 1022 --out figs/recall/s02/v4.5/real/summary.md

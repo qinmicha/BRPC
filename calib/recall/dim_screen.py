@@ -5,6 +5,7 @@ repository root with the project's interpreter:
     python -m calib.recall.dim_screen --dx 2 --dtheta 2 --batch grow --s2 floor nofloor --cov vol mean
     python -m calib.recall.dim_screen --real plant0 --seeds 1020 --json out.json         (calib/recall/dim_real.py)
     python -m calib.recall.dim_screen --check_theta --dx 5 --dtheta 5 --seeds 1020 1021  (theta* identifiability)
+    python -m calib.recall.dim_screen --real plant1-replay --s2 floor --horizon 6 --borrow all   (v4.5 borrow rules)
 
 The screen of calib/recall/quick_theta_screen.py (known segment boundaries, hard decisions, theta only) for inputs
 x in [0, 1]^dx and a calibration parameter theta in [0, 3]^dtheta, with a pluggable problem (simulator, truth, theta
@@ -95,7 +96,11 @@ once (the JSON marks the copy with alias_of).  Errors: per query |est_k - theta*
 Match diagnostics (evaluation only): candidates of the current true regime (n_same) and how many fall in Q
 (n_same_in), other regimes in Q (n_diff_in), weight of the retained set on the true regime (wtrue).
 
-Checks: python -m calib.recall.test_dim_screen.  Summary: python -m calib.recall.dim_summarize --dir <folder>.
+Borrow rules (v4.5 "when to borrow", --borrow RULE ...; calib/recall/dim_borrow.py): evaluated at every query beside the
+sources, with the same generators (default off: without --borrow nothing changes).  --horizon must stay <= m (= 6);
+--real_batch other than 4 gives the stream label the suffix [B<rows>] and so its own random numbers.
+Checks: python -m calib.recall.test_dim_screen, test_dim_borrow.  Summary: python -m calib.recall.dim_summarize --dir
+<folder>; borrow rules: python -m calib.recall.dim_borrow_summarize --dir <folder>.
 """
 from __future__ import annotations
 
@@ -928,10 +933,14 @@ def stream_number(label: str, seed: int, phase: str, extra: str = "") -> int:
 def screen_stream(st, S: dict, M: int = 1024, horizon: int = 3, s2_modes=("floor",), cov_modes=("mean",),
                   kappa: float = 4.0, eval_kind: str = "sobol", n_eval: int = 64, seed: Optional[int] = None,
                   phase: str = "", sid_extra: str = "", sources: Sequence[str] = SOURCES,
-                  M_query: Optional[int] = None, mc_scale: str = "auto") -> dict:
+                  M_query: Optional[int] = None, mc_scale: str = "auto", borrow=None) -> dict:
     """Every query of one stream for every variant (module text); returns the record written to the JSON.
     M = history particles (filter + FFBSm of closed segments), M_query = particles of a query's filter and of the
-    carry-over filter (default M; the CLI's default is 65536 for dtheta >= 2)."""
+    carry-over filter (default M; the CLI's default is 65536 for dtheta >= 2).  borrow: a dim_borrow.Borrow (the v4.5
+    rules, record key "borrow"; None = off)."""
+    if horizon > S["m"]:
+        raise ValueError(f"--horizon {horizon} > m = {S['m']}: the last aligned batch of an entrance would leave its "
+                         "closed window (the current segment's first batch for horizon m + 1)")
     t0 = time.perf_counter()
     prob = st.fam
     seed = int(st.seed if seed is None else seed)
@@ -992,6 +1001,8 @@ def screen_stream(st, S: dict, M: int = 1024, horizon: int = 3, s2_modes=("floor
             c["est"][b] = w @ th
             c["ess"][b] = ess(w) / Mq
 
+    if borrow is not None:
+        borrow.setup(st=st, S=S, mc=mc, mse=mse, seed=seed, sid=sid, Mq=Mq, fusers=fusers)
     t2 = time.perf_counter()
     for seg in st.segments:
         tau, end = seg["tau"], seg["tau"] + seg["len"] - 1
@@ -1065,6 +1076,8 @@ def screen_stream(st, S: dict, M: int = 1024, horizon: int = 3, s2_modes=("floor
                         R[name][p]["ess0"].append(dg["ess0"]); R[name][p]["ess_end"].append(dg["ess_end"])
                         if p in ("all", "all-always"):
                             same_all = {kk: R[name][p][kk][-1] for kk in ("mae", "rmse", "ess0", "ess_end")}
+                if borrow is not None:
+                    borrow.query(fusers, ents, n, tau, t, D2, g, same, th_star[t])
         if end + 1 < T:
             for name, (pf, al) in fusers.items():
                 pf.close_segment(tau, end)
@@ -1080,12 +1093,15 @@ def screen_stream(st, S: dict, M: int = 1024, horizon: int = 3, s2_modes=("floor
                for (_, i) in getattr(st, "th_info", {}).values()]
     facts = stream_facts(st, mse)
     secs["total"] = time.perf_counter() - t0
-    return dict(version=VERSION, label=st.label, semi_synthetic=bool(getattr(st, "semi_synthetic", False)),
+    out = dict(version=VERSION, label=st.label, semi_synthetic=bool(getattr(st, "semi_synthetic", False)),
                 seed=seed, phase=phase, sid=int(sid), T=T, n_segments=len(st.segments), dx=int(prob.dx),
                 dth=int(prob.dth), unit=prob.unit, M=int(M), M_query=int(Mq), horizon=int(horizon), kappa=kappa,
                 eval=eval_kind, n_eval=int(len(P)), sources=list(sources),
                 mc_scale=dict(mode=str(mc_scale), c=c_mc, S_problem=S_prob, S_1D=S1),
                 settings=S, variants=variants, queries=Q, res=res, theta_star_info=th_info, facts=facts, seconds=secs)
+    if borrow is not None:
+        out["borrow"] = borrow.result(variants, alias)
+    return out
 
 
 def seg_index(st, tau: int) -> int:
@@ -1243,7 +1259,7 @@ def main(argv=None) -> int:
     ap.add_argument("--mc_scale", default="auto",
                     help="response scale c of the mean curves: auto = S_1D / S_problem for real streams, 1 for the "
                          "synthetic family; or a number (1 = unscaled)")
-    ap.add_argument("--horizon", type=int, default=3)
+    ap.add_argument("--horizon", type=int, default=3, help="queries n = 1..horizon of a segment (at most m = 6)")
     ap.add_argument("--s2", nargs="+", default=list(S2_MODES), choices=S2_MODES)
     ap.add_argument("--cov", nargs="+", default=None, choices=COV_MODES, help="default: vol mean (synthetic), none (real)")
     ap.add_argument("--kappa", type=float, default=4.0, help="alpha_t = c_t ** kappa (inf = gate)")
@@ -1257,6 +1273,10 @@ def main(argv=None) -> int:
     ap.add_argument("--json", default=None, help="write the record(s) here (atomic; one seed and phase per file)")
     ap.add_argument("--check_theta", action="store_true", help="theta* identifiability check only")
     ap.add_argument("--retrieval_only", action="store_true", help="mean curves and selections only (no fuser)")
+    ap.add_argument("--borrow", nargs="+", default=None, metavar="RULE",
+                    help="v4.5 borrow rules (calib/recall/dim_borrow.py): original strict:E accum:K accum-pool:K "
+                         "mix:{log,logpt,sq}:A pred pred:nodelta pred+mix pred-chi:L pred-chi:L:sig ugate:P, or all "
+                         "(16 rules); default off")
     a = ap.parse_args(argv)
     if a.check_theta:
         check_theta([(a.dx, a.dtheta)], a.seeds, n_seg=a.n_segments)
@@ -1268,6 +1288,14 @@ def main(argv=None) -> int:
         a.sources = list(ALL_SOURCES) if a.real else list(SOURCES)
     if "flat" not in a.sources:
         a.sources = list(a.sources) + ["flat"]
+    if a.borrow:
+        from . import dim_borrow
+        dim_borrow.expand(a.borrow)               # unknown rules fail before any work
+        if a.retrieval_only:
+            raise SystemExit("--borrow needs the fuser (not with --retrieval_only)")
+
+    def borrow():
+        return dim_borrow.Borrow(a.borrow) if a.borrow else None
 
     def m_query(dth):
         return (M_QUERY_HD if dth >= 2 else a.particles) if a.M_query == "auto" else int(a.M_query)
@@ -1279,12 +1307,14 @@ def main(argv=None) -> int:
             st = dim_real.make_real_stream(a.real, seed, batch=a.real_batch)
             rec = screen_stream(st, S, M=a.particles, horizon=a.horizon, s2_modes=a.s2, cov_modes=cov, kappa=a.kappa,
                                 eval_kind="sobol", n_eval=a.n_eval, seed=seed, phase="real", sources=a.sources,
-                                M_query=m_query(st.fam.dth), mc_scale=a.mc_scale)
+                                M_query=m_query(st.fam.dth), mc_scale=a.mc_scale, borrow=borrow())
             if a.mc_scale != "auto" and float(a.mc_scale) == 1.0:
                 rec["label"] += "[unscaled]"      # after the run: the stream number (random numbers) stays the scaled run's
             rec.update(case=dict(problem=a.real, batch=a.real_batch), argv=sys.argv[1:] if argv is None else list(argv),
                        real_info=st.info)
             print(brief(rec), flush=True)
+            if a.borrow:
+                print(dim_borrow.brief(rec), flush=True)
             recs.append(rec)
     else:
         cov = a.cov or ["vol", "mean"]
@@ -1299,11 +1329,13 @@ def main(argv=None) -> int:
                 tb = time.perf_counter() - t0
                 rec = screen_stream(st, S, M=a.particles, horizon=a.horizon, s2_modes=a.s2, cov_modes=cov, kappa=a.kappa,
                                     eval_kind=a.eval_kind, n_eval=a.n_eval, seed=seed, phase=ph, sources=a.sources,
-                                    M_query=m_query(a.dtheta), mc_scale=a.mc_scale)
+                                    M_query=m_query(a.dtheta), mc_scale=a.mc_scale, borrow=borrow())
                 rec["seconds"]["stream"] = tb
                 rec.update(case=dict(problem="addsin", dx=a.dx, dth=a.dtheta, batch=a.batch, N=N, n_segments=a.n_segments),
                            argv=sys.argv[1:] if argv is None else list(argv))
                 print(brief(rec), flush=True)
+                if a.borrow:
+                    print(dim_borrow.brief(rec), flush=True)
                 recs.append(rec)
     if a.json:
         write_json_atomic(a.json, recs[0] if len(recs) == 1 else dict(records=recs))

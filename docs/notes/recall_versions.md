@@ -677,6 +677,147 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   the freeze, segments shorter than F or longer than N_MAX, or --track_freeze other than m. --track N_MAX only needs
   N_MAX >= F (the module docstring's "m <= N_MAX" is too strict).
 
+## v4.5: when to borrow (2026-12-17; borrow rules, screen only)
+
+- Question: with few observations, when is history worth borrowing, which history, and how much.  Rules (all opt-in
+  behind --borrow, constants fixed in advance, s2 = floor): original, strict:0.30, strict:0.20, accum:3, mix:log:0,
+  mix:log:0.1, mix:logpt:0.1, mix:sq:0, mix:sq:0.1, pred, pred:nodelta, pred+mix, ugate:0.9; after the review also
+  pred-chi:0.9 and pred-chi:0.9:sig (15 rules in borrow_rules.RULES_V45).  Shared formulas: calib/recall/borrow_rules.py.
+- Dim screen, PlantSim streams (calib/recall/dim_borrow.py, dim_screen.py --borrow, dim_real.py --real_batch 20,
+  dim_borrow_summarize.py, test_dim_borrow.py; launcher figs/recall/logs/s02_v45_real_run.sh, output
+  figs/recall/s02/v4.5/real; workdoc "v4.5 borrow rules (PlantSim)"):
+  - Streams: plant0 (drift example), plant1 (non-recurring control), plant1-replay (recurrence test, SEMI-SYNTHETIC) at 4
+    rows per batch; 20-row control for plant1 (10 batches per level) and plant1-replay (redesigned: per level 6 + 4
+    batches of 20, rows 0-119 then 120-199, each level visited twice, no row twice; with m = 6 only the 6-batch visit
+    becomes history).  plant0 at 20 rows is not run (5-batch quarters: no candidate).  Seeds 1020-1022, horizon 6 (the
+    rules with lambda at n = 4..6 too), history and query M = 1024, scaled mean curves, sources kept for reference.
+  - Rules: the 15 of borrow_rules and accum-pool:3 (one mean curve on the pooled points of the aligned batches):
+    --borrow all = 16.  pred-chi:0.9:sig uses sigma_fit^2 = 0.01, which is the fuser's s2 wherever the floor binds: the
+    two pred-chi rules coincide at 0.56-0.87 of the queries and differ in decision or estimate at 0.36 (plant0) and
+    0.23 (4-row replay) of the queries, never on the other streams (smoke, seed 1020).
+  - Evaluation (never read by a rule; truth-scramble test): a truly similar window = a candidate window whose true
+    curve (simulator at the true thetas, search points and scale) is within eps = 0.45, as the 1-D dtrue.  Mismatch
+    rate proper = fired at queries without one (nosim), reported beside fired at first visits; on PlantSim they differ
+    (plant1 levels 4-5 and 5-6 are 0.39 and 0.31 apart): the existing rule fires at 0.40 of the replay's first visits
+    and at none of its nosim queries.  Accepted share of the candidates by true-distance bin (bins as 1-D).
+  - Differences from the 1-D part that change what a rule means: pred's v = G C G^T / c^2 only (1-D adds the
+    between-theta spread and the GP's conditional variance); the variance of pred's density is dominated by v here
+    (median 0.11-0.15 at 4 rows, 0.03 at 20 rows, against s2 = 0.01) and by s2 in 1-D; mix "log" is untempered here
+    (alpha = 1) and decisive (mix:log:0 lambda 0.02 with a wrong retained set at 20 rows and on plant1, 0.91-0.93 with
+    a right one), tempered and weak in 1-D; lambda is in-sample with respect to the selection (both screens).
+  - Default path: without --borrow the records are unchanged (pinned digest) except that --horizon > m = 6 is now
+    refused and --real_batch other than 4 labels the stream [B<rows>] (new random numbers; 4-row streams unchanged).
+  - Choices: pred uses the smoothed law of the candidate's aligned batch a + r, the mean curve's projected-process GP for
+    d and v (scale c removed, Nystroem residual not in v), reference = the 301-point theta grid with the prior GP
+    variance; pred weights without the 1e-4 floor (borrow_rules.pred_select).  The specification's third lambda of
+    the hand example is 1/61 = 0.0164, not 0.0159.  mix:log:0 = one filter with w_flat 0.51 in expectation: checked,
+    mean |difference| 0.009 min = the Monte Carlo scale.
+  - Intervals: plant0 and plant1 fixed data (means only); replay over replay orders.
+  - ugate:0.9 never fires on PlantSim (smoke): independent draws of the two curves inflate D^2 by 0.78 (4 rows) and
+    0.32 (20 rows) > eps^2 = 0.2025.
+  - Checks: python -m calib.recall.test_dim_borrow (62, about 20 s): pred / pred-chi / pred-chi:sig against brute force
+    inside a run, truth scramble, lambda and the mix estimate recomputed from the filters' particle sets, accum-pool:3
+    by hand, ugate from the stored draws, the truth flag, default unchanged, the 20-row designs, the summary.
+  - Commands: `bash figs/recall/logs/s02_v45_real_run.sh` (refuses to start until dim_screen.py / dim_real.py have the
+    v4.5 changes), then `python -m calib.recall.dim_borrow_summarize --dir figs/recall/s02/v4.5/real --seeds 1020 1021
+    1022 --out figs/recall/s02/v4.5/real/summary.md`.
+  - Time per stream with all 16 rules (one process): 14-50 s; the 15 streams take about 7 min of CPU.
+- 1-D fast screen (calib/recall/quick_theta_screen.py --borrow, on top of v4.4; workdoc "v4.5 borrow rules (screen)"):
+  - Option (opt-in, v4.4 runs): `--borrow RULE ...` `[--borrow_horizon H]` (default 6): every rule on the same queries
+    n = 1..min(length, H) with common random numbers; JSON stream "borrow", config v44 borrow / borrow_horizon /
+    borrow_dtrue_bins. Rules as above (no accum-pool) and, added after the review (in borrow_rules.RULES_V45, 15
+    rules): pred-chi:0.9, pred's S for the ranking and weights, acceptance iff the responsibility-weighted
+    chi-square statistic sum_r sum_i rho_ri z_ri(a) <= the 0.9 quantile of chi2(N_tot) (borrow_rules.pred_chi_quad /
+    pred_chi, pred_chi_accept, pred_select_ok); pred-chi:0.9:sig, the same with the mean-curve fit's noise variance
+    sigma_fit^2 (0.04) in place of the fuser's s2 in the density, S and the statistic (parse_rule sig = True; chosen
+    after looking at the acceptance shares of one 40-segment stream of validation seed 1021: not blind).
+  - New: calib/recall/borrow_rules.py (shared rule arithmetic), summarize_v45.py, test_borrow_rules.py,
+    test_borrow_v45.py, figs/recall/logs/s02_v45_borrow.jobs (H, P, H_nr10, P_nr10, H_nr18w, P_nr18w at cov-len:4 /
+    floor, the 15 rules). The launcher s02_v44_run.sh gained an opt-in V44_JOBS (default unchanged; refused without
+    V44_OUT).
+  - Specification notes: as above (1/61; w_flat 0.51, checked: 0.0033 against 0.0114 between that filter and
+    original); pred's d_a, v_a are the theta-marginal posterior of the mean-curve fit's discrepancy (between-theta
+    variance included), not conditional on the particle's theta; ugate draws use the Cholesky factor of C + 1e-12 I.
+  - Review notes (before the run): mix:logpt:0.1, hence pred+mix, is close to a fixed 50/50 average in 1-D (lambda
+    0.51-0.53 with a right or a wrong retained set); mix:log:0 separates weakly (0.83 wrong, 0.92 right); lambda is
+    in-sample with respect to the selection (chosen and replayed on batches tau..t, no later data); pred's reference
+    is lenient (it accepts 77-100% / 36-69% / 17-46% / 3-35% of the candidates at true distance 0.45-0.7 / 0.7-1.0 /
+    1.0-1.5 / > 1.5, the existing rule 5-24% / 0.5-8% / 0.3-4% / 0-3%), and where pred helps without a similar window an
+    unconditional population prior does about as well. pred-chi:0.9 as specified is more lenient still (seed 1021,
+    40 segments: 0.84 / 0.61 / 0.43 / 0.18 against pred's 0.74 / 0.37 / 0.18 / 0.06): the fuser's s2 already absorbs
+    the discrepancy (median 0.30 against the noise variance 0.04) and d_a, v_a model it again. pred-chi:0.9:sig
+    (seed 1020 H job, n <= 3): 0.72 / 0.30 / 0.21 / 0.12 / 0.08 at <= 0.45 / 0.45-0.7 / 0.7-1.0 / 1.0-1.5 / > 1.5
+    (pred-chi:0.9 0.99 / 0.89 / 0.77 / 0.45 / 0.27, pred 0.98 / 0.83 / 0.56 / 0.18 / 0.12, original 0.37 / 0.07 /
+    0.02 / 0.01 / 0.002); its test rejects 0.10 of batches drawn from its own model (three real candidates).
+  - Summary: per rule MAE, rule - original / - flat / - pop-fallback (the population comparator of the steps, n <= 3)
+    with paired intervals; primary table nosim | rev, a first-visit table, "beats local at nosim in k of 3 seeds";
+    mismatch and match rates; lambda by n and split and with a right / wrong retained set; the pred diagnostic; the
+    accepted share by true distance.
+  - Commands: `V44_JOBS=figs/recall/logs/s02_v45_borrow.jobs V44_OUT=figs/recall/s02/v4.5/borrow
+    V44_LOG=figs/recall/logs/s02_v45_borrow.log V44_P=4 bash figs/recall/logs/s02_v44_run.sh borrow`, then
+    `python -m calib.recall.summarize_v45 --dir figs/recall/s02/v4.5/borrow --seeds 1020 1021 1022`.
+  - Unchanged: without --borrow every output is the earlier one (18 command lines identical; pinned digests).
+  - Cost (one process, 1024 particles, the 15 rules): design H 129-130 s a stream (112 s with 14 rules, 161-171 s
+    with 13 rules; the machine's load differed) against 19.5 s without; P_nr18w 11-12 s. The batch: about 30-40
+    minutes of one core.
+- Results: none yet.
+
+### Results (validation seeds 1020-1022, run 2026-12-17; trends only, 3 seeds)
+
+x dimension 10 and 20 (`figs/recall/s02/v4.4dimx/summary.md`, launcher `figs/recall/logs/s02_v44dimx_run.sh`, same code as the v4.4 dim screen). theta MAE at revisits, distance / all-always / flat, and the share of revisit queries with a match:
+
+| (d_x, d_theta) | batch | distance | all-always | flat | distance - flat [95% t] | match |
+|---|---|---|---|---|---|---|
+| (10, 1) | 20 | 0.086 | 0.091 | 0.150 | -0.063 [-0.091, -0.035] | 0.98 |
+| (20, 1) | 20 | 0.093 | 0.092 | 0.158 | -0.065 [-0.124, -0.006] | 0.99 |
+| (10, 1) | 200 | 0.034 | 0.037 | 0.049 | -0.016 [-0.028, -0.003] | 0.99 |
+| (20, 1) | 400 | 0.050 | 0.050 | 0.062 | -0.012 [-0.030, +0.006] | 0.98 |
+| (10, 4) | 20 | 0.170 | 0.136 | 0.295 | -0.126 [-0.183, -0.068] | 0.77 |
+| (20, 5) | 20 | 0.208 | 0.178 | 0.314 | -0.105 [-0.171, -0.039] | 0.86 |
+
+None of the six survives Holm at 3 seeds (smallest adjusted p 0.063). The picture of the v4.4 dim screen holds at d_x 10 and 20: the gain over flat stays, and at d_theta 4 and 5 all-always is better than distance.
+
+v4.5 borrow rules, 1-D screen (`figs/recall/s02/v4.5/borrow/summary/tables.md`), theta MAE at n = 1..3:
+
+| rule | H nosim | H rev | P nosim | P rev | H_nr10 | P_nr10 | H_nr18w | P_nr18w | fired at nosim (H / P) |
+|---|---|---|---|---|---|---|---|---|---|
+| local (flat) | 0.236 | 0.126 | 0.202 | 0.193 | 0.132 | 0.233 | 0.130 | 0.341 | - |
+| pop-fallback | 0.156 | 0.037 | 0.267 | 0.084 | 0.131 | 0.171 | 0.137 | 0.296 | - |
+| original | 0.189 | 0.036 | 0.215 | 0.085 | 0.129 | 0.245 | 0.123 | 0.284 | 0.17 / 0.34 |
+| strict:0.30 | 0.236 | 0.042 | 0.213 | 0.087 | 0.128 | 0.246 | 0.132 | 0.330 | 0.00 / 0.19 |
+| strict:0.20 | 0.236 | 0.061 | 0.197 | 0.103 | 0.129 | 0.239 | 0.133 | 0.342 | 0.00 / 0.07 |
+| accum:3 | 0.237 | 0.113 | 0.209 | 0.175 | 0.133 | 0.233 | 0.129 | 0.342 | 0.03 / 0.09 |
+| mix:log:0 | 0.223 | 0.054 | 0.206 | 0.096 | 0.126 | 0.236 | 0.121 | 0.306 | as original |
+| mix:sq:0 | 0.209 | 0.060 | 0.201 | 0.096 | 0.128 | 0.234 | 0.123 | 0.308 | as original |
+| mix:logpt:0.1 | 0.212 | 0.076 | 0.201 | 0.121 | 0.126 | 0.236 | 0.122 | 0.305 | as original |
+| pred | 0.151 | 0.027 | 0.279 | 0.110 | 0.128 | 0.178 | 0.118 | 0.271 | 0.74 / 0.90 |
+| pred:nodelta | 0.220 | 0.068 | 0.209 | 0.135 | 0.134 | 0.159 | 0.126 | 0.308 | 0.22 / 0.42 |
+| pred+mix | 0.173 | 0.071 | 0.204 | 0.129 | 0.116 | 0.195 | 0.115 | 0.272 | as pred |
+| pred-chi:0.9 | 0.155 | 0.027 | 0.274 | 0.110 | 0.128 | 0.174 | 0.129 | 0.289 | 0.95 / 0.98 |
+| pred-chi:0.9:sig | 0.178 | 0.026 | 0.273 | 0.113 | 0.124 | 0.230 | 0.128 | 0.410 | 0.65 / 0.98 |
+| ugate:0.9 | 0.236 | 0.109 | 0.202 | 0.193 | 0.132 | 0.233 | 0.130 | 0.341 | 0.00 / 0.00 |
+
+Reading: (1) no rule beats original at revisits by more than 0.011 (pred, H) and every lambda rule costs 0.018 to 0.040 there; (2) at nosim queries the intervals of all differences from original contain 0 in most cells (3 seeds, few nosim queries); (3) pred and pred-chi borrow at 74 to 100 % of the nosim queries, so they behave as an always-on informative prior: close to pop-fallback everywhere (within 0.03), good where pop-fallback is good (H, P_nr10), bad where it is bad (P nosim 0.279 against local 0.202); (4) strict, accum and ugate fall back to local and lose most of the revisit gain (ugate all of it at P); (5) pred+mix is the most even rule at nosim (never worse than local by more than 0.002) at the price of 0.035 to 0.044 at revisits.
+
+v4.5 borrow rules, PlantSim (`figs/recall/s02/v4.5/real/summary.md`), theta MAE in minutes at n <= 3:
+
+| rule | replay 4 rows, rev | replay 4 rows, first | plant1 4 rows | replay 20 rows, rev | replay 20 rows, first | plant1 20 rows |
+|---|---|---|---|---|---|---|
+| flat | 0.582 | 0.703 | 0.489 | 0.466 | 0.566 | 0.478 |
+| original | 0.510 | 0.769 | 0.571 | 0.508 | 0.566 | 0.486 |
+| strict:0.20 | 0.528 | 0.703 | 0.504 | 0.511 | 0.566 | 0.478 |
+| accum:3 | 0.560 | 0.699 | 0.486 | 0.474 | 0.567 | 0.480 |
+| mix:log:0 | 0.506 | 0.704 | 0.492 | 0.500 | 0.566 | 0.478 |
+| mix:sq:0 | 0.509 | 0.768 | 0.569 | 0.508 | 0.564 | 0.486 |
+| pred | 0.530 | 0.770 | 0.569 | 0.508 | 0.566 | 0.486 |
+| pred:nodelta | 0.512 | 0.703 | 0.493 | 0.508 | 0.566 | 0.478 |
+| pred+mix | 0.525 | 0.720 | 0.515 | 0.487 | 0.565 | 0.482 |
+| ugate:0.9 | 0.582 | 0.703 | 0.489 | 0.466 | 0.566 | 0.478 |
+
+Reading: at 4 rows mix:log:0 keeps the revisit gain of original (0.506 against 0.510) and removes its first-visit loss (0.704 against 0.769, flat 0.703; plant1 0.492 against 0.571, flat 0.489); the squared-error update does not (lambda moves too little). At 20 rows per batch the recall estimate is WORSE than flat at revisits (0.508 against 0.466) and no rule beats flat: with 20 rows the local estimate needs no history. The 4-row replay's first-visit matches of original are to levels whose simulator curves are within eps (mismatch rate by the truth flag 0.02), so its first-visit loss is a loss from borrowing a truly similar curve with a different theta. ugate never fires.
+
+Run interruptions of 2026-12-17 (18:37, 21:31, 22:57): the launcher opened a visible console window whose closing kills the run; later launches are hidden (ShowWindow 0) and wrapped in `figs/recall/logs/s02_v45_night.sh`, which repeats each step until every job has its JSON.
+
 ## Mac support (2026-12-18, no experiment change)
 
 - New: tools/mac/ (setup_env.sh, job.sh detached runs + LaunchAgent auto-resume at login, nosleep.sh for lid-closed runs,

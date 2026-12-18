@@ -188,8 +188,29 @@ workdoc section "v4.4 track"):
                   fired / est / err); config v44 track, track_freeze.  Not with a v4.3 rule (their query alphas are
                   defined at a query only).  Plot: calib/recall/plot_stage_gain.py.
 
+Version "v4.5 borrow" (opt-in, only in a v4.4 run; without --borrow every number, line and file is the one before;
+workdoc section "v4.5 borrow rules (screen)"; the rule arithmetic: calib/recall/borrow_rules.py):
+  --borrow RULE [RULE ...] [--borrow_horizon H]   when, what and how much history to borrow: every rule evaluated on
+                  the same queries n = 1..min(segment length, H) (H default m = 6, independent of --horizon) of every
+                  segment with candidates, with common random numbers (each rule's prior filtered from tau with the
+                  query's generator, as every source); "original" (the present method = the distance source) always.
+                  Rules: original, strict:E, accum:K, mix:U:A (U = log, logpt, sq), pred, pred:nodelta, pred+mix,
+                  pred-chi:L[:sig], ugate:L (borrow_rules.RULES_V45: the specification's list, pred-chi:0.9 and
+                  pred-chi:0.9:sig).  JSON:
+                  stream "borrow" (one record per segment and n: seg, visit, vkind, n, len, tau, t, theta_star, reg,
+                  n_cand, n_same, dtrue_all, dtrue_same, dtrue_bins, k_grid, N_t, alpha_t, est_local, err_local and
+                  per rule fired, est, err, k, wtrue, has; lam and est_rec for the mix rules; S0, S_min, n_below and
+                  the variance diagnostic for pred; S0, S_min, n_below, n_acc, thr_pt, z2_top, z2_min for pred-chi
+                  (with :sig those of its own S_n, computed with sigma_fit^2);
+                  n_acc, p_top for ugate; acc_bins for original, strict, pred, pred-chi and ugate); config v44 borrow,
+                  borrow_horizon, borrow_dtrue_bins.  dtrue_bins / acc_bins (evaluation only): the candidates / the
+                  candidates the rule accepts (before the cap of 32) by true-curve distance in (0, 0.45], (0.45, 0.7],
+                  (0.7, 1.0], (1.0, 1.5], above 1.5.  No rule reads the truth.  Not with a v4.3 rule or --grid.
+                  Summary: calib/recall/summarize_v45.py.
+
 Checks: python -m calib.recall.test_quick_theta_screen; python -m calib.recall.test_theta_gate_v42;
-python -m calib.recall.test_alpha_rules_v43; python -m calib.recall.test_screen_v44
+python -m calib.recall.test_alpha_rules_v43; python -m calib.recall.test_screen_v44;
+python -m calib.recall.test_borrow_rules; python -m calib.recall.test_borrow_v45
 """
 from __future__ import annotations
 
@@ -204,10 +225,13 @@ from types import SimpleNamespace
 from typing import Dict, List, Optional, Sequence
 
 import numpy as np
+from scipy.linalg import cho_factor, cho_solve
+from scipy.special import logsumexp
 
 from . import alpha_rules as AR
+from . import borrow_rules as BR
 from .driver import HeadSpec, ObsDist, pair_e, quarter_mask, select_q
-from .fingerprint import FPConfig, fingerprints, fingerprints_and_states
+from .fingerprint import FPConfig, Fingerprinter, fingerprints, fingerprints_and_states
 from .multiregime import GRID_H, MRConfig, _v44_key, make_stream, projection_bias
 from .oracle import response_rank, select_all, select_oracle, select_random
 from .predictive import wquantile
@@ -247,6 +271,9 @@ S2_Q = (0.05, 0.25, 0.5, 0.75, 0.95)                      # quantiles of s_t^2 /
 S2_LOW = 0.25                                             # share of batches with s_t^2 / noise variance below this
 # ---- v4.4 track (opt-in)
 TRACK_SOURCES = REFS                                      # sources followed through the whole segment (--track)
+# ---- v4.5 borrow rules (opt-in)
+T_UGATE = 717                                             # tag of the generator of a batch's ugate curve draws
+DTRUE_BINS = (0.45, 0.7, 1.0, 1.5)                        # true-curve distance bins of acc_bins (evaluation only)
 
 
 # ------------------------------------------------------------------------------------------------ settings and streams
@@ -844,15 +871,334 @@ def track_segment(c: SimpleNamespace, tau: int, length: int, ents: np.ndarray, v
     return out
 
 
+# ------------------------------------------------------------------------------------------------------------ v4.5 borrow
+def filter_trace(fpf: ParticleThetaFuser, th0: np.ndarray, tau: int, t: int, rng: np.random.Generator,
+                 batches) -> tuple:
+    """v4.5 (opt-in): fpf.filter_from(th0, tau, t, rng) with, for every batch s = tau..t, the log predictive values of
+    the batch under the particles before the filter assimilates it (equal weights: th0 at s = tau, the resampled and
+    moved particles after it):
+        lu_s = log mean_i exp(ll_s(theta_i))        ll_s = fpf.loglik (the fuser's tempered log likelihood)   [log, logpt]
+        lq_s = -e_s / (2 s_s^2),  e_s = mean_x (y_x - mean_i y_sim(x, theta_i))^2                             [sq]
+    and N_s (points of the batch); a gated batch (alpha 0, no data) has lu_s = lq_s = 0.  The same draws in the same
+    order as filter_from: the particles and weights after t are identical.  Returns (th, w, lu, lq, N)."""
+    th = th0
+    lu, lq, N = [], [], []
+
+    def info(s: int, th: np.ndarray, ll: np.ndarray) -> None:
+        d = fpf.data[s]
+        N.append(len(batches[s]["x"]))
+        if d is None:
+            lu.append(0.0)
+            lq.append(0.0)
+            return
+        x, y, s2 = d
+        lu.append(BR.log_value(ll))
+        yh = (np.sin(5.0 * th[:, None] * x[None, :]) + 5.0 * x[None, :]).mean(0)
+        lq.append(float(BR.sq_log_value(float(np.mean((y - yh) ** 2)), s2)))
+
+    ll = fpf.loglik(tau, th)
+    info(tau, th, ll)
+    w = norm_w(ll)
+    for s in range(tau + 1, t + 1):
+        th, _ = fpf.move(th[systematic(w, len(th), rng.random())], rng)
+        ll = fpf.loglik(s, th)
+        info(s, th, ll)
+        w = norm_w(ll)
+    return th, w, np.array(lu), np.array(lq), np.array(N, int)
+
+
+def fit_post(fp: Fingerprinter, x: np.ndarray, y: np.ndarray) -> tuple:
+    """v4.5: Fingerprinter.fit(x, y) (the same arithmetic: w, m) and the posterior covariance C of the discrepancy's
+    support values (the same for every grid theta): delta(Z) | theta_k ~ N(m_k, C)."""
+    cf = fp.cfg
+    nv = cf.sigma ** 2
+    Ys = fp.ysim(x, fp.TH)
+    lw = -cf.eta_theta * ((y[None, :] - Ys) ** 2).sum(1) / (2 * nv)
+    w = np.exp(lw - logsumexp(lw))
+    Kxz = fp.k(x, fp.Z)
+    G = cho_solve(fp.KZZc, Kxz.T).T
+    R = fp.k(x, x) - G @ Kxz.T + nv * np.eye(len(x))
+    Rc = cho_factor(0.5 * (R + R.T))
+    Cinv = fp.KZZinv + cf.eta_delta * G.T @ cho_solve(Rc, G)
+    C = np.linalg.inv(0.5 * (Cinv + Cinv.T))
+    m = (C @ (cf.eta_delta * G.T @ cho_solve(Rc, (y[None, :] - Ys).T))).T
+    return w, m, C
+
+
+def _post(c: SimpleNamespace, b: int) -> dict:
+    """v4.5: per batch b (cached in c.post): the theta-marginal discrepancy of its mean-curve fit on the support,
+    MB = sum_k w_k m_k and V = C + sum_k w_k (m_k - MB)(m_k - MB)^T (pred), and, for ugate, UGATE_DRAWS joint draws
+    of its mean curve on the grid: k ~ w (the fit's theta weights), u | k ~ N(m_k, C), curve = y_sim(GRID, TH_k) +
+    k(GRID, Z) K_ZZ^-1 u (generator (seed, stream number, b, T_UGATE); the Cholesky factor of C + 1e-12 I)."""
+    if b in c.post:
+        return c.post[b]
+    fp = c.fpr
+    x, y = np.asarray(c.batches[b]["x"], float), np.asarray(c.batches[b]["y"], float)
+    w, m, C = fit_post(fp, x, y)
+    MB = w @ m
+    dm = m - MB[None, :]
+    out = dict(MB=MB, V=C + (dm * w[:, None]).T @ dm)
+    if c.bor_ugate:
+        rng = np.random.default_rng([c.seed, c.sid, int(b), T_UGATE])
+        k = rng.choice(len(w), size=BR.UGATE_DRAWS, p=w)
+        L = np.linalg.cholesky(0.5 * (C + C.T) + 1e-12 * np.eye(len(C)))
+        u = m[k] + rng.standard_normal((BR.UGATE_DRAWS, len(MB))) @ L.T
+        out["draws"] = fp.YSg[k] + u @ fp.Gg.T
+    c.post[b] = out
+    return out
+
+
+def _pred_batch(c: SimpleNamespace, tau: int, r: int, ents: np.ndarray, deltas=(True, False),
+                sig: bool = False) -> dict:
+    """v4.5 pred: for the aligned batch r (current batch tau + r, candidate batch a + r) the log predictive density of
+    the current batch under every candidate a,
+        log p_r(a) = log sum_i w_i prod_x N(y_x; y_sim(x, theta_i) + d_a(x), s2 + v_a(x)),
+    (theta_i, w_i) = the smoothed law of batch a + r (pf.smo), d_a(x) = g(x)^T MB, v_a(x) = g(x)^T V g(x) +
+    k(x, x) - k(x, Z) K_ZZ^-1 k(Z, x) (the theta-marginal posterior of the discrepancy of the mean-curve fit of batch
+    a + r and the GP's conditional variance given the support), g(x) = K_ZZ^-1 k(Z, x), s2 = the fuser's s_s^2 of the
+    current batch; nodelta: d = 0, v = 0.  Reference (candidate 0): the flat theta law (the fuser's grid on [0, 3],
+    equal weights) with the prior discrepancy (d = 0, v = k(x, x); nodelta v = 0).  With delta also log p_r(a) with
+    v_a(x) replaced by the median of v over the candidates and points (diagnostic) and the log-variance terms.
+    deltas: the variants wanted (True = with the discrepancy); returns {delta: dict(lp, lv, lpm, lp0, N, vbar)}; with
+    delta also Q = the pred-chi statistic of the batch (borrow_rules.pred_chi_quad: the responsibility-weighted
+    sum_x (y_x - y_sim(x, theta_i) - d_a(x))^2 / (s2 + v_a(x)) over the components i).  sig (pred-chi:L:sig): also
+    out["sig"] = dict(lp, lv, Q, lp0, N), the same with the noise variance sigma_fit^2 of the mean-curve fit
+    (fp.cfg.sigma^2) in place of s2 (reference: sigma_fit^2 + k(x, x)).  Arithmetic: E_ix = y_x - y_sim(x, theta_i)
+    once per candidate and particle; sum_x (E_ix - d_x)^2 / var_x = sum_x E_ix^2 / var_x - 2 sum_x E_ix d_x / var_x +
+    sum_x d_x^2 / var_x (borrow_rules.pred_logp_quad)."""
+    fp, pf = c.fpr, c.pf
+    bc = tau + r
+    x, y = np.asarray(c.batches[bc]["x"], float), np.asarray(c.batches[bc]["y"], float)
+    d0 = pf.data[bc]
+    s2 = float(d0[2]) if d0 is not None else float(pf.batch_scale(x, y))
+    K, N = len(ents), len(x)
+    out = {}
+    if True in deltas or sig:
+        g = cho_solve(fp.KZZc, fp.k(fp.Z, x))                    # [n_support, N]
+        cond = np.maximum(fp.cfg.k_var - (fp.k(x, fp.Z).T * g).sum(0), 0.0)
+        P = [_post(c, int(a) + r) for a in ents]
+        D = np.array([p["MB"] for p in P]) @ g                     # [K, N]
+        V = np.einsum("kij,in,jn->kn", np.array([p["V"] for p in P]), g, g) + cond[None, :]
+    if True in deltas:
+        var = s2 + V
+        vm = s2 + (float(np.median(V)) if K else 0.0)
+        out[True] = dict(lp=np.empty(K), lv=np.empty(K), lpm=np.empty(K), N=N, vbar=V.mean(1), Q=np.empty(K))
+    sg2 = float(fp.cfg.sigma) ** 2
+    if sig:
+        var_s = sg2 + V
+        out["sig"] = dict(lp=np.empty(K), lv=np.empty(K), Q=np.empty(K), N=N)
+    if False in deltas:
+        out[False] = dict(lp=np.empty(K), lv=np.empty(K), lpm=None, N=N, vbar=np.zeros(K))
+    ys = 5.0 * x
+    for lo in range(0, K, 32):
+        idx = np.arange(lo, min(K, lo + 32))
+        TH = np.array([pf.smo[int(ents[k]) + r][0] for k in idx])
+        W = np.array([pf.smo[int(ents[k]) + r][1] for k in idx])
+        E = y[None, None, :] - np.sin(5.0 * TH[:, :, None] * x[None, None, :]) - ys[None, None, :]
+        E2 = E * E
+        if False in deltas:
+            o = out[False]
+            o["lp"][idx], o["lv"][idx] = BR.pred_logp_quad(E2.sum(-1) / s2, np.full((len(idx), N), s2), W)
+        if True in deltas:
+            o, Dk, vk = out[True], D[idx], var[idx]
+            q = (np.matmul(E2, (1.0 / vk)[:, :, None])[..., 0] - 2.0 * np.matmul(E, (Dk / vk)[:, :, None])[..., 0]
+                 + (Dk * Dk / vk).sum(1)[:, None])
+            o["lp"][idx], o["lv"][idx] = BR.pred_logp_quad(q, vk, W)
+            o["Q"][idx] = BR.pred_chi_quad(q, W)
+            qm = (E2.sum(-1) - 2.0 * np.matmul(E, Dk[:, :, None])[..., 0] + (Dk * Dk).sum(1)[:, None]) / vm
+            o["lpm"][idx], _ = BR.pred_logp_quad(qm, np.full((len(idx), N), vm), W)
+        if sig:
+            o, Dk, vk = out["sig"], D[idx], var_s[idx]
+            q = (np.matmul(E2, (1.0 / vk)[:, :, None])[..., 0] - 2.0 * np.matmul(E, (Dk / vk)[:, :, None])[..., 0]
+                 + (Dk * Dk / vk).sum(1)[:, None])
+            o["lp"][idx], o["lv"][idx] = BR.pred_logp_quad(q, vk, W)
+            o["Q"][idx] = BR.pred_chi_quad(q, W)
+    gr = pf.grid
+    E0 = y[None, None, :] - np.sin(5.0 * gr[None, :, None] * x[None, None, :]) - ys[None, None, :]
+    for dl, o in out.items():
+        v0 = (sg2 + fp.cfg.k_var) if dl == "sig" else s2 + (fp.cfg.k_var if dl else 0.0)
+        lp0, _ = BR.pred_logp_quad((E0 * E0).sum(-1) / v0, np.full((1, N), v0), np.full((1, len(gr)), 1.0 / len(gr)))
+        o["lp0"] = float(lp0[0])
+    return out
+
+
+def _sel(pos, w) -> Optional[dict]:
+    pos = np.asarray(pos, int)
+    return None if pos.size == 0 else dict(pos=pos, w=np.asarray(w, float))
+
+
+def _borrow_query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str, length: int, cache: dict) -> dict:
+    """v4.5 (opt-in, --borrow): the query after batch t = tau + n - 1 under every borrow rule of c.borrow (module text,
+    workdoc "v4.5 borrow rules (screen)").  Every rule's prior is filtered from tau with the query's generator
+    (seed, stream number, t, T_FILTER), as every source of _query: common random numbers; "original" and local are
+    the numbers of the distance and local sources of _query.  The truth enters only the record's errors and
+    diagnostics (wtrue, has, dtrue_*, dtrue_bins, acc_bins)."""
+    t = tau + n - 1
+    S, M = c.S, c.M
+    r = np.arange(n)
+    K = len(ents)
+    ia = (ents[:, None] + r[None, :]).reshape(-1)
+    ic = np.repeat((tau + r)[None, :], K, 0).reshape(-1)
+    D2g = pair_e(c.spg, c.tr, c.mu, ia, ic).reshape(K, n).mean(1)
+    g = _rule(c.spg, D2g, n)
+    cur, ereg = c.reg[t], c.reg[ents]
+    dtr = np.sqrt((((c.F[ia] - c.F[ic]) ** 2) @ GRID_H).reshape(K, n).mean(1))      # evaluation only
+    same = ereg == cur
+    bi = np.searchsorted(np.asarray(DTRUE_BINS), dtr, side="left")                 # evaluation only
+    rec = dict(seg=int(c.segk), visit=visit, vkind=c.vkind, n=n, len=int(length), tau=int(tau), t=int(t),
+               theta_star=float(c.th[t]), reg=int(cur), n_cand=int(K), n_same=int(same.sum()),
+               dtrue_all=float(dtr.min()), dtrue_same=float(dtr[same].min()) if same.any() else float("nan"),
+               dtrue_bins=np.bincount(bi, minlength=len(DTRUE_BINS) + 1).tolist(),
+               k_grid=int(g["k"]) if g is not None else 0, N_t=int(len(c.batches[t]["x"])),
+               alpha_t=float(c.pf.alpha_of(t)))
+    memo: Dict[object, dict] = {}
+
+    def run(sel: Optional[dict]) -> dict:
+        key = "local" if sel is None else (sel["pos"].tobytes(), sel["w"].tobytes())
+        if key not in memo:
+            rng = np.random.default_rng([c.seed, c.sid, int(t), T_FILTER])
+            if sel is None:
+                th0, _ = c.pf.prior_sample([], [], S["wflat"], True, M, rng)
+            else:
+                th0, _ = c.pf.prior_sample(ents[sel["pos"]], sel["w"], S["wflat"], False, M, rng)
+            th, w, lu, lq, Ns = filter_trace(c.pf, th0, tau, t, rng, c.batches)
+            memo[key] = dict(est=float(w @ th), lu=lu, lq=lq, N=Ns)
+        return memo[key]
+
+    loc = run(None)
+    rec["est_local"] = loc["est"]
+    rec["err_local"] = abs(loc["est"] - c.th[t])
+    orig = None if g is None else dict(pos=g["pos"], w=np.asarray(g["w"], float))
+    # pred (cached per segment and aligned batch r): S_n(a), reference S_n(0), retained set and weights
+    pred, pS = {}, {}
+    for delta in sorted({rl["delta"] for rl in c.borrow if rl["kind"] in ("pred", "pred-chi")}):
+        pb = []
+        for j in range(n):
+            if ("pred", j) not in cache:
+                cache[("pred", j)] = _pred_batch(c, tau, j, ents, c.bor_deltas, c.bor_sig)
+            pb.append(cache[("pred", j)][delta])
+        Nn = [p["N"] for p in pb]
+        Sv = BR.pred_score(np.array([p["lp"] for p in pb]).T, Nn)
+        S0 = float(BR.pred_score(np.array([[p["lp0"] for p in pb]]), Nn)[0])
+        pos, w = BR.pred_select(Sv, S0)
+        info = dict(S0=S0, S_min=float(Sv.min()), n_below=int((Sv < S0).sum()))
+        if delta:                    # diagnostic: fit and log-variance terms, ranking with v_a at its median
+            Svar = -np.array([p["lv"] for p in pb]).sum(0) / float(np.sum(Nn))
+            Sm = BR.pred_score(np.array([p["lpm"] for p in pb]).T, Nn)
+            pm, _ = BR.pred_select(Sm, S0)
+            vbar = np.array([p["vbar"] for p in pb]).mean(0)
+            top = int(np.argmin(Sv))
+            un = len(set(pos) | set(pm))
+            info.update(rho_vS=BR.spearman(vbar, Sv), top1_same=bool(top == int(np.argmin(Sm))),
+                        jaccard=float(len(set(pos) & set(pm)) / un) if un else float("nan"),
+                        k_med=int(len(pm)), v_top=float(vbar[top]), v_med=float(np.median(vbar)),
+                        Svar_top=float(Svar[top]), Svar_med=float(np.median(Svar)),
+                        Sfit_top=float(Sv[top] - Svar[top]), Sfit_med=float(np.median(Sv - Svar)))
+        pred[delta] = (_sel(pos, w), info)
+        pS[delta] = (Sv, S0, Nn, pb)
+    if c.bor_sig:                    # pred-chi:L:sig: S_n, S_n(0) and Q_r with sigma_fit^2 in place of s2
+        pb = [cache[("pred", j)]["sig"] for j in range(n)]
+        Nn = [p["N"] for p in pb]
+        pS["sig"] = (BR.pred_score(np.array([p["lp"] for p in pb]).T, Nn),
+                     float(BR.pred_score(np.array([[p["lp0"] for p in pb]]), Nn)[0]), Nn, pb)
+    # pred-chi: pred's S for the ranking and weights, the acceptance by the chi-square test of sum_r Q_r(a)
+    chi = {}
+    for lv, sg in sorted({(rl["level"], rl["sig"]) for rl in c.borrow if rl["kind"] == "pred-chi"}):
+        Sv, S0, Nn, pb = pS["sig" if sg else True]
+        z2, thr, acc = BR.pred_chi_accept(np.array([p["Q"] for p in pb]).T, Nn, lv)
+        pos, w = BR.pred_select_ok(Sv, acc)
+        top = int(np.argmin(Sv))
+        chi[(lv, sg)] = (_sel(pos, w), acc, dict(S0=S0, S_min=float(Sv.min()), n_below=int((Sv < S0).sum()),
+                                                 n_acc=int(acc.sum()), thr_pt=thr / float(np.sum(Nn)),
+                                                 z2_top=float(z2[top]), z2_min=float(z2.min())))
+    # ugate: the share of the joint draws with D^2 <= eps^2, per candidate (cached per segment and r)
+    pacc = None
+    if c.bor_ugate:
+        for j in range(n):
+            if ("ug", j) not in cache:
+                fc = _post(c, tau + j)["draws"]
+                cache[("ug", j)] = np.array([((_post(c, int(a) + j)["draws"] - fc) ** 2) @ GRID_H for a in ents])
+        D2d = sum(cache[("ug", j)] for j in range(n)) / n                    # [K, draws]
+        pacc = BR.accept_prob(D2d, c.spg.eps)
+    for rl in c.borrow:
+        kind, out, am = rl["kind"], {}, None             # am: the accepted candidates before the cap (acc_bins)
+        if kind == "original":
+            sel = orig
+            am = D2g <= c.spg.eps ** 2
+        elif kind == "strict":
+            gs = _rule(dataclasses.replace(c.spg, eps=rl["eps"]), D2g, n)
+            sel = None if gs is None else dict(pos=gs["pos"], w=np.asarray(gs["w"], float))
+            am = D2g <= rl["eps"] ** 2
+        elif kind == "accum":
+            sel = orig if n >= rl["K"] else None
+        elif kind == "mix":
+            sel = orig
+        elif kind == "pred":
+            sel, info = pred[rl["delta"]]
+            out.update(info)
+            am = pS[rl["delta"]][0] < pS[rl["delta"]][1]
+        elif kind == "pred-chi":
+            sel, am, info = chi[(rl["level"], rl["sig"])]
+            out.update(info)
+        elif kind == "ugate":
+            acc = pacc >= rl["level"]
+            sel = None
+            if acc.any():
+                _, keep, qsel = select_q(c.spg, -c.spg.beta * n * D2g, acc)
+                sel = dict(pos=np.flatnonzero(acc)[keep], w=np.asarray(qsel, float))
+            out.update(n_acc=int(acc.sum()), p_top=float(pacc[int(np.argmin(D2g))]))
+            am = acc
+        else:
+            raise ValueError(kind)
+        if am is not None:
+            out["acc_bins"] = np.bincount(bi[am], minlength=len(DTRUE_BINS) + 1).tolist()
+        mix = (rl["util"], rl["share"]) if kind == "mix" else rl.get("mix")
+        fired = sel is not None
+        if not fired:
+            est = loc["est"]
+            out.update(k=0, wtrue=float("nan"), has=float("nan"))
+            if mix is not None:
+                out["lam"] = 0.0
+        else:
+            rr = run(sel)
+            pos, w = sel["pos"], sel["w"]
+            out.update(k=int(len(pos)), wtrue=float(w @ same[pos]), has=float(same[pos].any()))
+            if mix is None:
+                est = rr["est"]
+            else:
+                util, A = mix
+                if util == "sq":
+                    a_r, a_l = rr["lq"], loc["lq"]
+                elif util == "logpt":
+                    a_r, a_l = BR.per_point(rr["lu"], rr["N"]), BR.per_point(loc["lu"], loc["N"])
+                else:
+                    a_r, a_l = rr["lu"], loc["lu"]
+                lam = float(BR.lambda_path(a_r, a_l, BR.LAM0, A)[-1])
+                est = float(BR.mix_estimate(loc["est"], rr["est"], lam))
+                out.update(lam=lam, est_rec=rr["est"])
+        out.update(fired=fired, est=float(est), err=abs(float(est) - c.th[t]))
+        rec[rl["label"]] = out
+    return rec
+
+
+def borrow_segment(c: SimpleNamespace, tau: int, length: int, ents: np.ndarray, visit: str) -> List[dict]:
+    """v4.5 (opt-in, --borrow): the queries n = 1..min(length, c.bor_H) of a segment with candidates under every rule
+    of c.borrow (_borrow_query); the pred and ugate terms of an aligned batch are computed once per segment."""
+    cache: dict = {}
+    return [_borrow_query(c, tau, n, ents, visit, length, cache) for n in range(1, min(length, c.bor_H) + 1)]
+
+
 def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S: dict, priors: Sequence[str],
-                  stream=None, kappa=None, v42: bool = False, s2=None, v44: bool = False, track=None) -> dict:
+                  stream=None, kappa=None, v42: bool = False, s2=None, v44: bool = False, track=None,
+                  borrow=None) -> dict:
     """Every query of one stream (stream: a prebuilt Stream instead of make_stream(seed, cfg), for checks).
     v4.2 (opt-in): kappa = the tempered gate (a number >= 0 or inf) or ("alpha-oracle", thr) (kappa_value); with kappa
     the gate argument is not used (the stream number is the gated job's for kappa = inf, else the ungated job's).  v42:
     also the 90% intervals of every source (forced by kappa or a v4.2 source).  v4.4 (opt-in): s2 = the fuser's
     likelihood scale mode (None: its default "floor"); v44: the extra fields of every query and the stream's s_t^2 /
     coverage reports (the mean-curve noise of S["fp_sigma"] when --sigma_eps set it).  v4.4 track (opt-in): track =
-    (N_MAX, F): out["track"], the records of track_segment for every segment with candidates."""
+    (N_MAX, F): out["track"], the records of track_segment for every segment with candidates.  v4.5 borrow (opt-in,
+    needs v44): borrow = (rules of borrow_rules.parse_rules, H): out["borrow"], the records of borrow_segment."""
     t0 = time.perf_counter()
     st = make_stream(int(seed), cfg) if stream is None else stream
     v42 = bool(v42 or kappa is not None or any(is_v42_source(p) for p in priors))
@@ -880,10 +1226,17 @@ def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S:
         c.v44, c.F, c.batches, c.segk, c.lag, c.vkind = True, np.asarray(st.f_grid, float), st.batches, -1, None, None
     if use_eng:
         c.eng = _engine(rule, st, c.pf, S, M, seed, sid, states)
+    if borrow:              # v4.5 (opt-in): the rules, their horizon, the mean-curve fitter and the per-batch cache
+        c.borrow, c.bor_H, c.fpr, c.post = list(borrow[0]), int(borrow[1]), Fingerprinter(fp_config(S)), {}
+        c.bor_ugate = any(rl["kind"] == "ugate" for rl in c.borrow)
+        c.bor_deltas = tuple(sorted({rl["delta"] for rl in c.borrow if rl["kind"] in ("pred", "pred-chi")},
+                                    reverse=True))
+        c.bor_sig = any(rl["kind"] == "pred-chi" and rl["sig"] for rl in c.borrow)
     if any(p.startswith("ind-") for p in priors):
         c.ind = independent_history(seed, st.cfg, gate, M, S, kappa, s2)
     eligible, steps, T = [], [], len(st.batches)
     tracks: List[dict] = []                 # v4.4 track (opt-in)
+    bors: List[dict] = []                   # v4.5 borrow (opt-in)
     last_seen: Dict[int, int] = {}          # v4.4: regime -> index of its last segment
     for k_seg, seg in enumerate(st.segments):
         tau, end = seg["tau"], seg["tau"] + seg["len"] - 1
@@ -905,6 +1258,8 @@ def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S:
             steps.extend(recs)
             if track:
                 tracks.extend(track_segment(c, tau, seg["len"], ents, vis, recs, track[0], track[1], keep))
+            if borrow:
+                bors.extend(borrow_segment(c, tau, seg["len"], ents, vis))
         if end + 1 < T:                                  # only closed segments enter the history of later queries
             c.pf.close_segment(tau, end)
             if c.eng is not None:
@@ -933,6 +1288,8 @@ def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S:
                           facts={k: v for k, v in st.info.items() if k in ("trend", "cycle")})
     if track:                      # v4.4 track (opt-in)
         out["track"] = tracks
+    if borrow:                     # v4.5 borrow (opt-in)
+        out["borrow"] = bors
     return out
 
 
@@ -1200,7 +1557,8 @@ def canon_sources(priors, S: dict, what: str = "--priors") -> List[str]:
 
 
 def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict, priors=None, kappa=None, s2=None,
-                sigma_eps=None, v44: bool = False, track=None, track_freeze=None) -> dict:
+                sigma_eps=None, v44: bool = False, track=None, track_freeze=None, borrow=None,
+                borrow_horizon=None) -> dict:
     """Checks the settings of one run and builds its streams, so that an invalid value stops before anything runs (with
     --grid: before the first run).  Sources: the listed ones and the references; by default every source except EXTRA,
     and the obs sources only when some batch of some stream misses a quarter of [0, 1] (with full coverage the
@@ -1217,7 +1575,9 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
     v4.4 stream option (their formulas and oracles assume the floor, the tuned sigma_eps, noise sd 0.2 and windows on
     the quarter grid).
     v4.4 track (opt-in): track = N_MAX, track_freeze = F (default m): every batch n = 1..min(length, N_MAX) of every
-    segment with candidates (track_segment); only in a v4.4 run, not with a v4.3 rule; 1 <= F <= m and F <= N_MAX."""
+    segment with candidates (track_segment); only in a v4.4 run, not with a v4.3 rule; 1 <= F <= m and F <= N_MAX.
+    v4.5 borrow (opt-in): borrow = rule strings (borrow_rules.parse_rules; "original" always), borrow_horizon = H
+    (default m; 1..m; accum:K needs K <= H); only in a v4.4 run, not with a v4.3 rule."""
     seeds, phases = [int(s) for s in seeds], [str(p) for p in phases]
     if not seeds or not phases:
         raise SystemExit("at least one seed and one phase")
@@ -1280,6 +1640,26 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
         if not _int(track) or track < fz:
             raise SystemExit(f"--track {track!r}: an integer >= the freeze point F = {fz}")
         trk = (int(track), int(fz))
+    bor = None
+    if borrow is not None or borrow_horizon is not None:      # v4.5 borrow (opt-in)
+        if not borrow:
+            raise SystemExit("--borrow_horizon needs --borrow RULE ...")
+        if not v44:
+            raise SystemExit("--borrow needs a v4.4 run (--v44 or another v4.4 option)")
+        if kappa_rule(k) is not None:
+            raise SystemExit(f"--borrow with kappa {kappa_label(k)}: the v4.3 rules' query alphas are defined at a "
+                             f"query of the distance source only; not combined")
+        try:
+            rules = BR.parse_rules(borrow)
+        except ValueError as e:
+            raise SystemExit(f"--borrow: {e}")
+        bh = S["m"] if borrow_horizon is None else borrow_horizon
+        if not _int(bh) or not 1 <= bh <= S["m"]:
+            raise SystemExit(f"--borrow_horizon {borrow_horizon!r}: an integer in 1..m = {S['m']} (the search phase)")
+        bad = [rl["label"] for rl in rules if rl["kind"] == "accum" and rl["K"] > bh]
+        if bad:
+            raise SystemExit(f"--borrow {bad}: K above the borrow horizon {bh} never borrows")
+        bor = (rules, int(bh))
     listed = canon_sources(priors, S)
     v42 = k is not None or any(is_v42_source(p) for p in listed)
     if v42:              # every three-layer source the run computes: listed, the reference, the default list
@@ -1311,6 +1691,8 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
         out.update(v44=True, s2=s2v or "floor", S=S_run, sigma_eps_src=sig_src, noise_sd=float(cfg0.noise_sd))
     if trk is not None:  # v4.4 track (opt-in): (N_MAX, F)
         out["track"] = trk
+    if bor is not None:  # v4.5 borrow (opt-in): (rules, H)
+        out["borrow"] = bor
     return out
 
 
@@ -1337,7 +1719,8 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
     for seed, ph, st in plan["streams"]:
         r = screen_stream(seed, st.cfg, g, M, horizon, S, pr, stream=st, kappa=k, v42=v42,
                           **(dict(s2=plan["s2"], v44=True) if v44 else {}),
-                          **(dict(track=plan["track"]) if plan.get("track") else {}))
+                          **(dict(track=plan["track"]) if plan.get("track") else {}),
+                          **(dict(borrow=plan["borrow"]) if plan.get("borrow") else {}))
         summ = {v: summarize_steps(r["steps"], pr, v, horizon, v42) for v, _ in visits}
         if not quiet:
             gx = f"gate={'on' if g else 'off'}" if k is None else f"kappa={kappa_label(k)}" + (
@@ -1351,6 +1734,8 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
             if "track" in r:           # v4.4 track (opt-in)
                 ax += (f"; track: {len(r['track'])} records (n <= {plan['track'][0]}, retrieval frozen after "
                        f"n = {plan['track'][1]})")
+            if "borrow" in r:          # v4.5 borrow (opt-in)
+                ax += f"; borrow: {len(r['borrow'])} records ({len(plan['borrow'][0])} rules, n <= {plan['borrow'][1]})"
             print(f"seed={seed} phase={ph} design={design} {gx} M={M}: T={r['T']}, "
                   f"{r['n_segments']} segments, revisit queries {summ['rev']['n_steps']} (grid match "
                   f"{_f(summ['rev']['match_grid'], 0, 3)}), first-visit queries {summ['first']['n_steps']} (grid match "
@@ -1359,7 +1744,8 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
                             **(dict(alpha=r["alpha"]) if "alpha" in r else {}),
                             **(dict(v44=r["v44"]) if "v44" in r else {}),
                             **(dict(steps=r["steps"]) if keep_steps else {}),
-                            **(dict(track=r["track"]) if "track" in r else {})))
+                            **(dict(track=r["track"]) if "track" in r else {}),
+                            **(dict(borrow=r["borrow"]) if "borrow" in r else {})))
         pooled.setdefault(seed, []).extend(r["steps"])       # a seed's queries: its streams (phases) pooled
     seeds_out = {str(s): {v: summarize_steps(pooled[s], pr, v, horizon, v42) for v, _ in visits} for s in plan["seeds"]}
     agg = {v: combine([seeds_out[str(s)][v] for s in plan["seeds"]]) for v, _ in visits}
@@ -1379,6 +1765,9 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
                                            else "quarters")))
         if plan.get("track"):    # v4.4 track (opt-in)
             config["v44"].update(track=plan["track"][0], track_freeze=plan["track"][1])
+        if plan.get("borrow"):   # v4.5 borrow (opt-in)
+            config["v44"].update(borrow=[rl["label"] for rl in plan["borrow"][0]], borrow_horizon=plan["borrow"][1],
+                                 borrow_dtrue_bins=list(DTRUE_BINS))
     return dict(config=config, settings=S, streams=streams, seeds=seeds_out, aggregate=agg)
 
 
@@ -1448,6 +1837,37 @@ def print_screen(res: dict, by_n: bool = False, per_seed: bool = False, file=Non
     print(LEGEND, file=file)
     if v42:
         print(LEGEND42, file=file)
+
+
+def print_borrow(res: dict, file=None) -> None:
+    """v4.5 borrow (opt-in): per rule, all seeds and phases pooled, n = 1..horizon and n = 1..H: MAE over all queries,
+    first visits, revisits, queries without (nosim: dtrue_all > 0.45) and with a truly similar window, the share that
+    borrows (fired) and the mean lambda of the mix rules where they borrow.  Per-seed intervals: summarize_v45."""
+    recs = [q for st in res["streams"] for q in st.get("borrow", [])]
+    if not recs:
+        return
+    c = res["config"]
+    rules, H = c["v44"]["borrow"], c["v44"]["borrow_horizon"]
+    for nmax in sorted({min(c["horizon"], H), H}):
+        rs = [q for q in recs if q["n"] <= nmax]
+        print(f"\nv4.5 borrow rules, n = 1..{nmax} ({len(rs)} queries, every seed and phase pooled; local = flat):",
+              file=file)
+        masks = (("all", lambda q: True), ("first", lambda q: q["visit"] == "first"),
+                 ("rev", lambda q: q["visit"] == "rev"), ("nosim", lambda q: q["dtrue_all"] > 0.45),
+                 ("sim", lambda q: q["dtrue_all"] <= 0.45))
+        print(f"  {'rule':16s}" + "".join(f"{'MAE ' + k:>11s}" for k, _ in masks)
+              + "".join(f"{'fired ' + k:>12s}" for k, _ in masks) + f"{'lambda':>9s}", file=file)
+        for rl in ["local"] + list(rules):
+            row = f"  {rl:16s}"
+            for _, mk in masks:
+                e = [q["err_local"] if rl == "local" else q[rl]["err"] for q in rs if mk(q)]
+                row += f"{_f(np.mean(e) if e else float('nan'), 11, 4)}"
+            for _, mk in masks:
+                fz = [0.0 if rl == "local" else float(q[rl]["fired"]) for q in rs if mk(q)]
+                row += f"{_f(np.mean(fz) if fz else float('nan'), 12, 3)}"
+            lam = [q[rl]["lam"] for q in rs if rl != "local" and "lam" in q[rl] and q[rl]["fired"]]
+            row += _f(np.mean(lam) if lam else float("nan"), 9, 3)
+            print(row, file=file)
 
 
 def run_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict, priors, quiet=False, keep_steps=False,
@@ -1631,6 +2051,13 @@ def main(argv=None) -> int:
     ap.add_argument("--track_freeze", type=int, default=None, metavar="F",
                     help="v4.4 track: the query whose retrieval is kept after it (1..m; default m, the end of the "
                          "method's search phase)")
+    ap.add_argument("--borrow", nargs="+", action="extend", default=None, metavar="RULE",
+                    help="v4.5 borrow rules evaluated on the same queries (repeatable; commas allowed): original, "
+                         "strict:E, accum:K, mix:U:A (U = log, logpt, sq), pred, pred:nodelta, pred+mix, "
+                         "pred-chi:L[:sig], ugate:L (calib/recall/borrow_rules.py); needs a v4.4 run; not with --grid; "
+                         "default off")
+    ap.add_argument("--borrow_horizon", type=int, default=None, metavar="H",
+                    help="v4.5 borrow: queries n = 1..min(segment length, H) (1..m; default m = 6)")
     ap.add_argument("--tuned", default=TUNED)
     ap.add_argument("--alt", default="e0.45", help="search settings: the entry of tuned['alt'] with this name")
     ap.add_argument("--json", default=None, help="write everything to this file (before the tables are printed)")
@@ -1673,12 +2100,18 @@ def main(argv=None) -> int:
           + (f", kappa {a.kappa}" if a.kappa is not None else "") + (f", s2 {a.s2}" if a.s2 is not None else "")
           + (f", sigma_eps {a.sigma_eps}" if a.sigma_eps is not None else ""), flush=True)
     if a.grid is None:
+        bx = {} if a.borrow is None and a.borrow_horizon is None else dict(borrow=a.borrow,
+                                                                           borrow_horizon=a.borrow_horizon)
         res = run_plan(plan_screen(a.seeds, a.phase, cfg_kw, a.gate, a.particles, a.horizon, S, priors, a.kappa,
-                                   a.s2, a.sigma_eps, a.v44, a.track, a.track_freeze), S, keep_steps=a.steps)
+                                   a.s2, a.sigma_eps, a.v44, a.track, a.track_freeze, **bx), S, keep_steps=a.steps)
         if a.json:
             write_json(a.json, argv, res)
         print_screen(res, a.by_n, a.per_seed)
+        if bx:                  # v4.5 borrow (opt-in)
+            print_borrow(res)
         return 0
+    if a.borrow is not None or a.borrow_horizon is not None:
+        ap.error("--borrow is not combined with --grid")
     key, vals = parse_grid(a.grid)
     plans = []                                              # every value checked, every stream built, before any run
     for v in vals:
