@@ -1,0 +1,114 @@
+#!/bin/bash
+# xargs stand-in for macOS, so the launchers in figs/recall/logs/ run unchanged (they are written for GNU xargs).
+# tools/mac/job.sh puts tools/mac/bin first on PATH; by hand:  PATH="$PWD/tools/mac/bin:$PATH" bash figs/recall/logs/...
+#
+# 1. GNU xargs available -> exec it with the arguments untouched.  Looked for, in order: gxargs on PATH (Homebrew
+#    findutils: brew install findutils), /opt/homebrew/bin/gxargs, /usr/local/bin/gxargs, xargs of $CONDA_PREFIX and of
+#    the BRPC env (prefix of .venv/bin/python), any other xargs on PATH; each must say "GNU" on --version.
+# 2. Otherwise translate for the BSD xargs of macOS (/usr/bin/xargs):
+#    -d '\n'  -> tr '\n' '\0' | /usr/bin/xargs -0     (BSD xargs has no -d; -0 also turns off quote processing, as -d does)
+#    -I R     -> -I R -S 65536 -R -1                  (BSD -I limits a replaced argument to 255 bytes by default (-S) and
+#                                                       replaces in at most 5 arguments (-R); GNU has neither limit)
+#    -P N, -n N, -L N, -0, -r, -t, also attached (-P6, -I{}, -d'\n') or clustered (-rt): passed on.
+#    Anything else (long options, -a, -E, -s, -x, other -d delimiters, ...) stops with an error, nothing is run.
+#    Options are read only before the command; the command and its arguments are passed on untouched.
+#    Known difference without -d/-0: BSD -I splits the line at blanks and joins the words with one space, GNU keeps the
+#    line as it is; the launchers' job lines have single spaces and no quotes, so both give the same line.
+# Environment (tests): BRPC_XARGS_MODE=bsd forces the translation, =gnu requires GNU xargs; BRPC_BSD_XARGS = the BSD
+# binary (default /usr/bin/xargs); BRPC_XARGS_REPLSIZE = the -S value (default 65536).
+[ -n "${_BRPC_XARGS_PROBE:-}" ] && exit 1          # a --version probe reached this shim: it is not GNU xargs
+
+die() { echo "xargs shim (tools/mac/bin/xargs): $*" >&2; exit 125; }
+
+SELF_DIR=$(cd "$(dirname "$0")" && pwd -P)
+REPO=$(cd "$SELF_DIR/../../.." && pwd -P)
+MODE=${BRPC_XARGS_MODE:-auto}
+
+is_gnu() {   # $1 = candidate path; true if it is an executable GNU xargs other than this shim
+  [ -n "$1" ] && [ -x "$1" ] && [ ! -d "$1" ] || return 1
+  [ "$(dirname "$1")" -ef "$SELF_DIR" ] && return 1
+  _BRPC_XARGS_PROBE=1 "$1" --version </dev/null 2>/dev/null | grep -q GNU
+}
+
+find_gnu() {
+  local d c prefix
+  local IFS=:
+  for d in $PATH; do
+    [ -n "$d" ] && is_gnu "$d/gxargs" && { echo "$d/gxargs"; return 0; }
+  done
+  for c in /opt/homebrew/bin/gxargs /usr/local/bin/gxargs "${CONDA_PREFIX:+$CONDA_PREFIX/bin/xargs}"; do
+    is_gnu "$c" && { echo "$c"; return 0; }
+  done
+  if [ -x "$REPO/.venv/bin/python" ]; then
+    prefix=$("$REPO/.venv/bin/python" -c 'import sys; print(sys.prefix)' 2>/dev/null)
+    is_gnu "$prefix/bin/xargs" && { echo "$prefix/bin/xargs"; return 0; }
+  fi
+  for d in $PATH; do
+    [ -n "$d" ] && is_gnu "$d/xargs" && { echo "$d/xargs"; return 0; }
+  done
+  return 1
+}
+
+case "$MODE" in
+  auto|gnu)
+    if GNU=$(find_gnu); then exec "$GNU" "$@"; fi
+    [ "$MODE" = gnu ] && die "BRPC_XARGS_MODE=gnu but no GNU xargs found (brew install findutils)"
+    ;;
+  bsd) ;;
+  *) die "BRPC_XARGS_MODE must be auto, gnu or bsd (got '$MODE')" ;;
+esac
+
+# ---- BSD translation
+BSD=${BRPC_BSD_XARGS:-/usr/bin/xargs}
+REPLSIZE=${BRPC_XARGS_REPLSIZE:-65536}
+[ -x "$BSD" ] || die "no BSD xargs at $BSD"
+OPTS=()
+NL=0          # -d '\n' given
+ZERO=0        # -0 given (or -d '\0')
+while [ $# -gt 0 ]; do
+  a=$1
+  case "$a" in
+    --) shift; break ;;
+    --*) die "unsupported option $a (only -P -I -d -n -L -0 -r -t)" ;;
+    -?*) ;;
+    *) break ;;                                    # first word of the command
+  esac
+  rest=${a#-}
+  while [ -n "$rest" ]; do
+    c=${rest:0:1}; rest=${rest:1}
+    case "$c" in
+      0) ZERO=1 ;;
+      r|t) OPTS+=("-$c") ;;
+      P|I|d|n|L)
+        if [ -n "$rest" ]; then v=$rest; rest=
+        else
+          [ $# -ge 2 ] || die "option -$c needs a value"
+          v=$2; shift
+        fi
+        case "$c" in
+          P|n|L)
+            case "$v" in ''|*[!0-9]*) die "-$c needs a number (got '$v')" ;; esac
+            OPTS+=("-$c" "$v") ;;
+          I)
+            [ -n "$v" ] || die "-I needs a non-empty replacement string"
+            OPTS+=(-I "$v" -S "$REPLSIZE" -R -1) ;;
+          d)
+            case "$v" in
+              '\n'|$'\n') NL=1 ;;
+              '\0'|'\x00'|'\000') ZERO=1 ;;
+              *) die "-d '$v' unsupported (only '\\n' and '\\0')" ;;
+            esac ;;
+        esac ;;
+      *) die "unsupported option -$c in '$a' (only -P -I -d -n -L -0 -r -t)" ;;
+    esac
+  done
+  shift
+done
+[ "$NL" = 1 ] && [ "$ZERO" = 1 ] && die "-d '\\n' together with -0 is ambiguous"
+
+if [ "$NL" = 1 ]; then
+  tr '\n' '\0' | "$BSD" -0 "${OPTS[@]}" "$@"
+  exit "${PIPESTATUS[1]}"
+fi
+[ "$ZERO" = 1 ] && OPTS=(-0 "${OPTS[@]}")
+exec "$BSD" "${OPTS[@]}" "$@"

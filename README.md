@@ -44,6 +44,10 @@ conda run -n BRPC python -m py_compile calib/delta_gp.py calib/online_calibrator
 conda run -n BRPC python -m brpc.experiments
 ```
 
+Apple Silicon Mac: `bash tools/mac/setup_env.sh` builds `BRPC` from conda-forge so that the recall launchers in
+`figs/recall/logs/` run unchanged; `tools/mac/job.sh` runs them detached with auto-resume. Guide:
+`docs/notes/mac_setup.md`.
+
 ## Paper Method Names
 
 The public runner names and plot legends use the paper notation:

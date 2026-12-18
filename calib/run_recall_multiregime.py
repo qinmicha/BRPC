@@ -974,7 +974,8 @@ def _peak_rss_mb() -> float:
                 return float("nan")
             return float(pmc.PeakWorkingSetSize) / 2 ** 20
         import resource
-        return float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) / 1024.0
+        rss = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+        return rss / 2 ** 20 if sys.platform == "darwin" else rss / 1024.0     # bytes on macOS, KB on Linux
     except Exception:
         return float("nan")
 

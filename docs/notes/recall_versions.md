@@ -637,3 +637,12 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   only the supervising bash while its workers survive can duplicate unfinished jobs on restart.
 - Fixed before the runs: primary = distance - flat at revisits, variant floor | mean; secondary = distance - all.
 - Results: none yet.
+
+## Mac support (2026-12-18, no experiment change)
+
+- New: tools/mac/ (setup_env.sh, job.sh detached runs + LaunchAgent auto-resume at login, nosleep.sh for lid-closed runs,
+  smoke.sh, bin/xargs shim for BSD xargs), docs/notes/mac_setup.md, .gitattributes (LF for tools/mac).
+- Changed: calib/run_recall_multiregime.py `_peak_rss_mb` reads ru_maxrss as bytes on macOS (diagnostic only).
+- Existing launchers in figs/recall/logs/ are unchanged; on the Mac they run through the `.venv/Scripts/python` shim.
+- Pinned-digest tests (test_alpha_rules_v43, test_recall_v41g, test_theta_gate_v42::test_defaults) fail on the Mac and on
+  Linux x86 because float bits differ across platforms; smoke.sh leaves them out.
