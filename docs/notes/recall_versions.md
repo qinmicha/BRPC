@@ -636,7 +636,17 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   particles and the MAE by 3.3e-6). --horizon must stay <= m = 6 (a guard goes into the code after the runs). Killing
   only the supervising bash while its workers survive can duplicate unfinished jobs on restart.
 - Fixed before the runs: primary = distance - flat at revisits, variant floor | mean; secondary = distance - all.
-- Results: none yet.
+- Results (seeds 1020-1022; summary figs/recall/s02/v4.4dim/summary.md; 3 seeds, trends only). Revisits, floor | mean,
+  theta MAE distance / all-always / flat, batch 20: (1,1) 0.030 / 0.049 / 0.100; (2,1) 0.069 / 0.082 / 0.139; (5,1)
+  0.066 / 0.080 / 0.141; (2,2) 0.097 / 0.107 / 0.235; (5,2) 0.108 / 0.112 / 0.245; (5,5) 0.189 / 0.141 / 0.305 (match
+  rate 0.76; batch 100: 0.081 / 0.064 / 0.165, match 0.87). distance - flat negative in all 11 cases (-0.027 to -0.138,
+  every interval excludes 0; 3 survive Holm). At (5,5) distance is not better than all history: eps = 0.45 is too strict.
+  PlantSim (minutes, floor): replay revisits distance - flat -0.073 [-0.088, -0.058], first visits +0.066; plant1 +0.082;
+  plant0 revisits +0.085 (carry is the best learner there). Without the floor the replay gain is -0.029 (4-row batches).
+  Particle check (fixed, reset, nofloor | mean, revisits): history 4096 instead of 1024 at (5,5): distance 0.202 -> 0.185,
+  all-always 0.149 -> 0.139, flat 0.320 unchanged; (2,2), (5,2) change by at most 0.003. Query 16384 instead of 65536 at
+  (5,5): flat 0.333 against 0.320, distance 0.200 against 0.202, so the flat prior is not fully converged at 65536 and the
+  (5,5) gain over flat is, if anything, overstated; the ordering all-always < distance < flat is the same in every setting.
 
 ## Mac support (2026-12-18, no experiment change)
 

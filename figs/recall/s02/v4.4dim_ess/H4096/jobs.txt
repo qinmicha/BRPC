@@ -1,0 +1,9 @@
+c5x5_fixed_s1020_reset|--dx 5 --dtheta 5 --batch fixed --seeds 1020 --phase reset --particles 4096 --M_query 65536 --s2 nofloor --cov mean
+c5x5_fixed_s1021_reset|--dx 5 --dtheta 5 --batch fixed --seeds 1021 --phase reset --particles 4096 --M_query 65536 --s2 nofloor --cov mean
+c5x5_fixed_s1022_reset|--dx 5 --dtheta 5 --batch fixed --seeds 1022 --phase reset --particles 4096 --M_query 65536 --s2 nofloor --cov mean
+c5x2_fixed_s1020_reset|--dx 5 --dtheta 2 --batch fixed --seeds 1020 --phase reset --particles 4096 --M_query 65536 --s2 nofloor --cov mean
+c5x2_fixed_s1021_reset|--dx 5 --dtheta 2 --batch fixed --seeds 1021 --phase reset --particles 4096 --M_query 65536 --s2 nofloor --cov mean
+c5x2_fixed_s1022_reset|--dx 5 --dtheta 2 --batch fixed --seeds 1022 --phase reset --particles 4096 --M_query 65536 --s2 nofloor --cov mean
+c2x2_fixed_s1020_reset|--dx 2 --dtheta 2 --batch fixed --seeds 1020 --phase reset --particles 4096 --M_query 65536 --s2 nofloor --cov mean
+c2x2_fixed_s1021_reset|--dx 2 --dtheta 2 --batch fixed --seeds 1021 --phase reset --particles 4096 --M_query 65536 --s2 nofloor --cov mean
+c2x2_fixed_s1022_reset|--dx 2 --dtheta 2 --batch fixed --seeds 1022 --phase reset --particles 4096 --M_query 65536 --s2 nofloor --cov mean
