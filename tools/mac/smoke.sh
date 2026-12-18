@@ -28,11 +28,12 @@
 #     tools/mac/bin/xargs; checks the JSONs, rc=0 lines and that the long line arrived whole.  Then a rerun (xargs shim
 #     in auto mode) must skip every finished JSON;
 #  7. tools/mac/job.sh with --no-resume: a short job (status, EXIT rc=0, done marker, PATH with the xargs shim; resume
-#     of a done job does nothing), a long job with a child process (on macOS under caffeinate, with its power assertion
-#     in pmset -g assertions): stop kills both, resume relaunches it, stop again; a job's V44_* / BRPC_* / thread
-#     variables (spaces, quotes, $, *, a newline, non-ASCII) come back exactly on a resume under env -i (launchd's empty
-#     environment after a reboot), and other values exported at resume do not leak in; a start with other values is
-#     refused; status counts the rc=[1-9] lines.
+#     of a done job does nothing), a long job with a child process (on macOS under caffeinate: the runner pid itself,
+#     or a "caffeinate -i -s ..." child of the runner as on macOS 14, with a power assertion naming the runner pid in
+#     pmset -g assertions): stop kills the child and caffeinate, resume relaunches it, stop again; a job's V44_* /
+#     BRPC_* / thread variables (spaces, quotes, $, *, a newline, non-ASCII) come back exactly on a resume under env -i
+#     (launchd's empty environment after a reboot), and other values exported at resume do not leak in; a start with
+#     other values is refused; status counts the rc=[1-9] lines.
 # shellcheck disable=SC2329   # the functions below are called through step and trap
 cd "$(dirname "$0")/../.." || exit 1
 REPO=$(pwd -P)
@@ -177,20 +178,38 @@ job_short() {
   J resume "${TAG}_a" | grep -q 'nothing to resume' || return 1
   check "$(grep -c '^\[job\.sh\] START' "$d/log")" = 1
 }
+caffeinate_of() {   # $1 = runner pid -> "self <pid>" (caffeinate is the runner pid and runs the job as its child),
+  # "child <pid>" (macOS 14: caffeinate execs the job in its own pid and forks a "caffeinate -i -s ..." child that holds
+  # the assertion on behalf of that pid), or nothing
+  if ps -ww -o command= -p "$1" | grep -q '^caffeinate -i -s '; then echo "self $1"; return; fi
+  ps -A -ww -o pid= -o ppid= -o command= | awk -v p="$1" '
+    { pid = $1; pp = $2; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+/, "") }
+    pp == p && index($0, "caffeinate -i -s ") == 1 { print "child " pid; exit }'
+}
+caffeinate_alive() { ps -ww -o command= -p "$1" 2>/dev/null | grep -q '^caffeinate -i -s '; }   # not a zombie
 job_stop() {
-  local d="figs/recall/logs/mac_jobs/${TAG}_b" marker="7$$" pid
+  local d="figs/recall/logs/mac_jobs/${TAG}_b" marker="7$$" pid caf
   # shellcheck disable=SC2009   # exact command line match, portable across BSD and GNU ps
   child_alive() { ps -A -o command= | grep -q "^sleep $marker\$"; }
   J start "${TAG}_b" --no-resume -- bash -c "sleep $marker & wait" || return 1
   wait_for 10 child_alive || { echo "the child did not start"; return 1; }
   pid=$(cat "$d/pid")
   echo "runner: $(ps -ww -o pid=,pgid=,command= -p "$pid")"
+  caf=$(caffeinate_of "$pid")
+  echo "caffeinate: ${caf:-none}"
   if [ "$(uname -s)" = Darwin ]; then
-    ps -ww -o command= -p "$pid" | grep -q '^caffeinate -i -s ' || { echo "not under caffeinate"; return 1; }
+    [ -n "$caf" ] || { echo "not under caffeinate (neither the runner pid $pid nor a child of it)"; return 1; }
+    # shellcheck disable=SC2016   # evaluated by wait_for
+    wait_for 5 eval 'pmset -g assertions | grep -Eq "pid $pid([^0-9]|\$)"' \
+      || { pmset -g assertions; echo "no power assertion for the runner pid $pid in pmset -g assertions"; return 1; }
+    pmset -g assertions | grep -E "caffeinate|pid $pid([^0-9]|\$)"
     pmset -g assertions | grep -q caffeinate || { echo "no caffeinate power assertion in pmset -g assertions"; return 1; }
   fi
   J stop "${TAG}_b" || return 1
   wait_for 10 eval '! child_alive' || { echo "the child survived stop"; return 1; }
+  if [ -n "$caf" ]; then
+    wait_for 10 eval "! caffeinate_alive ${caf#* }" || { echo "caffeinate ($caf) survived stop"; return 1; }
+  fi
   J status "${TAG}_b" | grep -q 'not-running' || return 1
   J resume "${TAG}_b" || return 1
   wait_for 10 child_alive || { echo "resume did not relaunch"; return 1; }

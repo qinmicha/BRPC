@@ -17,9 +17,14 @@
 # shell-quoted), pid, log (START / EXIT rc=<code> / STOPPED lines of this script, and the command's output), done
 # (written when the command exits with rc 0: says nothing about the streams a runner catches errors of; status counts
 # the log's rc=[1-9] / ERROR lines), launchd.log (output of the resume agent).
-# How it is detached: nohup <setsid> caffeinate -i -s /bin/bash job.sh _run <name> &, stdin /dev/null, disown.
+# How it is detached: nohup <setsid> caffeinate -i -s /bin/bash job.sh _run <name> &, stdin /dev/null, disown.  Each
+#   stage execs the next in the same pid, the one in the pid file.  On macOS (seen on 14.6) caffeinate also execs its
+#   utility in that pid, so the pid file names the bash runner "job.sh _run <name>", and it forks a child
+#   "caffeinate -i -s ..." (same command line, same process group) that holds the power assertion on behalf of the
+#   runner pid.  A caffeinate that runs the utility as its child instead (the test stand-ins on Linux) stays the pid
+#   file's process, with the runner below it.  Either way the pid file's process leads the job's process group.
 #   nohup + its own session (setsid via the env's python, else perl): closing the terminal / SSH does not kill it, and
-#   "stop" can kill the whole process group (xargs workers, python pool workers);
+#   "stop" can kill the whole process group (xargs workers, python pool workers, caffeinate);
 #   caffeinate -i -s while it runs: -i no idle system sleep (on AC and on battery), -s no system sleep (on AC only).
 #   The display may sleep and the screen may lock: the job keeps running.  No -d (the display may go off) and no -m
 #   (disk idle sleep never pauses a process; the internal SSD does not spin down).  On battery only -i applies, and a
@@ -80,25 +85,48 @@ show_env() {   # the saved variables on one line
   else echo "not saved (job started by an older job.sh: the runner inherits the caller's)"; fi
 }
 
-is_running() {   # true if the job's runner is alive; sets RUN_PID.  ps under LC_ALL=C: the same output whoever calls
-  local c p       # (Terminal with LANG set, or the resume agent without), and set_job keeps non-ASCII paths out
+runs_job() {   # true if pid $1 has the command line of the job's runner (each stage of the launch ends with these words).
+  # ps under LC_ALL=C: the same output whoever calls (Terminal with LANG set, or the resume agent without), and set_job
+  # keeps non-ASCII paths out
+  local c
+  c=$(LC_ALL=C ps -ww -o command= -p "$1" 2>/dev/null)
+  c=${c%"${c##*[![:space:]]}"}
+  case "$c" in *"$SELF _run $NAME") return 0 ;; esac
+  return 1
+}
+
+is_running() {   # true if the job's runner is alive; sets RUN_PID.  Several processes can match runs_job: the runner,
+  # the "caffeinate -i -s ..." child macOS caffeinate leaves (it keeps caffeinate's command line), the runner below a
+  # caffeinate that runs it as its child, a subshell of the runner.  RUN_PID is the outermost, whose parent does not
+  # match: the one launch writes to the pid file, which leads the process group stop kills.  A caffeinate with no
+  # match below it is not a running job: the macOS child that outlives its runner by a moment after the job ends.
+  local c p pp m found=
   RUN_PID=$(cat "$DIR/pid" 2>/dev/null)
   case "$RUN_PID" in
     ''|*[!0-9]*) ;;
     *)
-      if kill -0 "$RUN_PID" 2>/dev/null; then
-        c=$(LC_ALL=C ps -ww -o command= -p "$RUN_PID" 2>/dev/null)
-        c=${c%"${c##*[![:space:]]}"}
-        case "$c" in *"$SELF _run $NAME") return 0 ;; esac
+      if kill -0 "$RUN_PID" 2>/dev/null && runs_job "$RUN_PID"; then
+        pp=$(ps -o ppid= -p "$RUN_PID" 2>/dev/null | tr -d ' ')
+        { [ -n "$pp" ] && runs_job "$pp"; } || return 0
       fi ;;
   esac
-  # pid file stale or missing: look for the runner among all processes (each stage of the launch ends with these words)
-  while read -r p c; do
+  # pid file stale, missing or not the outermost: look for the runner among all processes
+  while read -r p pp c; do   # found: " pid:ppid:c" for a caffeinate, " pid:ppid:r" for any other match
     c=${c%"${c##*[![:space:]]}"}
-    case "$c" in *"$SELF _run $NAME") RUN_PID=$p; return 0 ;; esac
+    case "$c" in
+      "caffeinate "*"$SELF _run $NAME") found="$found $p:$pp:c" ;;
+      *"$SELF _run $NAME") found="$found $p:$pp:r" ;;
+    esac
   done <<EOF
-$(LC_ALL=C ps -A -ww -o pid= -o command= 2>/dev/null)
+$(LC_ALL=C ps -A -ww -o pid= -o ppid= -o command= 2>/dev/null)
 EOF
+  for m in $found; do
+    p=${m%%:*}; pp=${m#*:}; pp=${pp%:*}
+    case "$found " in *" $pp:"*) continue ;; esac                                 # its parent matches too
+    case "$m" in *:c) case "$found" in *":$p:"*) ;; *) continue ;; esac ;; esac   # caffeinate, no match below it
+    RUN_PID=$p
+    return 0
+  done
   RUN_PID=
   return 1
 }

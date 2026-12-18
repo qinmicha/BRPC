@@ -130,6 +130,12 @@ and `job.sh` set `OMP_NUM_THREADS=1` and friends; otherwise OpenBLAS starts 8 th
 sleep (`-i`, on AC and on battery) and no system sleep on AC (`-s`), while the display may sleep and the screen lock.
 A launcher started by hand without `job.sh` has no such guard: prefix it with `caffeinate -i -s`.
 
+The job's pid (`figs/recall/logs/mac_jobs/NAME/pid`, shown by `j status`) is the bash runner,
+`/bin/bash .../tools/mac/job.sh _run NAME`, not caffeinate: on macOS (seen on 14.6) `caffeinate` runs its command in
+its own pid and leaves a child `caffeinate -i -s ...` in the job's process group, which holds the assertions on
+behalf of the runner (`pmset -g assertions` lists `PreventUserIdleSystemSleep` and `PreventSystemSleep` of
+caffeinate, on behalf of the runner's pid). `j stop` kills the whole process group, so caffeinate goes too.
+
 **Lid closed: the Mac sleeps** whatever caffeinate says, and the job pauses until it wakes, unless an external display,
 power and keyboard are connected (clamshell mode). To keep it running with the lid closed, run once in Terminal:
 
