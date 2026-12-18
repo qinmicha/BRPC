@@ -667,7 +667,15 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   digests). Cost of --track 20: about 22-24 s a stream against 19.5 s (1024 particles, design H).
 - Code: quick_theta_screen.py (track_segment, the keep argument of _query, flags), plot_stage_gain.py (new),
   test_track_v44.py (new). Launcher, driver.py and the full runner unchanged.
-- Results: none yet.
+- Results (seeds 1020-1022, 1024 particles, revisits, theta MAE distance - flat; figs/recall/s02/v4.4/track/stage;
+  3 seeds, trends only): H early -0.090 [-0.132, -0.047], middle -0.011 [-0.029, 0.007], late -0.001 [-0.003, 0.000];
+  P early -0.109 [-0.163, -0.055], middle -0.021, late -0.005; Ha5 -0.110 / -0.007 / -0.000; Pa5 -0.093 / -0.013 / -0.004.
+  The gain is in the first 3 batches. Notes: 40% of the middle-stage records (n = 7, 8) are after the freeze; the late stage
+  pools records, so long segments weigh more (segment-equal weighting for H: -0.0013).
+- Review: tables recomputed independently and identical; no truth or later data in a method; common random numbers after
+  the freeze. Known test gaps (no result affected): the tests do not cover the source all, an unfired source, err after
+  the freeze, segments shorter than F or longer than N_MAX, or --track_freeze other than m. --track N_MAX only needs
+  N_MAX >= F (the module docstring's "m <= N_MAX" is too strict).
 
 ## Mac support (2026-12-18, no experiment change)
 
