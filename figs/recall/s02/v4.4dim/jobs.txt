@@ -1,0 +1,84 @@
+c5x5_grow_s1020_reset|--dx 5 --dtheta 5 --batch grow --seeds 1020 --phase reset --particles 1024 --M_query 65536
+c5x5_grow_s1020_random|--dx 5 --dtheta 5 --batch grow --seeds 1020 --phase random --particles 1024 --M_query 65536
+c5x5_grow_s1021_reset|--dx 5 --dtheta 5 --batch grow --seeds 1021 --phase reset --particles 1024 --M_query 65536
+c5x5_grow_s1021_random|--dx 5 --dtheta 5 --batch grow --seeds 1021 --phase random --particles 1024 --M_query 65536
+c5x5_grow_s1022_reset|--dx 5 --dtheta 5 --batch grow --seeds 1022 --phase reset --particles 1024 --M_query 65536
+c5x5_grow_s1022_random|--dx 5 --dtheta 5 --batch grow --seeds 1022 --phase random --particles 1024 --M_query 65536
+c5x2_grow_s1020_reset|--dx 5 --dtheta 2 --batch grow --seeds 1020 --phase reset --particles 1024 --M_query 65536
+c5x2_grow_s1020_random|--dx 5 --dtheta 2 --batch grow --seeds 1020 --phase random --particles 1024 --M_query 65536
+c5x2_grow_s1021_reset|--dx 5 --dtheta 2 --batch grow --seeds 1021 --phase reset --particles 1024 --M_query 65536
+c5x2_grow_s1021_random|--dx 5 --dtheta 2 --batch grow --seeds 1021 --phase random --particles 1024 --M_query 65536
+c5x2_grow_s1022_reset|--dx 5 --dtheta 2 --batch grow --seeds 1022 --phase reset --particles 1024 --M_query 65536
+c5x2_grow_s1022_random|--dx 5 --dtheta 2 --batch grow --seeds 1022 --phase random --particles 1024 --M_query 65536
+c5x1_grow_s1020_reset|--dx 5 --dtheta 1 --batch grow --seeds 1020 --phase reset --particles 1024 --M_query 1024
+c5x1_grow_s1020_random|--dx 5 --dtheta 1 --batch grow --seeds 1020 --phase random --particles 1024 --M_query 1024
+c5x1_grow_s1021_reset|--dx 5 --dtheta 1 --batch grow --seeds 1021 --phase reset --particles 1024 --M_query 1024
+c5x1_grow_s1021_random|--dx 5 --dtheta 1 --batch grow --seeds 1021 --phase random --particles 1024 --M_query 1024
+c5x1_grow_s1022_reset|--dx 5 --dtheta 1 --batch grow --seeds 1022 --phase reset --particles 1024 --M_query 1024
+c5x1_grow_s1022_random|--dx 5 --dtheta 1 --batch grow --seeds 1022 --phase random --particles 1024 --M_query 1024
+c5x5_fixed_s1020_reset|--dx 5 --dtheta 5 --batch fixed --seeds 1020 --phase reset --particles 1024 --M_query 65536
+c5x5_fixed_s1020_random|--dx 5 --dtheta 5 --batch fixed --seeds 1020 --phase random --particles 1024 --M_query 65536
+c5x5_fixed_s1021_reset|--dx 5 --dtheta 5 --batch fixed --seeds 1021 --phase reset --particles 1024 --M_query 65536
+c5x5_fixed_s1021_random|--dx 5 --dtheta 5 --batch fixed --seeds 1021 --phase random --particles 1024 --M_query 65536
+c5x5_fixed_s1022_reset|--dx 5 --dtheta 5 --batch fixed --seeds 1022 --phase reset --particles 1024 --M_query 65536
+c5x5_fixed_s1022_random|--dx 5 --dtheta 5 --batch fixed --seeds 1022 --phase random --particles 1024 --M_query 65536
+c5x2_fixed_s1020_reset|--dx 5 --dtheta 2 --batch fixed --seeds 1020 --phase reset --particles 1024 --M_query 65536
+c5x2_fixed_s1020_random|--dx 5 --dtheta 2 --batch fixed --seeds 1020 --phase random --particles 1024 --M_query 65536
+c5x2_fixed_s1021_reset|--dx 5 --dtheta 2 --batch fixed --seeds 1021 --phase reset --particles 1024 --M_query 65536
+c5x2_fixed_s1021_random|--dx 5 --dtheta 2 --batch fixed --seeds 1021 --phase random --particles 1024 --M_query 65536
+c5x2_fixed_s1022_reset|--dx 5 --dtheta 2 --batch fixed --seeds 1022 --phase reset --particles 1024 --M_query 65536
+c5x2_fixed_s1022_random|--dx 5 --dtheta 2 --batch fixed --seeds 1022 --phase random --particles 1024 --M_query 65536
+c2x2_grow_s1020_reset|--dx 2 --dtheta 2 --batch grow --seeds 1020 --phase reset --particles 1024 --M_query 65536
+c2x2_grow_s1020_random|--dx 2 --dtheta 2 --batch grow --seeds 1020 --phase random --particles 1024 --M_query 65536
+c2x2_grow_s1021_reset|--dx 2 --dtheta 2 --batch grow --seeds 1021 --phase reset --particles 1024 --M_query 65536
+c2x2_grow_s1021_random|--dx 2 --dtheta 2 --batch grow --seeds 1021 --phase random --particles 1024 --M_query 65536
+c2x2_grow_s1022_reset|--dx 2 --dtheta 2 --batch grow --seeds 1022 --phase reset --particles 1024 --M_query 65536
+c2x2_grow_s1022_random|--dx 2 --dtheta 2 --batch grow --seeds 1022 --phase random --particles 1024 --M_query 65536
+c2x1_grow_s1020_reset|--dx 2 --dtheta 1 --batch grow --seeds 1020 --phase reset --particles 1024 --M_query 1024
+c2x1_grow_s1020_random|--dx 2 --dtheta 1 --batch grow --seeds 1020 --phase random --particles 1024 --M_query 1024
+c2x1_grow_s1021_reset|--dx 2 --dtheta 1 --batch grow --seeds 1021 --phase reset --particles 1024 --M_query 1024
+c2x1_grow_s1021_random|--dx 2 --dtheta 1 --batch grow --seeds 1021 --phase random --particles 1024 --M_query 1024
+c2x1_grow_s1022_reset|--dx 2 --dtheta 1 --batch grow --seeds 1022 --phase reset --particles 1024 --M_query 1024
+c2x1_grow_s1022_random|--dx 2 --dtheta 1 --batch grow --seeds 1022 --phase random --particles 1024 --M_query 1024
+c5x1_fixed_s1020_reset|--dx 5 --dtheta 1 --batch fixed --seeds 1020 --phase reset --particles 1024 --M_query 1024
+c5x1_fixed_s1020_random|--dx 5 --dtheta 1 --batch fixed --seeds 1020 --phase random --particles 1024 --M_query 1024
+c5x1_fixed_s1021_reset|--dx 5 --dtheta 1 --batch fixed --seeds 1021 --phase reset --particles 1024 --M_query 1024
+c5x1_fixed_s1021_random|--dx 5 --dtheta 1 --batch fixed --seeds 1021 --phase random --particles 1024 --M_query 1024
+c5x1_fixed_s1022_reset|--dx 5 --dtheta 1 --batch fixed --seeds 1022 --phase reset --particles 1024 --M_query 1024
+c5x1_fixed_s1022_random|--dx 5 --dtheta 1 --batch fixed --seeds 1022 --phase random --particles 1024 --M_query 1024
+c2x2_fixed_s1020_reset|--dx 2 --dtheta 2 --batch fixed --seeds 1020 --phase reset --particles 1024 --M_query 65536
+c2x2_fixed_s1020_random|--dx 2 --dtheta 2 --batch fixed --seeds 1020 --phase random --particles 1024 --M_query 65536
+c2x2_fixed_s1021_reset|--dx 2 --dtheta 2 --batch fixed --seeds 1021 --phase reset --particles 1024 --M_query 65536
+c2x2_fixed_s1021_random|--dx 2 --dtheta 2 --batch fixed --seeds 1021 --phase random --particles 1024 --M_query 65536
+c2x2_fixed_s1022_reset|--dx 2 --dtheta 2 --batch fixed --seeds 1022 --phase reset --particles 1024 --M_query 65536
+c2x2_fixed_s1022_random|--dx 2 --dtheta 2 --batch fixed --seeds 1022 --phase random --particles 1024 --M_query 65536
+c2x1_fixed_s1020_reset|--dx 2 --dtheta 1 --batch fixed --seeds 1020 --phase reset --particles 1024 --M_query 1024
+c2x1_fixed_s1020_random|--dx 2 --dtheta 1 --batch fixed --seeds 1020 --phase random --particles 1024 --M_query 1024
+c2x1_fixed_s1021_reset|--dx 2 --dtheta 1 --batch fixed --seeds 1021 --phase reset --particles 1024 --M_query 1024
+c2x1_fixed_s1021_random|--dx 2 --dtheta 1 --batch fixed --seeds 1021 --phase random --particles 1024 --M_query 1024
+c2x1_fixed_s1022_reset|--dx 2 --dtheta 1 --batch fixed --seeds 1022 --phase reset --particles 1024 --M_query 1024
+c2x1_fixed_s1022_random|--dx 2 --dtheta 1 --batch fixed --seeds 1022 --phase random --particles 1024 --M_query 1024
+c1x1_fixed_s1020_reset|--dx 1 --dtheta 1 --batch fixed --seeds 1020 --phase reset --particles 1024 --M_query 1024
+c1x1_fixed_s1020_random|--dx 1 --dtheta 1 --batch fixed --seeds 1020 --phase random --particles 1024 --M_query 1024
+c1x1_fixed_s1021_reset|--dx 1 --dtheta 1 --batch fixed --seeds 1021 --phase reset --particles 1024 --M_query 1024
+c1x1_fixed_s1021_random|--dx 1 --dtheta 1 --batch fixed --seeds 1021 --phase random --particles 1024 --M_query 1024
+c1x1_fixed_s1022_reset|--dx 1 --dtheta 1 --batch fixed --seeds 1022 --phase reset --particles 1024 --M_query 1024
+c1x1_fixed_s1022_random|--dx 1 --dtheta 1 --batch fixed --seeds 1022 --phase random --particles 1024 --M_query 1024
+real_plant0_s1020|--real plant0 --seeds 1020 --particles 1024 --M_query 1024 --mc_scale auto
+real_plant0_unscaled_s1020|--real plant0 --seeds 1020 --particles 1024 --M_query 1024 --mc_scale 1
+real_plant0_s1021|--real plant0 --seeds 1021 --particles 1024 --M_query 1024 --mc_scale auto
+real_plant0_unscaled_s1021|--real plant0 --seeds 1021 --particles 1024 --M_query 1024 --mc_scale 1
+real_plant0_s1022|--real plant0 --seeds 1022 --particles 1024 --M_query 1024 --mc_scale auto
+real_plant0_unscaled_s1022|--real plant0 --seeds 1022 --particles 1024 --M_query 1024 --mc_scale 1
+real_plant1_s1020|--real plant1 --seeds 1020 --particles 1024 --M_query 1024 --mc_scale auto
+real_plant1_unscaled_s1020|--real plant1 --seeds 1020 --particles 1024 --M_query 1024 --mc_scale 1
+real_plant1_s1021|--real plant1 --seeds 1021 --particles 1024 --M_query 1024 --mc_scale auto
+real_plant1_unscaled_s1021|--real plant1 --seeds 1021 --particles 1024 --M_query 1024 --mc_scale 1
+real_plant1_s1022|--real plant1 --seeds 1022 --particles 1024 --M_query 1024 --mc_scale auto
+real_plant1_unscaled_s1022|--real plant1 --seeds 1022 --particles 1024 --M_query 1024 --mc_scale 1
+real_plant1-replay_s1020|--real plant1-replay --seeds 1020 --particles 1024 --M_query 1024 --mc_scale auto
+real_plant1-replay_unscaled_s1020|--real plant1-replay --seeds 1020 --particles 1024 --M_query 1024 --mc_scale 1
+real_plant1-replay_s1021|--real plant1-replay --seeds 1021 --particles 1024 --M_query 1024 --mc_scale auto
+real_plant1-replay_unscaled_s1021|--real plant1-replay --seeds 1021 --particles 1024 --M_query 1024 --mc_scale 1
+real_plant1-replay_s1022|--real plant1-replay --seeds 1022 --particles 1024 --M_query 1024 --mc_scale auto
+real_plant1-replay_unscaled_s1022|--real plant1-replay --seeds 1022 --particles 1024 --M_query 1024 --mc_scale 1
