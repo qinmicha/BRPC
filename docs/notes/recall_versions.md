@@ -818,6 +818,16 @@ Reading: at 4 rows mix:log:0 keeps the revisit gain of original (0.506 against 0
 
 Run interruptions of 2026-12-17 (18:37, 21:31, 22:57): the launcher opened a visible console window whose closing kills the run; later launches are hidden (ShowWindow 0) and wrapped in `figs/recall/logs/s02_v45_night.sh`, which repeats each step until every job has its JSON.
 
+## v5.1 = state of 2026-12-17 (tag `recall-v5.1`; a name for the state, no code change)
+
+v5.1 names everything up to and including the v4.5 borrow rules: v4.4 screen, v4.4 dim screen (with x dimension 10 and 20), v4.4 track, v4.5 borrow rules (1-D screen and PlantSim) with their results on validation seeds 1020-1022. Earlier entries keep their names (v4.4, v4.5); from here on rounds are numbered v5.x.
+
+Review state at the tag: v4.4 code reviewed twice; v4.5 reviewed once; the v4.5 follow-ups (`pred-chi:0.9`, `pred-chi:0.9:sig`, PlantSim truth flag and tables) NOT yet reviewed (review started 2026-12-17 night); all test suites pass.
+
+Round in progress after the tag, **v5.2** (negative transfer and credibility; written as "v4.6" in the first draft of the spec): projected adaptive mixture `pmix`, soft gate with local as a candidate `sgate`, baselines (original, flat, pooled, matched, last, fixed mixture grid, log-score mixture, oracle), metrics (early revisit / first-visit theta MAE, overall MAE, early forecast RMSE, negative transfer rate, false recall rate), seed as the unit of inference with paired t and exact sign-flip p, validation seeds 1020-1024. No v5.2 code is in the tag.
+
+To continue on another machine: `git fetch <fork> recall-experiments --tags; git checkout recall-experiments; git pull`. Raw JSON outputs are not in the repository (summaries are); a run on another machine regenerates them (all launchers skip finished JSONs and are deterministic per seed). PlantSim needs the PlantSim data files of the repository as for the v4.4 dim screen. The v4.5 commands: 1-D `V44_JOBS=figs/recall/logs/s02_v45_borrow.jobs V44_OUT=figs/recall/s02/v4.5/borrow V44_LOG=figs/recall/logs/s02_v45_borrow.log V44_P=<workers> bash figs/recall/logs/s02_v44_run.sh borrow`, then `python -m calib.recall.summarize_v45 --dir figs/recall/s02/v4.5/borrow --seeds 1020 1021 1022`; PlantSim `bash figs/recall/logs/s02_v45_real_run.sh`, then `python -m calib.recall.dim_borrow_summarize --dir figs/recall/s02/v4.5/real --seeds 1020 1021 1022 --out figs/recall/s02/v4.5/real/summary.md`. The launchers call `.venv/Scripts/python`; on the Mac the shim written by `setup_env.sh` (docs/notes/mac_setup.md) provides that path, and long runs go through `tools/mac/job.sh`.
+
 ## Mac support (2026-12-18, no experiment change)
 
 - New: tools/mac/ (setup_env.sh, job.sh detached runs + LaunchAgent auto-resume at login, nosleep.sh for lid-closed runs,
