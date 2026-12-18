@@ -1,0 +1,14 @@
+START track seeds=[1020 1021 1022] Thu Dec 17 17:47:46 PSTM 2026
+DONE H__covlen4_floor s1022 rc=0 Thu Dec 17 17:49:10 PSTM 2026
+DONE H__covlen4_floor s1021 rc=0 Thu Dec 17 17:49:10 PSTM 2026
+DONE H__covlen4_floor s1020 rc=0 Thu Dec 17 17:49:11 PSTM 2026
+DONE P__covlen4_floor s1021 rc=0 Thu Dec 17 17:49:11 PSTM 2026
+DONE P__covlen4_floor s1020 rc=0 Thu Dec 17 17:49:11 PSTM 2026
+DONE Ha5__covlen4_floor s1020 rc=0 Thu Dec 17 17:50:32 PSTM 2026
+DONE Ha5__covlen4_floor s1021 rc=0 Thu Dec 17 17:50:32 PSTM 2026
+DONE Pa5__covlen4_floor s1020 rc=0 Thu Dec 17 17:50:33 PSTM 2026
+DONE Ha5__covlen4_floor s1022 rc=0 Thu Dec 17 17:50:33 PSTM 2026
+DONE P__covlen4_floor s1022 rc=0 Thu Dec 17 17:50:34 PSTM 2026
+DONE Pa5__covlen4_floor s1021 rc=0 Thu Dec 17 17:51:27 PSTM 2026
+DONE Pa5__covlen4_floor s1022 rc=0 Thu Dec 17 17:51:28 PSTM 2026
+ALLDONE track Thu Dec 17 17:51:28 PSTM 2026

@@ -1,0 +1,5 @@
+# v4.4 track jobs: <condition>__<variant>|<options>; run by figs/recall/logs/s02_v44_run.sh track (theta error after every batch of a segment, retrieval frozen after n = m = 6; plot: calib/recall/plot_stage_gain.py)
+H__covlen4_floor|--design H --kappa cov-len:4 --s2 floor --track 20
+P__covlen4_floor|--design H --cfg partial_share=1.0 --kappa cov-len:4 --s2 floor --track 20
+Ha5__covlen4_floor|--design H --cfg a1_lo=5 a1_hi=5 --kappa cov-len:4 --s2 floor --track 20
+Pa5__covlen4_floor|--design H --cfg partial_share=1.0 a1_lo=5 a1_hi=5 --kappa cov-len:4 --s2 floor --track 20

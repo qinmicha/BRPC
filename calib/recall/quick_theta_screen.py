@@ -171,6 +171,23 @@ workdoc section "v4.4 screen"):
                   (multiregime.MRConfig).  The v4.3 rules are refused with --s2 other than floor, --sigma_eps or a v4.4
                   stream option.  JSON version "v4.4 screen", config v44.
 
+Version "v4.4 track" (opt-in, only in a v4.4 run; without --track every number, line and file is the one before;
+workdoc section "v4.4 track"):
+  --track N_MAX [--track_freeze F]   the theta estimate and |error| of the sources distance, all and flat after every
+                  batch n = 1..min(segment length, N_MAX) of every segment with candidates (the segments of the queries).
+                  n <= n_F = min(F, segment length): the query at n as above (retrieval refreshed at every batch, as in
+                  the method's search phase; for n <= horizon the query of the steps, number for number); n > n_F:
+                  retrieval frozen at the query n_F, and the particles that query filtered (the source's prior, or the
+                  local one where the source did not fire) filtered on over the later batches with the usual transition
+                  (resample, move, reweight: the loop of filter_from) and that query's generator, so the value at n
+                  equals filter_from of the query-n_F prior over tau..t, with common random numbers across the sources.
+                  F defaults to m (the method decides at n = m, theta_fuse_pf.step_update after it); 1 <= F <= m <=
+                  N_MAX.  A source that does not fire at its query keeps the local estimate, as everywhere.  JSON:
+                  stream "track" (one record per segment and n: seg, visit, vkind, n, len, tau, t, theta_star, frozen,
+                  n_freeze, matched (at the query that gave the value), matched_F (at the query n_F), and per source
+                  fired / est / err); config v44 track, track_freeze.  Not with a v4.3 rule (their query alphas are
+                  defined at a query only).  Plot: calib/recall/plot_stage_gain.py.
+
 Checks: python -m calib.recall.test_quick_theta_screen; python -m calib.recall.test_theta_gate_v42;
 python -m calib.recall.test_alpha_rules_v43; python -m calib.recall.test_screen_v44
 """
@@ -194,7 +211,7 @@ from .fingerprint import FPConfig, fingerprints, fingerprints_and_states
 from .multiregime import GRID_H, MRConfig, _v44_key, make_stream, projection_bias
 from .oracle import response_rank, select_all, select_oracle, select_random
 from .predictive import wquantile
-from .theta_fuse_pf import S2_MODES, TAG, ParticleThetaFuser, parse_kappa, quarters, stream_id
+from .theta_fuse_pf import S2_MODES, TAG, ParticleThetaFuser, norm_w, parse_kappa, quarters, stream_id, systematic
 
 ROOT = Path(__file__).resolve().parents[2]
 TUNED = "figs/recall/s02/v4o/tuned_v4o.json"
@@ -228,6 +245,8 @@ ORACLE_THR = 0.05              # alpha-oracle: default threshold of the partial-
 COV_MODES = ("cov-range-adj", "cov-range", "cov-len")     # coverage by length (prefix order: the longest name first)
 S2_Q = (0.05, 0.25, 0.5, 0.75, 0.95)                      # quantiles of s_t^2 / noise variance in the JSON
 S2_LOW = 0.25                                             # share of batches with s_t^2 / noise variance below this
+# ---- v4.4 track (opt-in)
+TRACK_SOURCES = REFS                                      # sources followed through the whole segment (--track)
 
 
 # ------------------------------------------------------------------------------------------------ settings and streams
@@ -631,7 +650,9 @@ def _rule(sp: HeadSpec, D2: np.ndarray, n: int) -> Optional[dict]:
     return dict(pos=np.flatnonzero(inQ)[keep], w=qsel, rank=response_rank(D2, inQ, q), k=len(qsel))
 
 
-def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -> dict:
+def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str, keep: Optional[dict] = None) -> dict:
+    # keep (v4.4 track, opt-in): filled with (particles, weights, generator, filter fuser) after batch t of the local
+    # filter ("local") and of every source that filters a prior of its own (key = source); None: nothing kept
     t = tau + n - 1
     S, M = c.S, c.M
     r = np.arange(n)
@@ -658,7 +679,7 @@ def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -
     def sel_rng(p: str):
         return np.random.default_rng([c.seed, c.sid, int(t), T_SEL[p]])
 
-    def estimate(fu, a, w, flat_only=False, rng_flat=None) -> tuple:
+    def estimate(fu, a, w, flat_only=False, rng_flat=None, key=None) -> tuple:
         """(posterior mean after batch t, Q(0.05), Q(0.95)); the quantiles only in a v4.2 run (else None)."""
         rng = np.random.default_rng([c.seed, c.sid, int(t), T_FILTER])      # common to every prior of this query
         if rng_flat is not None:                       # U[lo, hi] by the systematic draw prior_sample makes for U[0, 3]
@@ -669,6 +690,8 @@ def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -
             # when w_flat > 0, and no mixture without components when w_flat = 0
             th0, _ = fu.prior_sample(a, w, S["wflat"], flat_only or len(a) == 0, M, rng)
         th, wt, _ = fpf.filter_from(th0, tau, t, rng)
+        if keep is not None and key is not None:     # v4.4 track: the particles after batch t and the generator
+            keep[key] = (th, wt, rng, fpf)
         if c.v42:          # v4.2: central 90% interval, lower weighted quantiles (th_lo90 / th_hi90 of a full run)
             return float(wt @ th), wquantile(th, wt, 0.05), wquantile(th, wt, 0.95)
         return float(wt @ th), None, None
@@ -687,7 +710,7 @@ def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -
                    dtrue_ret=float(dtr[g["pos"]].min()) if g is not None else nan,
                    dtrue_all=float(dtr.min()), dtrue_same=float(dtr[same].min()) if same.any() else nan,
                    n_same=int(same.sum()))
-    est_loc, lo_loc, hi_loc = estimate(c.pf, [], [], flat_only=True)
+    est_loc, lo_loc, hi_loc = estimate(c.pf, [], [], flat_only=True, key="local")
     rec["est_local"] = est_loc
     rec["err_local"] = abs(est_loc - c.th[t])
     if c.v42:
@@ -754,7 +777,7 @@ def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -
                 out.update(lo=lo_loc, hi=hi_loc)
             continue
         elif p == "flat-informed":
-            e, lo, hi = estimate(c.pf, [], [], rng_flat=lo_hi)
+            e, lo, hi = estimate(c.pf, [], [], rng_flat=lo_hi, key=p)
             out.update(est=e, err=abs(e - c.th[t]))
             if c.v42:
                 out.update(lo=lo, hi=hi)
@@ -770,21 +793,66 @@ def _query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str) -
             d2 = d2t[pos]
             out.update(wtrue=float(w @ (ereg[pos] == cur)) if len(pos) else 0.0,
                        has=float((ereg[pos] == cur).any()) if len(pos) else 0.0)
-        e, lo, hi = estimate(fu, a, w)
+        e, lo, hi = estimate(fu, a, w, key=p)
         out.update(est=e, err=abs(e - c.th[t]), k=int(len(pos)), dth=float(w @ np.sqrt(d2)) if len(pos) else float("nan"))
         if c.v42:
             out.update(lo=lo, hi=hi)
     return rec
 
 
+def track_segment(c: SimpleNamespace, tau: int, length: int, ents: np.ndarray, visit: str, recs: List[dict],
+                  n_max: int, F: int, keep: dict) -> List[dict]:
+    """v4.4 track (opt-in, --track): one record per batch n = 1..min(length, n_max) of a segment with candidates: the
+    estimate and |error| of every source of TRACK_SOURCES.  n <= n_F = min(F, length): the query at n (recs[n - 1], the
+    steps of the segment, for n <= horizon; computed here for horizon < n <= n_F); n > n_F: retrieval frozen at the
+    query n_F, whose filtered particles (keep[source], or keep["local"] where the source did not fire there or keeps
+    no prior of its own: flat = local) are filtered on over the batches n_F + 1..n with the loop of filter_from
+    (systematic resample, transition, reweight) and that query's generator; the estimate is the weighted mean.  keep:
+    filled by _query at n_F."""
+    nm, nF = min(length, n_max), min(F, length)
+    sub = [p for p in c.priors if p in TRACK_SOURCES]
+    ct = c if list(c.priors) == sub else SimpleNamespace(**dict(vars(c), priors=sub))   # the tracked sources only
+    Q = {n: recs[n - 1] if n <= len(recs) else _query(ct, tau, n, ents, visit, keep=keep if n == nF else None)
+         for n in range(1, nF + 1)}
+    qF = Q[nF]
+    src_key = {p: p if qF[p]["fired"] and p in keep else "local" for p in TRACK_SOURCES}
+    cont: Dict[str, List[float]] = {}
+    for key in (sorted(set(src_key.values())) if nm > nF else []):
+        th, w, rng, fpf = keep[key]
+        cont[key] = []
+        for s in range(tau + nF, tau + nm):                 # batches n_F + 1..nm of the segment
+            th, _ = fpf.move(th[systematic(w, len(th), rng.random())], rng)
+            w = norm_w(fpf.loglik(s, th))
+            cont[key].append(float(w @ th))
+    out = []
+    for n in range(1, nm + 1):
+        t = tau + n - 1
+        q = Q[min(n, nF)]
+        rec = dict(seg=int(getattr(c, "segk", -1)), visit=visit, vkind=getattr(c, "vkind", None), n=n, len=int(length),
+                   tau=int(tau), t=int(t), theta_star=float(c.th[t]), frozen=n > nF, n_freeze=int(nF),
+                   matched=bool(q["k_grid"] > 0), matched_F=bool(qF["k_grid"] > 0))
+        for p in TRACK_SOURCES:
+            if n <= nF:
+                fired = bool(q[p]["fired"])
+                est, err = (q[p]["est"], q[p]["err"]) if fired else (q["est_local"], q["err_local"])
+            else:
+                fired = bool(qF[p]["fired"])
+                est = cont[src_key[p]][n - nF - 1]
+                err = abs(est - float(c.th[t]))
+            rec[p] = dict(fired=fired, est=float(est), err=float(err))
+        out.append(rec)
+    return out
+
+
 def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S: dict, priors: Sequence[str],
-                  stream=None, kappa=None, v42: bool = False, s2=None, v44: bool = False) -> dict:
+                  stream=None, kappa=None, v42: bool = False, s2=None, v44: bool = False, track=None) -> dict:
     """Every query of one stream (stream: a prebuilt Stream instead of make_stream(seed, cfg), for checks).
     v4.2 (opt-in): kappa = the tempered gate (a number >= 0 or inf) or ("alpha-oracle", thr) (kappa_value); with kappa
     the gate argument is not used (the stream number is the gated job's for kappa = inf, else the ungated job's).  v42:
     also the 90% intervals of every source (forced by kappa or a v4.2 source).  v4.4 (opt-in): s2 = the fuser's
     likelihood scale mode (None: its default "floor"); v44: the extra fields of every query and the stream's s_t^2 /
-    coverage reports (the mean-curve noise of S["fp_sigma"] when --sigma_eps set it)."""
+    coverage reports (the mean-curve noise of S["fp_sigma"] when --sigma_eps set it).  v4.4 track (opt-in): track =
+    (N_MAX, F): out["track"], the records of track_segment for every segment with candidates."""
     t0 = time.perf_counter()
     st = make_stream(int(seed), cfg) if stream is None else stream
     v42 = bool(v42 or kappa is not None or any(is_v42_source(p) for p in priors))
@@ -815,6 +883,7 @@ def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S:
     if any(p.startswith("ind-") for p in priors):
         c.ind = independent_history(seed, st.cfg, gate, M, S, kappa, s2)
     eligible, steps, T = [], [], len(st.batches)
+    tracks: List[dict] = []                 # v4.4 track (opt-in)
     last_seen: Dict[int, int] = {}          # v4.4: regime -> index of its last segment
     for k_seg, seg in enumerate(st.segments):
         tau, end = seg["tau"], seg["tau"] + seg["len"] - 1
@@ -828,8 +897,14 @@ def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S:
             c.eng.add_segment(tau, end, eligible)
         if eligible:
             ents = np.asarray(eligible, int)
-            for n in range(1, min(horizon, seg["len"]) + 1):
-                steps.append(_query(c, tau, n, ents, "rev" if seg["revisit"] else "first"))
+            vis = "rev" if seg["revisit"] else "first"
+            keep = {} if track else None    # v4.4 track: the particles of the query n_F = min(F, length)
+            nF = min(track[1], seg["len"]) if track else 0
+            recs = [_query(c, tau, n, ents, vis, keep=keep if n == nF else None)
+                    for n in range(1, min(horizon, seg["len"]) + 1)]
+            steps.extend(recs)
+            if track:
+                tracks.extend(track_segment(c, tau, seg["len"], ents, vis, recs, track[0], track[1], keep))
         if end + 1 < T:                                  # only closed segments enter the history of later queries
             c.pf.close_segment(tau, end)
             if c.eng is not None:
@@ -856,6 +931,8 @@ def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S:
     if v44:                        # v4.4: s_t^2 / noise variance by batch size, generator facts
         out["v44"] = dict(s2=s2_report(c.pf, st), sid_extra=st.sid_extra,
                           facts={k: v for k, v in st.info.items() if k in ("trend", "cycle")})
+    if track:                      # v4.4 track (opt-in)
+        out["track"] = tracks
     return out
 
 
@@ -1123,7 +1200,7 @@ def canon_sources(priors, S: dict, what: str = "--priors") -> List[str]:
 
 
 def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict, priors=None, kappa=None, s2=None,
-                sigma_eps=None, v44: bool = False) -> dict:
+                sigma_eps=None, v44: bool = False, track=None, track_freeze=None) -> dict:
     """Checks the settings of one run and builds its streams, so that an invalid value stops before anything runs (with
     --grid: before the first run).  Sources: the listed ones and the references; by default every source except EXTRA,
     and the obs sources only when some batch of some stream misses a quarter of [0, 1] (with full coverage the
@@ -1138,7 +1215,9 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
     (the query fields and reports); a v4.4 run when v44 is set or any v4.4 option is used (a cov-* kappa, s2 other than
     floor, sigma_eps, an MRConfig v4.4 option).  The v4.3 rules are refused with s2 other than floor, sigma_eps or a
     v4.4 stream option (their formulas and oracles assume the floor, the tuned sigma_eps, noise sd 0.2 and windows on
-    the quarter grid)."""
+    the quarter grid).
+    v4.4 track (opt-in): track = N_MAX, track_freeze = F (default m): every batch n = 1..min(length, N_MAX) of every
+    segment with candidates (track_segment); only in a v4.4 run, not with a v4.3 rule; 1 <= F <= m and F <= N_MAX."""
     seeds, phases = [int(s) for s in seeds], [str(p) for p in phases]
     if not seeds or not phases:
         raise SystemExit("at least one seed and one phase")
@@ -1186,6 +1265,21 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
         raise SystemExit(f"horizon {horizon!r}: an integer in 1..m = {S['m']} (the search phase)")
     if not _int(M) or M < 2:
         raise SystemExit(f"particles {M!r}: an integer >= 2")
+    trk = None
+    if track is not None or track_freeze is not None:        # v4.4 track (opt-in)
+        if track is None:
+            raise SystemExit("--track_freeze needs --track N_MAX")
+        if not v44:
+            raise SystemExit("--track needs a v4.4 run (--v44 or another v4.4 option)")
+        if kappa_rule(k) is not None:
+            raise SystemExit(f"--track with kappa {kappa_label(k)}: the v4.3 rules' query alphas are defined at a query "
+                             f"only; not combined")
+        fz = S["m"] if track_freeze is None else track_freeze
+        if not _int(fz) or not 1 <= fz <= S["m"]:
+            raise SystemExit(f"--track_freeze {track_freeze!r}: an integer in 1..m = {S['m']} (the search phase)")
+        if not _int(track) or track < fz:
+            raise SystemExit(f"--track {track!r}: an integer >= the freeze point F = {fz}")
+        trk = (int(track), int(fz))
     listed = canon_sources(priors, S)
     v42 = k is not None or any(is_v42_source(p) for p in listed)
     if v42:              # every three-layer source the run computes: listed, the reference, the default list
@@ -1215,6 +1309,8 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
         out.update(v42=True, kappa=k)
     if v44:              # v4.4: the run's settings (sigma_eps, fp_sigma), the fuser's s2 mode
         out.update(v44=True, s2=s2v or "floor", S=S_run, sigma_eps_src=sig_src, noise_sd=float(cfg0.noise_sd))
+    if trk is not None:  # v4.4 track (opt-in): (N_MAX, F)
+        out["track"] = trk
     return out
 
 
@@ -1240,7 +1336,8 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
     streams, pooled = [], {}
     for seed, ph, st in plan["streams"]:
         r = screen_stream(seed, st.cfg, g, M, horizon, S, pr, stream=st, kappa=k, v42=v42,
-                          **(dict(s2=plan["s2"], v44=True) if v44 else {}))
+                          **(dict(s2=plan["s2"], v44=True) if v44 else {}),
+                          **(dict(track=plan["track"]) if plan.get("track") else {}))
         summ = {v: summarize_steps(r["steps"], pr, v, horizon, v42) for v, _ in visits}
         if not quiet:
             gx = f"gate={'on' if g else 'off'}" if k is None else f"kappa={kappa_label(k)}" + (
@@ -1251,6 +1348,9 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
                 ax += alpha_line(r["alpha"])
             if v44:
                 ax += v44_line(r)
+            if "track" in r:           # v4.4 track (opt-in)
+                ax += (f"; track: {len(r['track'])} records (n <= {plan['track'][0]}, retrieval frozen after "
+                       f"n = {plan['track'][1]})")
             print(f"seed={seed} phase={ph} design={design} {gx} M={M}: T={r['T']}, "
                   f"{r['n_segments']} segments, revisit queries {summ['rev']['n_steps']} (grid match "
                   f"{_f(summ['rev']['match_grid'], 0, 3)}), first-visit queries {summ['first']['n_steps']} (grid match "
@@ -1258,7 +1358,8 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
         streams.append(dict(seed=int(seed), phase=ph, sid=r["sid"], T=r["T"], seconds=r["seconds"], summary=summ,
                             **(dict(alpha=r["alpha"]) if "alpha" in r else {}),
                             **(dict(v44=r["v44"]) if "v44" in r else {}),
-                            **(dict(steps=r["steps"]) if keep_steps else {})))
+                            **(dict(steps=r["steps"]) if keep_steps else {}),
+                            **(dict(track=r["track"]) if "track" in r else {})))
         pooled.setdefault(seed, []).extend(r["steps"])       # a seed's queries: its streams (phases) pooled
     seeds_out = {str(s): {v: summarize_steps(pooled[s], pr, v, horizon, v42) for v, _ in visits} for s in plan["seeds"]}
     agg = {v: combine([seeds_out[str(s)][v] for s in plan["seeds"]]) for v, _ in visits}
@@ -1276,6 +1377,8 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
                                kappa_kind=("none" if k is None else "cov" if kappa_cov(k) else "rule"
                                            if kappa_rule(k) is not None else "oracle" if isinstance(k, tuple)
                                            else "quarters")))
+        if plan.get("track"):    # v4.4 track (opt-in)
+            config["v44"].update(track=plan["track"][0], track_freeze=plan["track"][1])
     return dict(config=config, settings=S, streams=streams, seeds=seeds_out, aggregate=agg)
 
 
@@ -1348,10 +1451,11 @@ def print_screen(res: dict, by_n: bool = False, per_seed: bool = False, file=Non
 
 
 def run_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict, priors, quiet=False, keep_steps=False,
-               by_n=False, per_seed=False, kappa=None, s2=None, sigma_eps=None, v44=False) -> dict:
+               by_n=False, per_seed=False, kappa=None, s2=None, sigma_eps=None, v44=False, track=None,
+               track_freeze=None) -> dict:
     """plan_screen + run_plan (+ print_screen unless quiet)."""
-    res = run_plan(plan_screen(seeds, phases, cfg_kw, gate, M, horizon, S, priors, kappa, s2, sigma_eps, v44), S, quiet,
-                   keep_steps)
+    res = run_plan(plan_screen(seeds, phases, cfg_kw, gate, M, horizon, S, priors, kappa, s2, sigma_eps, v44, track,
+                               track_freeze), S, quiet, keep_steps)
     if not quiet:
         print_screen(res, by_n, per_seed)
     return res
@@ -1520,6 +1624,13 @@ def main(argv=None) -> int:
     ap.add_argument("--v44", action="store_true",
                     help="v4.4 query fields (segment, lag, visit kind, match, true-curve distances) and s_t^2 report "
                          "(set by every v4.4 option)")
+    ap.add_argument("--track", type=int, default=None, metavar="N_MAX",
+                    help="v4.4 track: estimate and error of distance, all, flat after every batch n = 1..min(segment "
+                         "length, N_MAX) of every segment with candidates (retrieval refreshed up to n = F, then frozen "
+                         "and the particles filtered on); needs a v4.4 run; default off")
+    ap.add_argument("--track_freeze", type=int, default=None, metavar="F",
+                    help="v4.4 track: the query whose retrieval is kept after it (1..m; default m, the end of the "
+                         "method's search phase)")
     ap.add_argument("--tuned", default=TUNED)
     ap.add_argument("--alt", default="e0.45", help="search settings: the entry of tuned['alt'] with this name")
     ap.add_argument("--json", default=None, help="write everything to this file (before the tables are printed)")
@@ -1563,7 +1674,7 @@ def main(argv=None) -> int:
           + (f", sigma_eps {a.sigma_eps}" if a.sigma_eps is not None else ""), flush=True)
     if a.grid is None:
         res = run_plan(plan_screen(a.seeds, a.phase, cfg_kw, a.gate, a.particles, a.horizon, S, priors, a.kappa,
-                                   a.s2, a.sigma_eps, a.v44), S, keep_steps=a.steps)
+                                   a.s2, a.sigma_eps, a.v44, a.track, a.track_freeze), S, keep_steps=a.steps)
         if a.json:
             write_json(a.json, argv, res)
         print_screen(res, a.by_n, a.per_seed)
@@ -1572,7 +1683,8 @@ def main(argv=None) -> int:
     plans = []                                              # every value checked, every stream built, before any run
     for v in vals:
         kw = dict(seeds=a.seeds, phases=a.phase, cfg_kw=dict(cfg_kw), gate=a.gate, M=a.particles, horizon=a.horizon,
-                  kappa=a.kappa, s2=a.s2, sigma_eps=a.sigma_eps, v44=a.v44)
+                  kappa=a.kappa, s2=a.s2, sigma_eps=a.sigma_eps, v44=a.v44, track=a.track,
+                  track_freeze=a.track_freeze)
         if key == "particles":
             kw["M"] = v
         elif key == "gate":

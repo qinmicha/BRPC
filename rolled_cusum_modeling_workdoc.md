@@ -6571,6 +6571,90 @@ aligned windows for a third to over half of the segment starts (read its results
 with drift the confusable partners share the drift sign but reflect independently, so their separation can shrink
 (seed 1022: 0.3 to 0.054).
 
+### v4.4 track (2026-12-17): theta error through the whole segment, stage gain
+
+Purpose. The screen's queries stop at n = horizon (3 in the v4.4 batches). To show the gain of recall at the early,
+middle and late stage of a segment, the opt-in `--track` follows the theta estimate of distance, all and flat after
+every batch of every segment with candidates, and `calib/recall/plot_stage_gain.py` plots MAE / RMSE against the batch
+number n within the segment. Screen only. Files: `calib/recall/quick_theta_screen.py` (the option),
+`calib/recall/plot_stage_gain.py` (new), `calib/recall/test_track_v44.py` (new), `figs/recall/logs/s02_v44_track.jobs`
+(new; the launcher is unchanged).
+
+**Definition (the method's continuation).** The full method (driver.head_step, an R1 head) searches at every batch
+n <= m = 6 of a segment: each search step rebuilds the recalled learner from that step's retrieval
+(theta_fuse_pf.search_build: the prior at tau filtered over tau..t); at n = m the head decides; after it the same
+particles are reweighted, resampled and moved at every batch (step_update, forecast_move), with no further retrieval.
+The screen's query at n is that search step, so the track continues it:
+
+    n <= n_F = min(F, segment length):  the screen's query at n (retrieval refreshed; prior drawn and filtered over
+                                         tau..t with the query's generator (seed, stream number, t, T_FILTER))
+    n >  n_F:  the particles (th_i, w_i) of query n_F after batch tau + n_F - 1, then for every later batch s:
+               systematic resample, transition T (move), w_i proportional to L_s(th_i) (alpha_s as stored);
+               estimate = sum_i w_i th_i; the generator of query n_F continues, so the value at n equals
+               filter_from(prior of query n_F, tau, t) with that generator
+    error_p(n) = |estimate_p(n) - theta*_t|,  t = tau + n - 1
+
+F = `--track_freeze`, default m (the method's decision). With F = m the values at n <= horizon are the steps' and at
+horizon < n <= m those of a run with `--horizon m`, number for number (tested). `--track_freeze 3` gives the variant
+"retrieval frozen at the horizon". A source that does not fire at its query keeps the local estimate; after n_F it
+continues the local particles (flat = local). The sources share the generator and differ only through their priors
+(common random numbers). Sources: distance, all, flat (`TRACK_SOURCES` = the references). No method reads the truth
+(theta* only enters the error).
+
+**Flags.** `--track N_MAX`: n = 1..min(segment length, N_MAX); off by default; only in a v4.4 run (`--v44` or another
+v4.4 option). `--track_freeze F`: 1 <= F <= m, default m; F <= N_MAX. Refused: without a v4.4 run, F outside 1..m or
+above N_MAX, `--track_freeze` without `--track`, a v4.3 rule (alpha-match / alpha-cum give alphas defined at a query
+only). Only segments with candidates (those of the queries; the first segment has none).
+
+**Output.** JSON stream "track": one record per (segment, n): seg, visit (first / rev), vkind, n, len, tau, t,
+theta_star, frozen (n > n_F), n_freeze, matched (grid match at the query that gave the value: n, or n_F after it),
+matched_F (at the query n_F), and per source {fired, est, err}; config v44 track, track_freeze. The stream line adds
+"track: K records (n <= N_MAX, retrieval frozen after n = F)". Without `--track` every number, line and file is the
+earlier one (18 command lines, defaults and every v4.4 option, against the code of 64d6304: JSON and stdout identical;
+pinned digests in test_track_v44). Cost at 1024 particles, design H, 80 segments: about 22-24 s a stream with
+`--track 20` against 19.5 s without (two processes at once).
+
+**Plot and tables.** `python -m calib.recall.plot_stage_gain --dir <folder> [<folder> ...] [--seeds ...]
+[--allow_missing] [--min_share 0.333] [--out DIR] [--no_plot]` -> per (condition, variant) and visit type (revisits =
+the main figure, first visits apart) `<condition>__<variant>__<visit>.png` (200 dpi) and `.pdf`; `curves.csv` (every
+n), `stages.csv` and `stages.md` (DIR default `<first folder>/stage`).
+- per seed s, visit type, n and source: MAE_s(n) = mean_r e_r and RMSE_s(n) = sqrt(mean_r e_r^2) over the seed's
+  records at n (both phases pooled);
+- levels: mean over seeds, band = 95% t interval of the per-seed values (between seeds; drawn with >= 3 seeds);
+- gains: distance - flat and distance - all of MAE_s and of RMSE_s, paired by seed (band = t interval of the per-seed
+  differences; below 0 = recall better);
+- segments at n = the records at n (all seeds and phases); the x axis stops at the last n with at least --min_share
+  (1/3) of the segments at n = 1 (design H segments last 8-20 batches: about n = 16-17), and the figure says where and
+  how many remain after it; dashed line: retrieval frozen after n = F; dotted: stage boundaries;
+- stage table: early n = 1-3, middle 4-8, late n >= 9 (to the end of the segment or N_MAX): per seed MAE / RMSE over
+  the seed's records of the stage (pooled over its segments and n: a long segment weighs more in the late stage), mean
+  over seeds with the t interval (levels between seeds, differences paired), two-sided t-test p of the differences (no
+  multiplicity adjustment);
+- colours: distance blue, all orange, flat aqua (the first three slots of the colour-blind-safe reference palette); a
+  gain line takes the colour and marker of the source it is compared with; markers differ by source.
+
+**Launcher.** `bash figs/recall/logs/s02_v44_run.sh track`: jobs H, P, Ha5, Pa5 at cov-len:4 / floor with
+`--track 20`, seeds 1020 1021 1022, output `figs/recall/s02/v4.4/track/`. The launcher puts its COMMON options
+(`--particles 1024 --horizon 3 --steps --priors distance all flat --by_n --v44`) after the job's, so the job line adds
+only `--track 20`; no conflict, since the freeze point is m, not the horizon. Summaries:
+`python -m calib.recall.summarize_v44 --dir figs/recall/s02/v4.4/track --seeds 1020 1021 1022` (the queries) and
+`python -m calib.recall.plot_stage_gain --dir figs/recall/s02/v4.4/track --seeds 1020 1021 1022` (the track).
+
+**Checks.** `python -m calib.recall.test_track_v44`: the default output pinned (taken with the code before the option)
+and equal to a tracked run apart from the track fields; tracked errors at n <= 3 equal to the steps and at n <= 6 equal
+to a run with --horizon 6; the frozen value equals filter_from of the captured query-F prior with the query-F
+generator, bit for bit, for distance and flat, and no query runs after F; refusals; the jobs file (LF, the four
+jobs, each runs with the launcher's COMMON options on tiny streams); the plot script's arithmetic on
+hand-made records (per-seed MAE, RMSE pooled over the phases, t intervals, paired gains, stage pooling, counts, axis
+cut, figure files). test_quick_theta_screen, test_theta_gate_v42, test_alpha_rules_v43 and test_screen_v44 pass.
+Smoke run of the jobs at 128 particles (seeds 1020-1022, about 3.8 s a stream with 2 workers): H revisits, MAE
+distance - flat early -0.088, middle -0.010, late -0.002 (a smoke check, not a result).
+
+**Limits.** Screen only, known boundaries. The screen filters theta particles with its own likelihood; the full
+method's learner (and its discrepancy) is not run. The method moves its particles after the forecast (forecast_move) and reweights at the next
+batch; the screen resamples, moves and reweights at the next batch: the same law. A segment shorter than F never
+freezes. Late-stage numbers come from the longer segments only (see the counts).
+
 ### v4.4 dim screen (2026-12-17): dimension of theta and x, and real data (PlantSim)
 
 Purpose.  The fast theta screen of v4.1-v4.3 (calib/recall/quick_theta_screen.py) is one-dimensional.  The v4.4 dim

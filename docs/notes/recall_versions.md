@@ -648,6 +648,27 @@ to t - 1] - theta*_{t-1}|; mean [95% t interval over seeds].
   (5,5): flat 0.333 against 0.320, distance 0.200 against 0.202, so the flat prior is not fully converged at 65536 and the
   (5,5) gain over flat is, if anything, overstated; the ordering all-always < distance < flat is the same in every setting.
 
+## v4.4 track: theta error through the whole segment, stage gain (2026-12-17; on top of v4.4 screen)
+
+- Purpose: the gain of recall at the early, middle and late stage of a segment; the screen's queries stop at n = 3.
+  Screen only. Workdoc section "v4.4 track".
+- Option (opt-in, v4.4 runs only): `--track N_MAX [--track_freeze F]` of quick_theta_screen: estimate and |error| of
+  distance, all, flat after every batch n = 1..min(length, N_MAX) of every segment with candidates. n <= F (default
+  m = 6): the query at n (retrieval refreshed, as in the method's search phase); n > F: retrieval frozen at query F, its
+  particles filtered on with the usual transition and its generator (common random numbers). JSON stream "track",
+  config v44 track / track_freeze.
+- New: calib/recall/plot_stage_gain.py (MAE / RMSE against n with between-seed t bands, gains distance - flat and
+  distance - all paired by seed, segment counts, x axis to a third of the segments; stage table early 1-3, middle 4-8,
+  late >= 9; PNG 200 dpi and PDF, curves.csv, stages.csv / .md), calib/recall/test_track_v44.py,
+  figs/recall/logs/s02_v44_track.jobs (H, P, Ha5, Pa5 at cov-len:4 / floor, --track 20).
+- Commands: `bash figs/recall/logs/s02_v44_run.sh track`, then `python -m calib.recall.plot_stage_gain --dir
+  figs/recall/s02/v4.4/track --seeds 1020 1021 1022` (and summarize_v44 on the same folder for the queries).
+- Unchanged: without --track every output is the earlier one (18 command lines against 64d6304 identical; pinned
+  digests). Cost of --track 20: about 22-24 s a stream against 19.5 s (1024 particles, design H).
+- Code: quick_theta_screen.py (track_segment, the keep argument of _query, flags), plot_stage_gain.py (new),
+  test_track_v44.py (new). Launcher, driver.py and the full runner unchanged.
+- Results: none yet.
+
 ## Mac support (2026-12-18, no experiment change)
 
 - New: tools/mac/ (setup_env.sh, job.sh detached runs + LaunchAgent auto-resume at login, nosleep.sh for lid-closed runs,
