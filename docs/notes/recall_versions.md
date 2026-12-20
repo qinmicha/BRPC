@@ -855,3 +855,54 @@ left as written:
 - In the 1-D table the columns H_nr10, P_nr10, H_nr18w and P_nr18w are the nosim split.
 - "All test suites pass" and "deterministic per seed" hold per machine: the pinned digests fail on the Mac (float differences of
   about 1e-8), which also stops test_dim_borrow at check 16 of 62; with the digest bypassed the other 61 pass.
+
+## v5.2: negative transfer and credibility (2026-12-20; on top of v5.1, branch `recall-v5.2`; screens only)
+
+Specification, written before the runs: docs/notes/v52_spec.md. Opt-in through `--borrow v52`; nothing else changes.
+
+- New files: `calib/recall/borrow_v52.py`, `summarize_v52.py`, tests `test_borrow_v52.py`, `test_dim_borrow_v52.py`,
+  `test_summarize_v52.py`; launchers `figs/recall/logs/s02_v52.jobs`, `s02_v52_real_run.sh`, `s02_v52_real_M8192.sh`.
+- Changed: `borrow_rules.py` (rule kinds flat, pooled, last, wflat, pmix, sgate, the two oracles; log odds accumulated directly, so
+  mix:log:0 no longer sticks at 0 or 1), `quick_theta_screen.py`, `dim_borrow.py`, `dim_screen.py`, `s02_v44_run.sh` (a failed job
+  is logged MISSING and gives exit code 1).
+- Reviews: internal code review of each part, external design review (6 changes, all adopted before the runs), external code
+  review (5 findings, all fixed and re-reviewed). The mix:log:0 fix moves its estimates by at most 2e-13 on development seeds at
+  full size; the validation runs predate it and were not repeated.
+
+Commands (Mac; validation, then fresh with seeds 1030 1031 1032 in both variables):
+`V44_JOBS=figs/recall/logs/s02_v52.jobs V44_OUT=figs/recall/s02/v5.2/borrow V44_LOG=figs/recall/logs/s02_v52.log V44_SEEDS="1020 1021 1022" V44_P=4 bash figs/recall/logs/s02_v44_run.sh borrow`;
+`BRPC_V52_SEEDS="1020 1021 1022" bash figs/recall/logs/s02_v52_real_run.sh`; then `python -m calib.recall.summarize_v52` with
+`--choose` (validation) or `--frozen figs/recall/s02/v5.2/choice/frozen.json` (fresh).
+
+### Results (fresh seeds 1030-1032; tables `figs/recall/s02/v5.2/fresh/tables.md`; screening evidence, 3 seeds)
+
+Frozen on seeds 1020-1022: W = wflat:0.1, challenger = sgate:8. Verdict of the challenger on the fresh seeds:
+**(a) PASS 12/12, (b) FAIL (3/4, plant1-replay 20 rows), (c) FAIL (score 0.7876 against 0.7820). No success claim.**
+
+Early MAE (n <= 3), revisits / first visits (1-D theta units, PlantSim minutes):
+
+| setting | flat | original | wflat:0.1 | sgate:8 |
+|---|---|---|---|---|
+| H | 0.104 / 0.130 | 0.028 / 0.093 | 0.030 / 0.091 | 0.039 / 0.092 |
+| P | 0.181 / 0.152 | 0.071 / 0.121 | 0.070 / 0.120 | 0.082 / 0.114 |
+| replay 4 rows | 0.583 / 0.830 | 0.511 / 0.917 | 0.513 / 0.840 | 0.513 / 0.823 |
+| plant1 4 rows | - / 0.483 | - / 0.571 | - / 0.497 | - / 0.484 |
+| replay 20 rows | 0.467 / 0.658 | 0.509 / 0.655 | 0.509 / 0.658 | 0.489 / 0.658 |
+| plant1 20 rows | - / 0.478 | - / 0.453 | - / 0.476 | - / 0.478 |
+| score, all 12 settings | 1.000 | 0.795 | 0.782 | 0.788 |
+
+1. The first-visit loss of original on PlantSim at 4 rows (replay +10 %, plant1 +18 %) is removed by sgate:8 (ratios 0.991, 1.002) and
+   mostly by wflat:0.1 (1.012, 1.029), with the revisit gain at 4 rows kept. In 1-D original had no first-visit loss on average.
+2. No adaptive rule beats the fixed weight: sgate:8 has the larger score on 2 of 3 fresh seeds and on the validation seeds; it costs
+   about 0.01 at 1-D revisits on every seed.
+3. 20-row replay: every borrowing rule is worse than flat at revisits (see the second review above: one level drives it).
+4. H1 holds: mix:log:0 and wflat:0.51 agree in every 1-D, PlantSim cell within 0.0005 of early MAE at cov-len:4.
+5. pmix: the loss difference does track the error difference (Spearman 0.65 to 0.94 early), but on PlantSim pmix:4 equals original,
+   loss at first visits included (lambda near 1 where it fires on the replay).
+6. Post hoc, not a claim: wflat:0.25 meets (a) 12/12 on both seed sets, (b) 3/4, score 0.7888 (wflat:0.1: (a) 11/12 on both).
+7. 8192 query particles (validation seeds): the first-visit loss of original at 4 rows stays (plant1 0.567 against 0.486), so it is
+   not particle noise.
+
+Limits: 3 seeds (smallest sign-flip p 0.25); the forecast metric is theta-only; plant1 is one fixed data set, its seeds change only
+particles; replay seeds change only the order of the same rows; the fresh seeds are not new PlantSim data. sgate always borrows a
+little, so its firing rate at nosim is 1 by construction: read its prior history mass (at most 0.55) instead.
