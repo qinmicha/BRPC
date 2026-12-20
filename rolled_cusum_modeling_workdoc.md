@@ -7718,3 +7718,49 @@ interval, score, conditions at their limits and diagnostics by hand; choice and 
 jobs (only (a), only (b), only (c) fails, or none; one where other rules than the frozen ones are best); 56 refusals; tiny runs of both screens read and compared with a loop over the raw
 JSON. Run by hand on full-size development runs (1-D and PlantSim, choice on seed 10, frozen evaluation on seed 11): 3 s per
 seed. These two seeds were only used to check the program.
+
+### v5.3 row redraws and calibration (PlantSim) (2026-12-20)
+
+A diagnostic of the v5.2 result at 20 rows per batch: no new rule. Questions, arms, measures and readings were fixed before any
+run on the evaluation seeds: `docs/notes/v53_spec.md`, with its amendments 1-9 (made after smoke runs on seed 999). Code: `calib/recall/dim_real.py` (row splits, synthetic responses), `dim_borrow.py` (calibration
+record), flags in `dim_screen.py`, `summarize_v53.py` and `test_v53.py` (new), `figs/recall/logs/s03_v53_run.sh` (new, gitignored).
+Opt-in: without the flags batches, records and text are those of v5.2.
+
+**Flags of `calib.recall.dim_screen`** (with `--real plant1` or `plant1-replay`): `--row_split orig|hist|rev|both`, `--split_id K`
+(needed by a split and by emu, refused without them), `--response real|emu` (emu = y_sim(x_s, theta*_s) + 0.10 e: SYNTHETIC
+RESPONSE), `--calib` (needs `--borrow`). hist and rev: plant1-replay at 20 rows only. One run:
+
+    .venv/Scripts/python -m calib.recall.dim_screen --real plant1-replay --real_batch 20 --seeds 999 --s2 floor --horizon 6 \
+        --sources flat --borrow original flat wflat:0.1 sgate:8 --row_split both --split_id 900 --calib --json out.json
+
+The stream label, and with it every random number of the filters, does not depend on the split or the response: the arms of a
+seed differ in their batches only. The record: borrow / calib (module text of `dim_borrow.py`), split, id and response in real_info.
+
+**Commands.** 213 runs (BRPC_V53_WORKERS default 5, BRPC_V53_ARMS default all), then the summary, which needs all of them:
+
+    bash tools/mac/job.sh start v53 -- bash figs/recall/logs/s03_v53_run.sh
+    .venv/Scripts/python -m calib.recall.summarize_v53            # --dir / --out: default figs/recall/s03/v5.3
+
+Output `figs/recall/s03/v5.3/<arm>_s<seed>_k<K>.json` and `.txt` (A0: `A0_s<seed>`), `tables.md`, `summary.json`; log
+`figs/recall/logs/s03_v53_run.log` (DONE rc=, MISSING, ALLDONE; exit code 1 if a JSON is missing).
+
+**theta* = 30 min.** It is the upper edge of the prior box [1, 30], so no equal-tailed interval of a law inside the box holds it:
+coverage 0 and PIT 1 by construction, also in a well-specified run. The entrance laws at 20 rows (one per level) then reach at most
+5/6 = 0.83, below the 0.85 of Q3. The summary reads Q3 on the levels below 30 min only (amendment 1); the numbers over all six
+levels stand beside it without a verdict. The tables by position and by n are given for both sets of levels.
+
+**Readings after the amendments** (D = revisit MAE of original minus flat, n <= 3; definitions in `summarize_v53.py`):
+
+- Q1, structural or not (A3): needs D > 0 in A0 in all three seeds, else "the failure does not reproduce on these seeds". A0's rank
+  among the 10 A3 splits of its seed is printed. An "undecided" A3 stays undecided when A0 fails the gate; the overall
+  Q2 is read from A3's mean D alone.
+- Q1, source at 5 min: r1 = D(A1) / D(A0), r2 = D(A2) / D(A0), means over the seeds. History driven: r1 <= 1/3 and r2 >= 1/3 + r1;
+  revisit driven: the mirror image; else both / undecided; not readable if a seed of A0 has D <= 0. The split sds (pooled, within
+  seed) have no role.
+- Q2 (A3 against A4): close to a pure mismatch contrast at 5 min only, since emu has noise sd 0.10 at every level and the real rows
+  0.02-0.19; the other lines carry this caveat.
+- Q3: a verdict per law (entrance, flat, original); A3 < 0.85 with A4 in [0.85, 0.90) is "undecided".
+- Q4: five conditions, (a') in A3, A5, A7 and the gain in A3 and A5.
+
+**Checks.** `python -m calib.recall.test_v53 [test ...]`: defaults against the code at commit 942ba24 bit for bit; permutations,
+responses, quantiles, PIT and the summary's numbers by loops; every branch of the readings; the launcher with a stand-in for python.
