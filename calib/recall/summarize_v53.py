@@ -4,8 +4,9 @@ its amendments 1-9, binding).  Run from the repository root:
     python -m calib.recall.summarize_v53 [--dir figs/recall/s03/v5.3] [--out FOLDER, default --dir]
 
 Input: the 213 JSONs of figs/recall/logs/s03_v53_run.sh, <arm>_s<seed>_k<K>.json (A0: A0_s<seed>.json).  Stops if one is
-missing, is not what its name says, or repeats another run of its arm.  Prints and writes <out>/tables.md; <out>/summary.json
-has every number, also per seed.
+missing, is not the run of its name with the settings of v5.2 (check), lacks a query, an entrance law or a value that its
+stream's design has, or holds an impossible value (contents), or repeats another run of its arm.  Prints and writes
+<out>/tables.md; <out>/summary.json has every number, also per seed.
 
 Definitions (early = n <= 3; queries with history, as v5.2; minutes):
   D            early revisit MAE(rule) - early revisit MAE(flat) of one run (one split); |D| < 1e-9 counts as 0.
@@ -19,6 +20,8 @@ Definitions (early = n <= 3; queries with history, as v5.2; minutes):
   theta* < 30  without the level 30 min: it is the upper edge of the prior box [1, 30], which an equal-tailed interval of a
                law inside the box cannot hold (coverage 0, PIT 1 by construction).
 Readings Q1-Q4: the functions q1, q1_source, q2, q3, q4, on the numbers printed beside them (original's D, seed means).
+Every limit has the tolerance TOL = 1e-9, as the ties of D: "> 0" is > TOL, "<= x" is <= x + TOL, ">= x" is >= x - TOL, "< x"
+is < x - TOL, so that the rounding of a mean does not decide a reading.  NOTES: one line printed under Q1's source, Q2, Q3.
   Q1  from A3; "structural" and "not structural" only where A0 (today's split) has D > 0 in all three seeds.  Source at 5 min:
       what is left of A0's D at 5 min when the history (A1, r1) or the revisit (A2, r2) is redrawn.  Without a role: the split
       sds, and A0's rank in D among the 10 A3 splits of its seed (1 = the largest, 11 = the smallest).
@@ -42,7 +45,8 @@ import numpy as np
 
 from . import dim_borrow as B
 from . import dim_screen as D
-from .summarize_v52 import EARLY, FIRST_TOL, GAIN, TUNED, agg, f2, f4, table, untie
+from .dim_real import REPLAY_CHUNKS, lag1, replay_order
+from .summarize_v52 import EARLY, FIRST_TOL, GAIN, agg, f2, f4, table, untie
 
 VERSION = "v5.3 summary"
 DIR = "figs/recall/s03/v5.3"
@@ -53,12 +57,22 @@ ARMS = {"A0": ("plant1-replay", 20, "orig", "real"), "A1": ("plant1-replay", 20,
 SEEDS, SPLITS = (1040, 1041, 1042), 10
 RULES = ("original", "flat", "wflat:0.1", "wflat:0.25", "wflat:0.5", "sgate:8", "oracle-switch")
 LEVELS = (5, 10, 15, 20, 25, 30)                # minutes, by regime label
+HORIZON = 6                                     # queries n = 1..6 of a segment
+V = "floor|none"                                # the variant: s2 = floor, no coverage exponent
+SETTINGS = dict(tuned="figs/recall/s02/v4o/tuned_v4o.json", alt="e0.45", sigma_eps=0.2, eps=0.45, beta=1.0, m=6, q=0.05, h=0.02,
+                wflat=0.02)                     # the settings block of every v5.2 and v5.3 run
+TOL = 1e-9                                      # of every limit of the readings (module text)
 EDGE = 30                                       # the level at the edge of the prior box
 QS = (0.05, 0.25, 0.5, 0.75, 0.95)
 LOW, HIGH = 0.85, 0.90                          # Q3
 Q3_LAWS = ("entrance", "flat", "original")
 Q4_RULES = ("wflat:0.1", "wflat:0.25", "sgate:8")
 SCOPES = {"theta* < 30": lambda lev: lev != EDGE, "all six levels": lambda lev: lev > 0}      # Q3 is read on the first
+NOTES = dict(source="which redraw reduces the excess more, not an exclusive cause",
+             Q2="A4 removes the emulator error AND replaces the residual distribution (sd 0.10, independent); a vanished excess is "
+                "consistent with mismatch, it does not prove it as the only cause",
+             Q3="coverage mixes bias and over-concentration; the inference model (moving theta, estimated s2) is approximate even "
+                "under emu")
 POS = {**{str(i): (i, i) for i in range(7)}, "7-19": (7, 19), "20-44": (20, 44)}      # entrance positions of the tables
 NAN = float("nan")
 
@@ -74,41 +88,88 @@ def runs() -> Dict[tuple, str]:
             for k in ((None,) if a == "A0" else range(SPLITS * (s - SEEDS[0]), SPLITS * (s - SEEDS[0]) + SPLITS))}
 
 
+def design(arm: str, seed: int) -> SimpleNamespace:
+    """What the stream of an arm holds, from its plan alone (dim_real.make_real_stream), not from a record: labels, the
+    regime of each segment; queries, (segment, n, visit) for n = 1..HORIZON in every segment after the first (which has no
+    history); laws, (segment, regime, position) of each entrance batch with m batches left in its segment, the last segment
+    (never closed) apart.  The numbers of both are the same for every seed and split of an arm."""
+    p, b = ARMS[arm][:2]
+    ch = REPLAY_CHUNKS[b] if p != "plant1" else [(0, 200)]
+    plan = [(r, ch[c][1] // b) for r, c in (replay_order(seed, len(LEVELS), len(ch)) if p != "plant1" else
+                                            [(r, 0) for r in range(len(LEVELS))])]
+    lab = [r for r, _ in plan]
+    return SimpleNamespace(
+        labels=lab, queries=[(g, n, "rev" if r in lab[:g] else "first") for g, (r, L) in enumerate(plan) if g
+                             for n in range(1, min(HORIZON, L) + 1)],
+        laws=[(g, r, i) for g, (r, L) in enumerate(plan[:-1]) for i in range(L - SETTINGS["m"] + 1)])
+
+
 def check(rec: dict, arm: str, seed: int, K) -> list:
-    """How a record differs from the run (arm, seed, K) of the specification."""
+    """How a record's description differs from the run (arm, seed, K) of the specification."""
     p, b, split, resp = ARMS[arm]
-    i, bo, S = rec.get("real_info", {}), rec.get("borrow", {}), rec.get("settings", {})
+    i, bo = rec.get("real_info", {}), rec.get("borrow", {})
     got = dict(stream=rec.get("case", {}), seed=rec.get("seed"), split=i.get("row_split", "orig"), K=i.get("split_id"),
                response=i.get("response", "real"), synthetic=i.get("synthetic_response", False), label=rec.get("label"),
-               rules=bo.get("rules"), calib=sorted(bo.get("calib", {}).get("res", {}).get("floor|none", {})),
-               horizon=rec.get("horizon"),
-               M=(rec.get("M"), rec.get("M_query")), mc_scale=rec.get("mc_scale", {}).get("mode"),
-               variants=[v["name"] for v in rec.get("variants", [])], settings={k: S.get(k) for k in TUNED})
+               version=(rec.get("version"), bo.get("version")), rules=bo.get("rules"),
+               calib=sorted(bo.get("calib", {}).get("res", {}).get(V, {})), horizon=rec.get("horizon"),
+               M=(rec.get("M"), rec.get("M_query")), n_eval=(rec.get("eval"), rec.get("n_eval")), kappa=rec.get("kappa"),
+               mc_scale=rec.get("mc_scale", {}).get("mode"),
+               variants=[[v.get(k) for k in ("name", "s2", "cov", "kappa")] for v in rec.get("variants", [])],
+               settings=rec.get("settings"))
     want = dict(stream=dict(problem=p, batch=b), seed=seed, split=split, K=K, response=resp, synthetic=resp == "emu",
-                label=p + "[SEMI-SYNTHETIC]" * (p != "plant1") + "[B20]" * (b == 20), rules=list(RULES),
-                calib=sorted(B.CALIB_RULES), horizon=6, M=(1024, 1024), mc_scale="auto", variants=["floor|none"],
-                settings=TUNED)
+                label=p + "[SEMI-SYNTHETIC]" * (p != "plant1") + "[B20]" * (b == 20),
+                version=("v4.4 dim screen", "v5.2 borrow"), rules=list(RULES), calib=sorted(B.CALIB_RULES), horizon=HORIZON,
+                M=(1024, 1024), n_eval=("sobol", 64), kappa=4.0, mc_scale="auto", variants=[[V, "floor", "none", 4.0]],
+                settings=SETTINGS)
     return [f"{k} {got[k]} (expected {want[k]})" for k in want if got[k] != want[k]]
 
 
+def contents(rec: dict, arm: str, seed: int) -> list:
+    """What a record lacks of its stream's design, and its impossible values (named without the values)."""
+    w, bo, Q, c = design(arm, seed), rec["borrow"], rec["queries"], rec["borrow"]["calib"]
+    nq, nl, th = len(w.queries), len(w.laws), lambda regs: [float(LEVELS[r]) for r in regs]
+    bad = []
+
+    def same(name, got, want):
+        n = sorted({len(x) for x in got})
+        if n != [len(want)]:
+            bad.append(f"{name}: {' / '.join(map(str, n))} (expected {len(want)})")
+        elif list(zip(*got)) != want:
+            bad.append(f"{name}: not those of the stream's design")
+
+    def values(name, x, n, law):
+        x = {k: np.array(x.get(k, []), float) for k in (B.CALIB_KEYS if law else ("mae",))}
+        if any(len(v) != n for v in x.values()):
+            bad.append(f"{name}: {' / '.join(str(len(v)) for v in x.values())} values (expected {n})")
+        elif not all(np.isfinite(v).all() for v in x.values()):
+            bad.append(f"{name}: missing or non-finite values")
+        elif (x["mae"] < 0).any() if not law else not (
+                np.isin(x["cov"], (0, 1)).all() and (x["q025"] <= x["q975"]).all() and (x["sd"] >= 0).all()
+                and ((x["pit"] >= 0) & (x["pit"] <= 1)).all()):
+            bad.append(f"{name}: impossible values")
+    same("segments", [rec["real_info"]["labels"]], [(r,) for r in w.labels])
+    same("queries", [Q[k] for k in ("seg", "n", "visit")], w.queries)
+    same("entrance laws", [c["laws"][k] for k in ("seg", "reg", "pos")], w.laws)
+    same("true thetas of the queries", [c["theta"]], [(t,) for t in th(w.labels[g] for g, _, _ in w.queries)])
+    same("true thetas of the entrance laws", [c["laws"]["theta"]], [(t,) for t in th(r for _, r, _ in w.laws)])
+    for r in RULES:
+        values(f"errors of {r}", bo["res"][V].get(r, {}), nq, False)
+    for r in B.CALIB_RULES:
+        values(f"posteriors of {r}", c["res"][V][r], nq, True)
+    values("entrance laws", c["entrance"].get(V, {}), nl, True)
+    return bad
+
+
 def read(rec: dict) -> SimpleNamespace:
-    """The arrays of a record: per query n, rev, lev, err and cal[rule] = (cov, pit); ent: the entrance laws."""
-    b, v, Q = rec["borrow"], rec["variants"][0]["name"], rec["queries"]
+    """The arrays of a checked record: per query n, rev, lev, err and cal[rule] = (cov, pit); ent: the entrance laws."""
+    b, Q = rec["borrow"], rec["queries"]
     c, lab = b["calib"], np.array(LEVELS)[np.array(rec["real_info"]["labels"], int)]
-    e, L = c["entrance"][v], c["laws"]
-    q = SimpleNamespace(n=np.array(Q["n"], int), rev=np.array(Q["visit"]) == "rev", lev=lab[np.array(Q["seg"], int)],
-                        err={r: np.array(b["res"][v][r]["mae"], float) for r in b["rules"]},
-                        cal={r: {k: np.array(x[k], float) for k in ("cov", "pit")} for r, x in c["res"][v].items()},
-                        ent=dict(lev=lab[np.array(L["seg"], int)], pos=np.array(L["pos"], int),
-                                 cov=np.array(e["cov"], float),
-                                 pit=np.array(e["pit"], float), sd=np.array(e["sd"], float),
-                                 bias=np.array(e["mean"], float) - np.array(L["theta"], float)))
-    if not (np.allclose(c["theta"], q.lev) and np.allclose(L["theta"], q.ent["lev"])):
-        _fail("the levels of the segments are not the true thetas")
-    if not all(len(x) == len(q.n) and np.isfinite(x).all() for x in list(q.err.values())
-               + [y for z in q.cal.values() for y in z.values()]):
-        _fail("missing or non-finite values")
-    return q
+    e, L = {k: np.array(x, float) for k, x in c["entrance"][V].items()}, c["laws"]
+    return SimpleNamespace(n=np.array(Q["n"], int), rev=np.array(Q["visit"]) == "rev", lev=lab[np.array(Q["seg"], int)],
+                           err={r: np.array(b["res"][V][r]["mae"], float) for r in b["rules"]},
+                           cal={r: {k: np.array(x[k], float) for k in ("cov", "pit")} for r, x in c["res"][V].items()},
+                           ent=dict(lev=lab[np.array(L["seg"], int)], pos=np.array(L["pos"], int), cov=e["cov"], pit=e["pit"],
+                                    sd=e["sd"], bias=e["mean"] - np.array(L["theta"], float)))
 
 
 def load(d: str) -> Dict[str, Dict[tuple, SimpleNamespace]]:
@@ -120,7 +181,7 @@ def load(d: str) -> Dict[str, Dict[tuple, SimpleNamespace]]:
     out, seen = {a: {} for a in ARMS}, {}
     for (a, s, k), n in want.items():
         rec = json.loads((Path(d) / f"{n}.json").read_text(encoding="utf-8"))
-        bad = check(rec, a, s, k)
+        bad = check(rec, a, s, k) or contents(rec, a, s)
         if bad:
             _fail(f"{n}.json is not that run: " + "; ".join(bad))
         out[a][(s, k)] = q = read(rec)
@@ -188,11 +249,33 @@ def calibration(X: Dict[tuple, SimpleNamespace]) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------------------ readings
+def le(x, lim) -> bool:
+    """x <= lim to rounding (TOL); gt is its opposite, ge and lt the mirror images.  All false for nan."""
+    return bool(x <= lim + TOL)
+
+
+def gt(x, lim) -> bool:
+    return bool(x > lim + TOL)
+
+
+def ge(x, lim) -> bool:
+    return bool(x >= lim - TOL)
+
+
+def lt(x, lim) -> bool:
+    return bool(x < lim - TOL)
+
+
+def pos(d: Dict[int, float]) -> bool:
+    """D > 0 in every seed."""
+    return all(gt(x, 0.0) for x in d.values())
+
+
 def q1(d3: Dict[int, float], d0: Dict[int, float]) -> dict:
     """The seed means of D(original) over all levels in A3 and in A0.  a3: the reading of A3 alone (Q2 asks for it)."""
-    x = np.array(list(d3.values()))
-    a3 = "not structural" if x.mean() <= 0 else "structural" if (x > 0).all() else "undecided"
-    return dict(D=float(x.mean()), D_seeds=d3, A0_seeds=d0, a3=a3, verdict=a3 if a3 == "undecided" or min(d0.values()) > 0
+    m = float(np.mean(list(d3.values())))
+    a3 = "not structural" if le(m, 0.0) else "structural" if pos(d3) else "undecided"
+    return dict(D=m, D_seeds=d3, A0_seeds=d0, a3=a3, verdict=a3 if a3 == "undecided" or pos(d0)
                 else "the failure does not reproduce on these seeds")
 
 
@@ -200,35 +283,35 @@ def q1_source(d0: Dict[int, float], d1: Dict[int, float], d2: Dict[int, float]) 
     """The seed means of D(original) at 5 min in A0, A1 (history redrawn) and A2 (revisit redrawn)."""
     e0, e1, e2 = (_mean(list(d.values())) for d in (d0, d1, d2))
     out = dict(E0=e0, E0_seeds=d0, A1=e1, A2=e2, r1=NAN, r2=NAN, verdict="not readable")
-    if min(d0.values()) > 0:
+    if pos(d0):
         r1, r2 = e1 / e0, e2 / e0
-        out.update(r1=r1, r2=r2, verdict="history driven" if r1 <= 1 / 3 and r2 >= 1 / 3 + r1 else
-                   "revisit driven" if r2 <= 1 / 3 and r1 >= 1 / 3 + r2 else "both / undecided")
+        out.update(r1=r1, r2=r2, verdict="history driven" if le(r1, 1 / 3) and ge(r2, 1 / 3 + r1) else
+                   "revisit driven" if le(r2, 1 / 3) and ge(r1, 1 / 3 + r2) else "both / undecided")
     return out
 
 
 def q2(d4: Dict[int, float], read_it: bool) -> dict:
     """d4: the seed means of D(original) in A4; read_it: the reading's condition on A3."""
-    x = np.array(list(d4.values()))
-    return dict(D=float(x.mean()), D_seeds=d4, verdict="not read" if not read_it else
-                "the emulator's mismatch" if x.mean() <= 0 else "the method itself" if (x > 0).all() else "undecided")
+    m = float(np.mean(list(d4.values())))
+    return dict(D=m, D_seeds=d4, verdict="not read" if not read_it else "the emulator's mismatch" if le(m, 0.0) else
+                "the method itself" if pos(d4) else "undecided")
 
 
 def q3(c3: float, c4: float) -> str:
     """Coverage of a law in A3 and in A4."""
-    return ("neither" if not c3 < LOW else "mismatch makes the laws overconfident" if c4 >= HIGH else
-            "the likelihood / smoother is overconfident even when well specified" if c4 < LOW else "undecided")
+    return ("neither" if not lt(c3, LOW) else "mismatch makes the laws overconfident" if ge(c4, HIGH) else
+            "the likelihood / smoother is overconfident even when well specified" if lt(c4, LOW) else "undecided")
 
 
 def q4(M: dict) -> dict:
     """M[arm][rule] = measure(...) over all levels.  Per rule the five conditions: [name, value, limit, met]."""
     C = {}
     for r in Q4_RULES:
-        c = [[f"(a') {a} first ratio", M[a][r]["ratio"], FIRST_TOL, M[a][r]["ratio"] <= FIRST_TOL]
+        c = [[f"(a') {a} first ratio", M[a][r]["ratio"], FIRST_TOL, le(M[a][r]["ratio"], FIRST_TOL)]
              for a in ("A3", "A5", "A7")]
         for a in ("A3", "A5"):
             need = GAIN * max(0.0, -M[a]["original"]["D"])
-            c.append([f"(b') {a} flat - rule", -M[a][r]["D"], need, -M[a][r]["D"] >= need])
+            c.append([f"(b') {a} flat - rule", -M[a][r]["D"], need, ge(-M[a][r]["D"], need)])
         C[r] = dict(conditions=c, met=sum(bool(x[3]) for x in c), a=all(x[3] for x in c[:3]), b=all(x[3] for x in c[3:]))
     return dict(rules=C, verdict="wflat:0.25" if C["wflat:0.25"]["met"] > C["wflat:0.1"]["met"] else "wflat:0.1")
 
@@ -238,12 +321,12 @@ def readings(M: dict, C: dict) -> dict:
     o = {a: M[a]["original"] for a in M}
     seeds = lambda a, v="all": o[a][v]["D_seeds"]
     r1 = q1(seeds("A3"), seeds("A0"))
-    r1["A0_rank"] = {s: 1 + sum(x > d for x in o["A3"]["all"]["D_splits"][s]) for s, d in seeds("A0").items()}
+    r1["A0_rank"] = {s: 1 + sum(gt(x, d) for x in o["A3"]["all"]["D_splits"][s]) for s, d in seeds("A0").items()}
     r1["source"] = dict(q1_source(*(seeds(a, 5) for a in ("A0", "A1", "A2"))),
                         sd={a: {k: o[a][5][k] for k in ("sd", "sd_within")} for a in ("A1", "A2")})
     r2 = {"all": q2(seeds("A4"), r1["a3"] != "not structural")}
     for v in LEVELS:
-        r2[v] = dict(q2(seeds("A4", v), min(seeds("A3", v).values()) > 0), A3_seeds=seeds("A3", v))
+        r2[v] = dict(q2(seeds("A4", v), pos(seeds("A3", v))), A3_seeds=seeds("A3", v))
     r3 = {}
     for s in SCOPES:
         cov = lambda a, w: (C[a]["level"][s] if w == "entrance" else C[a]["post"][s][w]["all"]["all"])["cov"]
@@ -284,18 +367,19 @@ def tables(M: dict, C: dict, R: dict, L: dict) -> str:
            f"- Q1, source at 5 min: **{y['verdict']}**. E0 = D in A0 {sg(y['E0'])} (seeds {sgs(y['E0_seeds'])}); r1 = D in A1 / "
            f"E0 = {sg(y['A1'])} / E0 = {f2(y['r1'])}; r2 = D in A2 / E0 = {sg(y['A2'])} / E0 = {f2(y['r2'])}. Without a role, "
            "split sd pooled / within seed: " + ", ".join(f"{a} {f4(v['sd'])} / {f4(v['sd_within'])}" for a, v in y["sd"].items())
-           + "."]
+           + ".", f"- Q1, source, note: {NOTES['source']}."]
     res = {v: f"{L[str(v)]['residual_sd']:.3f}" for v in LEVELS}
     for k, x in R["Q2"].items():
         md.append(f"- Q2, {'all levels' if k == 'all' else f'{k} min'}: **{x['verdict']}**. Mean D of original in {tag('A4')} "
                   f"{sg(x['D'])} (seeds {sgs(x['D_seeds'])})" + (f"; A3 seeds {sgs(x['A3_seeds'])}." if k != "all" else ".")
                   + ("" if k == 5 else " Not a pure mismatch contrast: noise sd 0.10 in A4, residual sd of the real rows "
                      + (", ".join(res.values()) + " at 5 ... 30 min." if k == "all" else f"{res[k]}.")))
+    md += [f"- Q2, note: {NOTES['Q2']}."]
     x, y = (R["Q3"][k] for k in SCOPES)
     md += [f"- Q3, theta* < 30, coverage A3 / {tag('A4')}: " + "; ".join(
                f"{w} {f4(v['A3'])} / {f4(v['A4'])}: **{v['verdict']}**" for w, v in x.items()) + ".",
            "- Q3, all six levels, no reading (30 min is the edge of the prior box): " + "; ".join(
-               f"{w} {f4(v['A3'])} / {f4(v['A4'])}" for w, v in y.items()) + "."]
+               f"{w} {f4(v['A3'])} / {f4(v['A4'])}" for w, v in y.items()) + ".", f"- Q3, note: {NOTES['Q3']}."]
     x = R["Q4"]
     md += [f"- Q4: **{x['verdict']}**. Conditions met: " + ", ".join(
         f"{r} {y['met']} of 5 ((a') {yn[y['a']]}, (b') {yn[y['b']]})" for r, y in x["rules"].items()) + "."]
@@ -348,7 +432,6 @@ def main(argv=None) -> int:
     ap.add_argument("--dir", default=DIR, help="folder of the 213 JSONs")
     ap.add_argument("--out", default=None, help="output folder (default --dir)")
     a = ap.parse_args(argv)
-    from .dim_real import lag1
     X = load(a.dir)
     M = {k: {r: {v: measure(X[k], r, v) for v in ("all",) + LEVELS} for r in RULES} for k in ARMS}
     C = {k: calibration(X[k]) for k in ARMS}

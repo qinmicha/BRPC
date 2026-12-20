@@ -444,37 +444,122 @@ def fake(arm, s, k) -> dict:
     equal to flat; the wflat rules, sgate and the switch a fixed share of original's excess."""
     p, b, split, resp = Z.ARMS[arm]
     rng = np.random.default_rng([ord(arm[1]), s, 0 if k is None else k + 1])
-    lab = [(i + s) % 6 for i in range(6)] if p != "plant1" else list(range(6))
-    lab = lab * {20: 2, 4: 4}[b] if p != "plant1" else lab
+    w = Z.design(arm, s)
+    lab = w.labels
     Q, err = dict(n=[], visit=[], seg=[]), {r: [] for r in Z.RULES}
     noise = rng.normal() * {"A1": 0.05, "A2": 0.1}.get(arm, 0.02)
-    for g in range(1, len(lab)):
-        for n in range(1, (5 if b == 20 and g > 5 else 7)):
-            rev = g > 5
-            Q["n"].append(n), Q["visit"].append("rev" if rev else "first"), Q["seg"].append(g)
-            f = 0.5 + 0.01 * rng.random()
-            d = (0.0 if not rev else ({"A1": 0.03, "A4": -0.1, "A6": -0.1, "A5": -0.06}.get(arm, 0.3) + noise) * (lab[g] == 0)
-                 + 0.001 * rng.normal())
-            d += 0.03 * (not rev) * (b == 4) * rng.random()
-            for r, u in (("original", 1), ("flat", 0), ("wflat:0.1", 0.9), ("wflat:0.25", 0.7), ("wflat:0.5", 0.5),
-                         ("sgate:8", 0.4), ("oracle-switch", 0)):
-                err[r].append(f + u * d + (min(d, 0.0) if r == "oracle-switch" else 0.0))
-    nq, cv = len(Q["n"]), {"A3": 0.6, "A4": 0.97}.get(arm, 0.9)
-    law = lambda th: dict(cov=[int(t < 30 and rng.random() < cv) for t in th],
-                          pit=[float(rng.random()) if t < 30 else 1.0 for t in th],
-                          mean=[t - 0.25 for t in th], sd=[0.5] * len(th))
-    th, es = [5.0 * (lab[g] + 1) for g in Q["seg"]], [g for g in range(len(lab) - 1) for _ in range({20: 1, 4: 7}[b]) if b
-            == 4 or g < 6]
-    laws = dict(seg=es, reg=[lab[g] for g in es], pos=[0 if b == 20 else i % 7 for i in range(len(es))],
-                theta=[5.0 * (lab[g] + 1) for g in es])
+    for g, n, v in w.queries:
+        rev = v == "rev"
+        Q["n"].append(n), Q["visit"].append(v), Q["seg"].append(g)
+        f = 0.5 + 0.01 * rng.random()
+        d = (0.0 if not rev else ({"A1": 0.03, "A4": -0.1, "A6": -0.1, "A5": -0.06}.get(arm, 0.3) + noise) * (lab[g] == 0)
+             + 0.001 * rng.normal())
+        d += 0.03 * (not rev) * (b == 4) * rng.random()
+        for r, u in (("original", 1), ("flat", 0), ("wflat:0.1", 0.9), ("wflat:0.25", 0.7), ("wflat:0.5", 0.5),
+                     ("sgate:8", 0.4), ("oracle-switch", 0)):
+            err[r].append(f + u * d + (min(d, 0.0) if r == "oracle-switch" else 0.0))
+    cv = {"A3": 0.6, "A4": 0.97}.get(arm, 0.9)
+    law = lambda th: dict(mean=[t - 0.25 for t in th], sd=[0.5] * len(th), q025=[t - 1.0 for t in th], q975=[t + 1.0 for t in th],
+                          cov=[int(t < 30 and rng.random() < cv) for t in th],
+                          pit=[float(rng.random()) if t < 30 else 1.0 for t in th])
+    th = [5.0 * (lab[g] + 1) for g in Q["seg"]]
+    laws = dict(zip(("seg", "reg", "pos"), map(list, zip(*w.laws))), theta=[5.0 * (r + 1) for _, r, _ in w.laws])
     info = dict(labels=lab, **({} if arm == "A0" else dict(row_split=split, split_id=k, response=resp,
-            synthetic_response=resp == "emu")))
-    return dict(label=p + "[SEMI-SYNTHETIC]" * (p != "plant1") + "[B20]" * (b == 20), seed=s, horizon=6, M=1024,
-                M_query=1024, case=dict(problem=p, batch=b),
-                mc_scale=dict(mode="auto"), settings=dict(Z.TUNED), variants=[dict(name=V)], real_info=info, queries=Q,
-                borrow=dict(rules=list(Z.RULES), res={V: {r: dict(mae=e) for r, e in err.items()}},
+                                                           synthetic_response=resp == "emu")))
+    return dict(version="v4.4 dim screen", label=p + "[SEMI-SYNTHETIC]" * (p != "plant1") + "[B20]" * (b == 20), seed=s,
+                horizon=6, M=1024, M_query=1024, kappa=4.0, eval="sobol", n_eval=64, case=dict(problem=p, batch=b),
+                mc_scale=dict(mode="auto"), settings=D.load_settings(),
+                variants=[dict(name=V, s2="floor", cov="none", kappa=4.0)], real_info=info, queries=Q,
+                borrow=dict(version="v5.2 borrow", rules=list(Z.RULES), res={V: {r: dict(mae=e) for r, e in err.items()}},
                             calib=dict(theta=th, laws=laws, res={V: {r: law(th) for r in B.CALIB_RULES}},
-                                       entrance={V: law(laws["theta"])}))) if nq else {}
+                                       entrance={V: law(laws["theta"])})))
+
+
+def t_limits():
+    """Values exactly at the limits, from runs through measure and calibration: rounding must not decide a reading."""
+    X = {a: {} for a in Z.ARMS}
+    for a, s, k in Z.runs():
+        X[a][s, k] = Z.read(fake(a, s, k))
+    t = [.1, .2, -.3, .1, .2, -.3, .1, .2, -.3, 0.]            # over the splits: 0
+    n5 = {1040: 41, 1041: 46, 1042: 48}                        # entrance laws of A4 that cover, of 50 per seed: 135 of 150
+    for a, Y in X.items():
+        for (s, k), q in Y.items():
+            z = 0.0 if k is None else t[k % 10]
+            f, five = 0.85 if a == "A5" else 0.7, q.lev == 5
+            at = {"A0": .3 * five, "A1": .1 * five, "A2": .2 * five, "A4": z, "A5": -.09,
+                  "A3": z + .4 * five - .1 * (q.lev > 10)}.get(a, 0.0)
+            rev = {"original": at, "wflat:0.1": {"A3": z, "A5": -.06}.get(a, 0.0), "wflat:0.25": -.2}
+            for r in Z.RULES:
+                first = f * 1.02 if r == "wflat:0.1" else f
+                q.err[r] = np.where(q.rev, f + rev.get(r, 0.0), first)
+            if a in ("A3", "A4"):
+                in_, i = q.ent["lev"] < 30, 0 if k is None else k % 10
+                c = 3 if a == "A3" else n5[s] // 10 + (i >= 10 - n5[s] % 10)
+                q.ent["cov"] = np.zeros(len(in_))
+                q.ent["cov"][np.flatnonzero(in_)[:c]] = 1.0
+    M = {a: {r: {v: Z.measure(X[a], r, v) for v in ("all",) + Z.LEVELS} for r in Z.RULES} for a in Z.ARMS}
+    C = {a: Z.calibration(X[a]) for a in Z.ARMS}
+
+    M["A3"]["original"]["all"]["D_splits"] = {s: [M["A0"]["original"]["all"]["D_seeds"][s] + 1e-12] * 10 for s in Z.SEEDS}
+    ok("A0's rank: a split equal to A0 to rounding is not above it", set(Z.readings(M, C)["Q1"]["A0_rank"].values()) == {1})
+
+    def got():
+        R_ = Z.readings(M, C)
+        c = R_["Q4"]["rules"]["wflat:0.1"]["conditions"]
+        return {"Q1 mean D = 0": R_["Q1"]["verdict"], "Q1 source 0.30, 0.10, 0.20": R_["Q1"]["source"]["verdict"],
+                "Q2 mean D = 0 in A4": R_["Q2"][5]["verdict"], "Q2 D = 0 in A3": R_["Q2"][10]["verdict"],
+                "Q3 135 of 150": R_["Q3"]["theta* < 30"]["entrance"]["verdict"][:8], "Q4 ratio 1.02": [x[3] for x in c[:3]],
+                "Q4 D = 0": c[3][3], "Q4 gain 0.06": c[4][3], "Q4": R_["Q4"]["verdict"]}
+    x, tol = got(), Z.TOL
+    try:
+        Z.TOL = 0.0
+        y = got()
+    finally:
+        Z.TOL = tol
+    ok("values at the limits, through the aggregation", x == {
+        "Q1 mean D = 0": "not structural", "Q1 source 0.30, 0.10, 0.20": "history driven", "Q2 mean D = 0 in A4":
+        "the emulator's mismatch", "Q2 D = 0 in A3": "not read", "Q3 135 of 150": "mismatch", "Q4 ratio 1.02": [True] * 3,
+        "Q4 D = 0": True, "Q4 gain 0.06": True, "Q4": "wflat:0.1"})
+    ok("... each of which rounding decides without the tolerance", all(x[k] != y[k] for k in x))
+    e = 1e-12
+    ok("the tolerance is the same at every limit of the branch functions, and 1e-6 beyond a limit still counts",
+       [Z.q1(dict(a=v, b=v), dict(a=1))["verdict"] for v in (e, 1e-6)] == ["not structural", "structural"]
+       and [Z.q1(dict(a=1), dict(a=v))["verdict"][:3] for v in (e, 1e-6)] == ["the", "str"]
+       and [Z.q1_source(dict(a=v), dict(a=0), dict(a=v))["verdict"] for v in (e, 1e-6)] == ["not readable", "history driven"]
+       and [Z.q2(dict(a=v, b=v), True)["verdict"][:7] for v in (e, 1e-6)] == ["the emu", "the met"]
+       and [Z.q3(*v)[:5] for v in ((.85 - e, .95), (.85 - 1e-6, .95), (.8, .9 - e), (.8, .9 - 1e-6), (.8, .85 - e),
+                                   (.8, .85 - 1e-6))] == ["neith", "misma", "misma", "undec", "undec", "the l"]
+       and [f(dict(a=v, b=1, c=1))["verdict"][:5] for v in (e, 1e-6) for f in (lambda d: Z.q1(d, dict(a=1)), lambda d: Z.q2(d, True))]
+       == ["undec", "undec", "struc", "the m"]
+       and [Z.q1_source(*(dict(a=x) for x in v))["verdict"][:3] for u in (e, 1e-6) for v in (
+           (1, 1 / 3 + u, 1), (1, .2, 1 / 3 + .2 - u), (1, 1, 1 / 3 + u), (1, 1 / 3 + .2 - u, .2))]
+       == ["his", "his", "rev", "rev"] + ["bot"] * 4
+       and not any(f(math.nan, 0.0) for f in (Z.le, Z.gt, Z.ge, Z.lt)))
+
+
+def t_design():
+    """The design the summary asks of a record against the streams themselves, and against records of the screen."""
+    n = {"A0": (54, 6), "A1": (54, 6), "A2": (54, 6), "A3": (54, 6), "A4": (54, 6), "A5": (138, 161), "A6": (138, 161),
+         "A7": (30, 225)}
+    good = True
+    for a, (p, b, _, _) in Z.ARMS.items():
+        for s in (999, 1000, 1001) if a in ("A0", "A5", "A7") else (999,):
+            w, g = Z.design(a, s), stream(p, b, s).segments
+            good &= w.labels == [x["reg"] for x in g] and w.queries == [
+                (i, m, "rev" if x["revisit"] else "first") for i, x in enumerate(g) if i for m in range(1, 7) if m <= x["len"]]
+            good &= w.laws == [(i, x["reg"], j) for i, x in enumerate(g[:-1]) for j in range(x["len"]) if j + 6 <= x["len"]]
+            good &= (len(w.queries), len(w.laws)) == n[a]
+    ok("labels, queries and entrance laws of the design = the streams' segments; the same numbers for every seed", good,
+       "54 and 6 at 20 rows, 138 and 161 at 4, 30 and 225 on plant1")
+    ok("... of the study's seeds too (from the plan alone)", all((len(w.queries), len(w.laws)) == n[a]
+       for a in Z.ARMS for w in [Z.design(a, s) for s in Z.SEEDS]))
+    for a, k in (("A3", 905), ("A6", 906), ("A7", 907)):
+        p, b, split, resp = Z.ARMS[a]
+        r = cli(f"--real {p} --real_batch {b} --row_split {split} --split_id {k} --response {resp} --seeds 999 --s2 floor "
+                f"--particles 48 --M_query 48 --horizon 6 --sources flat --calib --borrow {' '.join(Z.RULES)}")[0]
+        ok(f"a record of the screen, {a}: complete; only its particles differ from the specification's run",
+           Z.contents(r, a, 999) == [] and [x[:2] for x in Z.check(r, a, 999, k)] == ["M "]
+           and bool(Z.contents(r, a, 1000)) == (p != "plant1"))
 
 
 def t_summary():
@@ -507,6 +592,57 @@ def t_summary():
                (lambda r: r.update(seed=1041), "seed 1041"),
                (lambda r: r.update(M=512), "M (512, 1024)"), (lambda r: r["borrow"].pop("calib"), "calib []"),
                (lambda r: r["case"].update(batch=4), "'batch': 4"), (lambda r: r["borrow"]["rules"].pop(), "rules"))))
+        S_ = lambda **kw: (lambda r: r["settings"].update(kw))
+        ok("a stale JSON with other settings stops it: each number of the settings block, n_eval, M, M_query, horizon, kappa, "
+           "mc_scale, variants, versions", all(stops("A3_s1042_k29", f, "A3_s1042_k29", w, "expected") for f, w in (
+               *((S_(**{k: v}), f"settings {{") for k, v in dict(sigma_eps=.1, eps=1.5, beta=.3, m=5, q=.1, h=.002, wflat=.1,
+                                                                alt="x", tuned="other.json").items()),
+               (lambda r: r["settings"].pop("q"), "settings {"), (lambda r: r.pop("settings"), "settings None"),
+               (lambda r: r.update(n_eval=32), "('sobol', 32)"), (lambda r: r.update(eval="mid"), "('mid', 64)"),
+               (lambda r: r.update(M_query=512), "M (1024, 512)"), (lambda r: r.update(horizon=3), "horizon 3"),
+               (lambda r: r.update(kappa=1.0), "kappa 1.0"), (lambda r: r["mc_scale"].update(mode="1"), "mc_scale 1"),
+               (lambda r: r["variants"][0].update(s2="plug"), "variants"), (lambda r: r["variants"][0].update(kappa=2.), "variants"),
+               (lambda r: r["variants"].append(dict(name="plug|none")), "variants"), (lambda r: r.update(version="v4.3"), "v4.3"),
+               (lambda r: r["borrow"].update(version="v4.5 borrow"), "v4.5 borrow"),
+               (lambda r: r["borrow"]["rules"].reverse(), "rules"))))
+        E = lambda r: r["borrow"]["calib"]["entrance"][V]
+        P = lambda r: r["borrow"]["calib"]["res"][V]["flat"]
+
+        def put(g, k, v, i=2):                  # g(r)[k][i] = v
+            return lambda r: g(r)[k].__setitem__(i, v)
+        ok("a null, a missing and an impossible value stop it: entrance laws, posteriors, errors", all(
+            stops(n, f, n, w) for n, g, w0 in (("A4_s1041_k12", E, "entrance laws"), ("A6_s1041_k12", E, "entrance laws"),
+                                               ("A3_s1041_k12", P, "posteriors of flat")) for f, w in (
+                *((put(g, k, None), f"{w0}: missing or non-finite") for k in B.CALIB_KEYS),
+                (put(g, "pit", math.nan), f"{w0}: missing or non-finite"), (put(g, "cov", .5), f"{w0}: impossible"),
+                (put(g, "pit", 1.2), f"{w0}: impossible"), (put(g, "pit", -.1), f"{w0}: impossible"),
+                (put(g, "q025", 99.), f"{w0}: impossible"), (put(g, "sd", -1.), f"{w0}: impossible"),
+                *((lambda r, k=k: g(r)[k].pop(), f"{w0}: ") for k in B.CALIB_KEYS),
+                (lambda r: g(r).pop("cov"), f"{w0}: ")))
+           and all(stops("A0_s1040", f, "A0_s1040", "errors of original: ") for f in (
+               lambda r: r["borrow"]["res"][V]["original"]["mae"].pop(), lambda r: r["borrow"]["res"][V].pop("original"),
+               put(lambda r: r["borrow"]["res"][V]["original"], "mae", None),
+               put(lambda r: r["borrow"]["res"][V]["original"], "mae", -.1))))
+
+        def fewer(law):                         # one entrance law, or one query, gone from every list
+            def f(r):
+                c, Q = r["borrow"]["calib"], r["queries"]
+                for x in ([c["laws"], E(r)] if law else [Q, dict(t=c["theta"])] + list(c["res"][V].values())
+                          + list(r["borrow"]["res"][V].values())):
+                    for v in x.values():
+                        v.pop()
+            return f
+        ok("a law or a query gone from every list stops it, by the count of the stream's design", all(
+            stops(n, fewer(x), n, w) for n, x, w in (
+                ("A3_s1040_k05", True, "entrance laws: 5 (expected 6)"), ("A5_s1040_k05", True, "entrance laws: 160 (expected 161)"),
+                ("A7_s1040_k05", True, "entrance laws: 224 (expected 225)"), ("A3_s1040_k05", False, "queries: 53 (expected 54)"),
+                ("A6_s1040_k05", False, "queries: 137 (expected 138)"), ("A7_s1040_k05", False, "queries: 29 (expected 30)"))))
+        ok("... and another layout: the level order, a visit, a position, a true theta", all(
+            stops("A2_s1041_k15", f, "A2_s1041_k15", w) for f, w in (
+                (lambda r: r["real_info"]["labels"].reverse(), "segments: not"), (put(lambda r: r["queries"], "visit", "rev"),
+                 "queries: not"), (put(lambda r: r["borrow"]["calib"]["laws"], "pos", 1), "entrance laws: not"),
+                (put(lambda r: r["borrow"]["calib"], "theta", 7.), "true thetas of the queries: not"),
+                (put(lambda r: r["borrow"]["calib"]["laws"], "theta", 7.), "true thetas of the entrance laws: not"))))
         twin = J["A3", 1040, 1]
         ok("the same stream twice stops it", stops("A3_s1040_k00",
                 lambda r: r.update({k: twin[k] for k in ("queries", "borrow")}), "the same stream"))
@@ -592,6 +728,12 @@ def t_summary():
     ok("the caveat of Q2 stands on every line but that of 5 min",
        [k[6:] for k, y in line.items() if k[:4] == "- Q2" and "Not a pure mismatch contrast" not in y] == ["5"]
        and "residual sd of the real rows 0.193." in line["- Q2, 10"] and "0.123, 0.193, 0.039, 0.025" in line["- Q2, all"])
+    ok("the notes under Q1's source, Q2 and Q3, each once and right after its question", all(md.count(x) == 1 for x in (
+        "\n- Q1, source, note: which redraw reduces the excess more, not an exclusive cause.\n- Q2, all levels",
+        "\n- Q2, note: A4 removes the emulator error AND replaces the residual distribution (sd 0.10, independent); a vanished "
+        "excess is consistent with mismatch, it does not prove it as the only cause.\n- Q3, theta",
+        "\n- Q3, note: coverage mixes bias and over-concentration; the inference model (moving theta, estimated s2) is approximate "
+        "even under emu.\n- Q4")))
     ok("Q3 over all six levels: numbers only, no verdict in the tables or the JSON",
        "**" not in line["- Q3, all"] and "no reading" in line["- Q3, all"] and line["- Q3, theta"].count("**") == 6
        and all(set(y) == {"A3", "A4"} for y in q3["all six levels"].values()) and set(q3["all six levels"]) == set(Z.Q3_LAWS)
@@ -614,7 +756,7 @@ def main(argv=None) -> int:
     """All checks, or the named ones."""
     t0 = time.perf_counter()
     names = list(sys.argv[1:] if argv is None else argv)
-    for fn in (t_splits, t_refusals, t_emu, t_laws, t_calib_run, t_readings, t_summary, t_launcher, t_defaults):
+    for fn in (t_splits, t_refusals, t_emu, t_laws, t_calib_run, t_design, t_readings, t_limits, t_summary, t_launcher, t_defaults):
         if not names or fn.__name__ in names:
             t1 = time.perf_counter()
             fn()

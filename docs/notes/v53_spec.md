@@ -86,3 +86,10 @@ Second set, after the code review and still before any run on seeds 1040-1042. T
    A0's rank among the 10 A3 splits of its seed is printed.
 8. Q4 counts five conditions: (a') in A3, A5, A7; the gain condition in A3 (it contains D <= 0) and in A5.
 9. Q3: where A3 < 0.85 and A4 is in [0.85, 0.90): "undecided". The all-level numbers get no verdict.
+
+Third set, after the external code review: the runs on 1040-1042 were finished, no result of them had been read.
+
+10. Every limit of Q1-Q4 is compared with a tolerance of 1e-9 (floating-point averaging moved exact ties across a limit). Labels unchanged. The summary also
+    refuses records with missing entries or other settings.
+11. Wording of the readings: Q1 source = which redraw lowers the excess more, not an exclusive cause; Q2 "mismatch" = consistent with it, since emu also
+    replaces the residual distribution; Q3 coverage mixes bias and over-concentration, and the inference model (moving theta, estimated s2) is approximate under emu too.
