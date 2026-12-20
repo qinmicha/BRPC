@@ -906,3 +906,25 @@ Early MAE (n <= 3), revisits / first visits (1-D theta units, PlantSim minutes):
 Limits: 3 seeds (smallest sign-flip p 0.25); the forecast metric is theta-only; plant1 is one fixed data set, its seeds change only
 particles; replay seeds change only the order of the same rows; the fresh seeds are not new PlantSim data. sgate always borrows a
 little, so its firing rate at nosim is 1 by construction: read its prior history mass (at most 0.55) instead.
+
+## v5.3: row redraws and calibration, PlantSim (2026-12-20; diagnostic on top of v5.2, no new rule)
+
+Specification with 11 amendments: docs/notes/v53_spec.md. New: `--row_split`, `--split_id`, `--response`, `--calib` in `dim_screen.py` (code in `dim_real.py`,
+`dim_borrow.py`), `summarize_v53.py`, `test_v53.py`, launcher `figs/recall/logs/s03_v53_run.sh`. Defaults are number for number v5.2.
+Run: `bash tools/mac/job.sh start v53 -- bash figs/recall/logs/s03_v53_run.sh` (213 runs, about 12 minutes), then `python -m calib.recall.summarize_v53`.
+Reviews: internal review (no fault in the data; readings 6-9 amended before the runs), external review (no blocker; tolerance, completeness and settings
+checks, wording: amendments 10-11, made before any result was read), re-reviewed.
+
+Results (`figs/recall/s03/v5.3/tables.md`; seeds 1040-1042, 10 splits each; redraws of one physical data set, screening evidence):
+
+1. 20-row replay, Q1: **not structural**. Excess of original over flat at revisits: original split +0.042 min in every seed; 30 redraws -0.035 on average (seeds -0.016,
+   -0.023, -0.066; > 0 in 27 % of the splits). The original split ranks 2, 2, 1 of 11 by harm. t interval [-0.102, +0.032]: no established gain either.
+   Source at 5 min: both / undecided (E0 +0.293; history redrawn +0.082; revisit redrawn +0.107).
+2. 4-row replay: original's revisit gain holds in 30 of 30 redraws (-0.117 min, 17 % of flat's error; wflat:0.1 -0.115, wflat:0.25 -0.110, sgate:8 -0.105).
+3. First visits, plant1 4 rows, MAE / flat: original 1.262, wflat:0.1 1.087, wflat:0.25 1.038, sgate:8 1.022, wflat:0.5 1.016. The v5.2 statement that sgate:8 (1.002) and
+   mostly wflat:0.1 (1.029) remove this loss was too favourable: it is reduced, not removed, and only w = 0.5 is inside 1.02 here.
+4. Q4: wflat:0.25 over wflat:0.1 (4 against 3 of 5 conditions; sgate:8 3). Not a success claim; v5.2's verdict stands.
+5. Q3 (theta* < 30), coverage of the 95 % intervals, real / emulator-generated responses: original's posterior 0.78 / 0.97, flat 0.85 / 0.97, entrance laws 0.87 / 0.97.
+   Reading: consistent with emulator mismatch making the posteriors overconfident. With real responses the entrance means are 0.14 to 0.70 min too low at 5 to 25 min
+   (a shared bias), with emulator responses within 0.09 min. Emu also changes the noise, so this is not proof of a single cause.
+Open: independent PlantSim rows (needs new simulator output); no discrepancy term is in the theta filter, the natural place to act on 5.

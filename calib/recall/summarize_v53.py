@@ -1,5 +1,5 @@
 """Summary of the v5.3 diagnostic: row redraws, synthetic responses, calibration (specification docs/notes/v53_spec.md with
-its amendments 1-9, binding).  Run from the repository root:
+its amendments 1-11, binding).  Run from the repository root:
 
     python -m calib.recall.summarize_v53 [--dir figs/recall/s03/v5.3] [--out FOLDER, default --dir]
 
@@ -69,7 +69,7 @@ Q3_LAWS = ("entrance", "flat", "original")
 Q4_RULES = ("wflat:0.1", "wflat:0.25", "sgate:8")
 SCOPES = {"theta* < 30": lambda lev: lev != EDGE, "all six levels": lambda lev: lev > 0}      # Q3 is read on the first
 NOTES = dict(source="which redraw reduces the excess more, not an exclusive cause",
-             Q2="A4 removes the emulator error AND replaces the residual distribution (sd 0.10, independent); a vanished excess is "
+             Q2="A4 [SYNTHETIC RESPONSE] removes the emulator error AND replaces the residual distribution (sd 0.10, independent); a vanished excess is "
                 "consistent with mismatch, it does not prove it as the only cause",
              Q3="coverage mixes bias and over-concentration; the inference model (moving theta, estimated s2) is approximate even "
                 "under emu")

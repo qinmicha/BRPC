@@ -7722,7 +7722,7 @@ seed. These two seeds were only used to check the program.
 ### v5.3 row redraws and calibration (PlantSim) (2026-12-20)
 
 A diagnostic of the v5.2 result at 20 rows per batch: no new rule. Questions, arms, measures and readings were fixed before any
-run on the evaluation seeds: `docs/notes/v53_spec.md`, with its amendments 1-9 (made after smoke runs on seed 999). Code: `calib/recall/dim_real.py` (row splits, synthetic responses), `dim_borrow.py` (calibration
+run on the evaluation seeds: `docs/notes/v53_spec.md`, with its amendments 1-11 (1-9 made after smoke runs on seed 999, 10-11 after the runs with no result read). Code: `calib/recall/dim_real.py` (row splits, synthetic responses), `dim_borrow.py` (calibration
 record), flags in `dim_screen.py`, `summarize_v53.py` and `test_v53.py` (new), `figs/recall/logs/s03_v53_run.sh` (new, gitignored).
 Opt-in: without the flags batches, records and text are those of v5.2.
 
