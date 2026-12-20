@@ -98,9 +98,10 @@ Match diagnostics (evaluation only): candidates of the current true regime (n_sa
 
 Borrow rules (v4.5 "when to borrow", --borrow RULE ...; calib/recall/dim_borrow.py): evaluated at every query beside the
 sources, with the same generators (default off: without --borrow nothing changes).  --horizon must stay <= m (= 6);
---real_batch other than 4 gives the stream label the suffix [B<rows>] and so its own random numbers.
-Checks: python -m calib.recall.test_dim_screen, test_dim_borrow.  Summary: python -m calib.recall.dim_summarize --dir
-<folder>; borrow rules: python -m calib.recall.dim_borrow_summarize --dir <folder>.
+--real_batch other than 4 gives the stream label the suffix [B<rows>] and so its own random numbers.  --borrow v52: the
+v5.2 "negative transfer" rules (borrow_rules.RULES_V52), which also record the segments without any candidate.
+Checks: python -m calib.recall.test_dim_screen, test_dim_borrow, test_dim_borrow_v52.  Summary: python -m
+calib.recall.dim_summarize --dir <folder>; borrow rules: python -m calib.recall.dim_borrow_summarize --dir <folder>.
 """
 from __future__ import annotations
 
@@ -1078,6 +1079,8 @@ def screen_stream(st, S: dict, M: int = 1024, horizon: int = 3, s2_modes=("floor
                             same_all = {kk: R[name][p][kk][-1] for kk in ("mae", "rmse", "ess0", "ess_end")}
                 if borrow is not None:
                     borrow.query(fusers, ents, n, tau, t, D2, g, same, th_star[t])
+        elif borrow is not None and borrow.v52:         # v5.2 rules: the local estimate, outside this record's queries
+            borrow.no_history(fusers, tau, min(horizon, seg["len"]), "rev" if seg["revisit"] else "first")
         if end + 1 < T:
             for name, (pf, al) in fusers.items():
                 pf.close_segment(tau, end)
@@ -1276,7 +1279,8 @@ def main(argv=None) -> int:
     ap.add_argument("--borrow", nargs="+", default=None, metavar="RULE",
                     help="v4.5 borrow rules (calib/recall/dim_borrow.py): original strict:E accum:K accum-pool:K "
                          "mix:{log,logpt,sq}:A pred pred:nodelta pred+mix pred-chi:L pred-chi:L:sig ugate:P, or all "
-                         "(16 rules); default off")
+                         "(16 rules); v5.2: flat pooled last wflat:W pmix:C sgate:K sgate:all oracle-switch oracle-cand, "
+                         "or v52 (22 rules); default off")
     a = ap.parse_args(argv)
     if a.check_theta:
         check_theta([(a.dx, a.dtheta)], a.seeds, n_seg=a.n_segments)

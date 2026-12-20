@@ -6907,6 +6907,119 @@ and point (the dominant cost). The predictive values of mix use the tempered lik
 come from two fits (see above); its evidence counts the same batches as the update. ugate's draws include the fit's
 tempered theta spread, which dominates D_j^2, so it rarely accepts. Three seeds: trends only.
 
+### v5.2 negative transfer (1-D screen) (2026-12-20): flat weight, adaptive trust weights, soft gate
+
+Purpose. Keep the early gain of recall at revisits without losing at first visits and on non-recurring streams (negative
+transfer), and ask whether an adaptive trust weight beats the best FIXED flat weight. Questions, settings, metrics, the
+choice on the validation seeds and the success conditions were fixed before any run: `docs/notes/v52_spec.md`. Opt-in
+in the 1-D fast theta screen: `calib/recall/borrow_rules.py` (rule arithmetic, shared with the PlantSim screen:
+`RULES_V52`, `is_v52`, `proj_log_value`, `logit_path`, `sgate_weights`), `calib/recall/borrow_v52.py` (new: filters, rules
+and records of a v5.2 run), `calib/recall/quick_theta_screen.py` (`--borrow v52`, `--borrow_full`; hooks only),
+`calib/recall/test_borrow_v52.py` (new), `figs/recall/logs/s02_v52.jobs` (new). The driver, the fuser and the full runner
+are unchanged, and so is every run without a v5.2 rule and without `--borrow_full` (checked against tag recall-v5.1).
+
+**Rules** (notation of "v4.5 borrow rules (screen)": query after batch t = tau + n - 1, D_n(a), s_a = the smoothed law of
+batch a, U = U[0, 3], w_flat = 0.02). A rule with one filter starts it from the prior (1 - W) sum_a w_a s_a + W U:
+
+    rule            history batches a and weights w_a                                        W            borrows
+    flat            none                                                                    1            never (= local)
+    original        the method's retained set and weights q(a)                              0.02         set not empty
+    wflat:W         as original; W = 0, 0.02, 0.1, 0.25, 0.5, 0.51, 0.75, 1                 W            set not empty, W < 1
+    pooled          every candidate, equal weights (= the source all-always)                0.02         always
+    last            batch tau - 1, the last one of the previous segment                     0.02         always
+    sgate:K, :all   the K smallest D_n(a)^2 without the threshold (all: every candidate),   1 - lambda   always
+                    w_a proportional to exp(-beta n D_n(a)^2);  lambda = S / (S + exp(-beta eps^2)),
+                    S = mean over them of exp(-beta D_n(a)^2);  beta = 1, eps = 0.45, so lambda <= 0.5505
+    oracle-cand     ORACLE: argmin_a (1/n) sum_{r<n} (theta*_{tau+r} - theta*_{a+r})^2      0.02         always
+
+wflat:0.02 is original and wflat:1 is flat, number for number. The other rules combine two filters, rec (original's
+prior) and loc (U), with lambda_0 = 0.5 where rec borrows and lambda = 0 (local) where it does not:
+
+    mix:U:A         v4.5: mix:log:0, mix:log:0.1, mix:logpt:0.1
+    pmix:C          theta_{j,s} = the mean of filter j's particles before it assimilates batch s (j = rec, loc),
+                    L_{j,s} = (1/N_s) sum_x (y_x - y_sim(x, theta_{j,s}))^2                      (no discrepancy)
+                    logit lambda_t = logit lambda_0 - C sum_{s=tau..t} alpha_s N_s (L_{rec,s} - L_{loc,s}) / (2 s_s^2)
+                    estimate = (1 - lambda_t) mean_loc + lambda_t mean_rec;   C = 0.25, 1, 4
+    oracle-switch   ORACLE: loc or rec, whichever has the smaller |error| at this n (a tie: loc)
+
+alpha_s (the coverage weight) enters pmix once; alpha_s = 0 leaves lambda unchanged. The log odds are summed and turned
+into lambda only for the estimate, so a lambda that rounds to 1 can come back (the recursion of mix cannot).
+
+**The identity behind the fixed-weight grid (H1).** rec's prior holds w_flat of U already, so with H = sum_a q(a) s_a
+
+    lambda_0 [(1 - w_flat) H + w_flat U] + (1 - lambda_0) U  =  (1 - W) H + W U,    W = 1 - (1 - w_flat) lambda_0.
+
+With one transition kernel and the same (possibly tempered) likelihood factors for both filters, the posterior weight of
+rec after tau..t is lambda_0 Z_rec / (lambda_0 Z_rec + (1 - lambda_0) Z_loc), Z_j = prod_s u_{j,s}, which is the
+recursion of mix:log:0. Under exact filtering mix:log:0 is therefore the fixed weight wflat:0.51 and adapts to nothing
+that wflat:0.51 does not. Particles add resampling error. A fixed share or logpt changes the weights and breaks the
+identity. Checks (test_mix_wflat): on a 401-point grid with tempered factors the largest difference is 7e-16 (share 0.1:
+0.009; logpt: 0.063); with 8192 particles the difference is Monte Carlo error (t statistics over 16 generators: root mean
+square 0.89 over 16 queries, 1.07 expected). On one H stream at 1024 particles (seed 10, neither a validation nor a fresh
+seed) the mean |mix:log:0 - wflat:0.51| is 0.0014 to 0.0016 for n = 1, 2-3, 4-6 and above, and the mean signed difference
+at most 2e-4 in size: differences between rules of this size are particle noise of a single query.
+
+**Horizon.** n = 1..min(segment length, 6): retrieval refreshed at every batch, as before. `--borrow_full` adds n = 7..segment
+length: the retained sets, their weights and sgate's lambda stay those of the query n = m = 6, and the filters of that
+query go on (particles, weights and generator; nothing is drawn again), as do the log values behind lambda of mix and
+pmix. The estimate at n > 6 is thus filter_from of the query-6 prior over tau..t with the generator of query 6.
+
+**Queries.** Every rule is evaluated at the same queries with common random numbers (generator (seed, stream number, t,
+712)); a rule that does not borrow has the exact local estimate. Segments without a candidate, skipped before, are
+recorded with no_hist = true: every rule, pooled, last, sgate and the oracles included, is the local estimate. The filters
+of a query are stored by flat weight, history batches and weights.
+
+**Flags.** `--borrow v52` = `borrow_rules.RULES_V52`, or any of its rules, also together with v4.5 rules (which keep their
+numbers). `--borrow_full` needs `--borrow` and the borrow horizon m. A run with either writes the fields below. Example:
+`conda run -n BRPC python -m calib.recall.quick_theta_screen --seeds 10 --particles 1024 --design H --kappa cov-len:4 --s2
+floor --v44 --borrow v52 --borrow_full --json out.json` (writes out.json; prints the usual tables, then one pooled table
+of the v5.2 rules as a reading aid).
+
+**Output.** JSON stream "borrow", one record per segment and n, with the v4.5 fields and
+
+    per query   no_hist, frozen (n > 6), c_t = hi - lo of the batch's input window (1 = full batch), N_next = points of the
+                next batch of the same segment, fc_se_local, dL, de
+    per rule    hmass, fc_se; pmix also logit (the log odds behind lam)
+
+    fc_se   = sum_x (y_x - y_sim(x, est))^2 over the next batch (a theta-only forecast; fc_se_local: from est_local);
+              null with N_next at the segment end
+    dL, de  = L_rec - L_loc and |theta_rec - theta*_t| - |theta_loc - theta*_t| at batch t, both of the means before the
+              filters assimilate it; null where original does not borrow (evaluation only)
+    hmass   = history mass of the rule's prior: 0 where it does not borrow, else 1 - W (lambda for sgate);
+              lambda_0 (1 - w_flat) = 0.49 for mix and pmix. lam (mix, pmix) is the posterior weight of rec.
+
+no_hist records have null dtrue_all and dtrue_same and no dtrue_bins; frozen ones repeat dtrue_all, dtrue_same, k_grid, k, wtrue and has of
+n = 6 and leave out dtrue_bins and acc_bins. Config v44.v52: version, full, m, wflat, lam0, beta, eps, oracles.
+
+**Choices the specification leaves open.** (i) A rule borrows (`fired`) when its prior holds history, so wflat:1 never
+does, and oracle-switch does only where it takes rec. (ii) hmass of mix and pmix is that of the mixture prior they are
+(0.49, as wflat:0.51), not of rec's prior alone (0.98). (iii) Equal theta* distances in oracle-cand (windows of one regime
+at the same phase are equal exactly) go to the smaller response distance, as in the source oracle-1. (iv)
+`--borrow_full` with a borrow horizon below m is refused: the freeze point is n = m.
+
+**Reading notes.** pmix compares two point predictions: at n = 1 loc's is y_sim at the mean of U (theta = 1.5), not the
+spread of U, so the first step rewards rec for being nearer to the data than theta = 1.5. At n <= 6 rec is chosen with the
+batches tau..t and lambda then replays the same batches (as in v4.5, review note ii); only the factors after n = 6 score a
+retained set on batches that did not choose it. sgate always borrows, so its firing rate says nothing: use hmass.
+
+**Launcher.** Ten jobs: H, P (recurring), H_nr10, P_nr10, H_nr18w, P_nr18w (non-recurring), H_stairs80, P_stairs80
+(increasing drift) at cov-len:4 / floor with the options of the v4.4 jobs, and H, P at `--kappa 0` (`__k0_floor`: no
+coverage weighting; flat is then the paper's Original BRPC). Validation seeds 1020-1022, fresh seeds 1030-1032 after the
+choice is frozen; on the Mac with `tools/mac/bin` first on PATH, or through `tools/mac/job.sh`:
+`V44_JOBS=figs/recall/logs/s02_v52.jobs V44_OUT=figs/recall/s02/v5.2/borrow V44_LOG=figs/recall/logs/s02_v52.log V44_SEEDS="1020 1021 1022" V44_P=4 bash figs/recall/logs/s02_v44_run.sh borrow`
+(writes `<condition>__<variant>__s<seed>.json` and `.txt`; finished JSONs are skipped).
+
+**Checks.** `python -m calib.recall.test_borrow_v52 [test ...]`: six command lines without v5.2 options give the JSON (key
+order included) and the text of the code at recall-v5.1 (once also by hand at production size: H, 30 segments, 1024
+particles, 15 v4.5 rules, the raw JSON equal up to its run times); in a v5.2 run the v4.5 rules keep their v4.5 entries; every
+rule's prior, filter (n <= 6 and after), lambda, log odds, hmass, fc_se, dL and de recomputed from the definitions at every
+query of a stream; pooled = all-always, oracle-cand = oracle-1; truth scrambled: only the oracles change; the identity
+above; no_hist records; alpha = 0; refusals; the jobs file.
+
+**Cost.** One process of two on an M1 Pro (other jobs running), 1024 particles: 25-28 s per H or P stream of 80 segments
+(1134 batches; the same stream without `--borrow`: 13 s), 2 s for nr10, 4 s for nr18w; JSON 15 MB per 80-segment job
+(two phases). The ten jobs of one seed: 3.2 minutes with two workers, about 100 MB.
+
 ### v4.4 dim screen (2026-12-17): dimension of theta and x, and real data (PlantSim)
 
 Purpose.  The fast theta screen of v4.1-v4.3 (calib/recall/quick_theta_screen.py) is one-dimensional.  The v4.4 dim
@@ -7481,3 +7594,115 @@ Commands:
     python -m calib.recall.test_dim_borrow                     # checks (default unchanged, glue, pred brute force, ...)
     bash figs/recall/logs/s02_v45_real_run.sh
     python -m calib.recall.dim_borrow_summarize --dir figs/recall/s02/v4.5/real --seeds 1020 1021 1022 --out figs/recall/s02/v4.5/real/summary.md
+
+#### v5.2 negative transfer (PlantSim)
+
+The PlantSim part of the v5.2 question (2026-12-20): can the early gain at revisits be kept without a loss at first visits
+and on the non-recurring stream. Questions, metrics, the choice on the validation seeds and the success conditions were
+fixed before any run: `docs/notes/v52_spec.md`. The 22 rules, pmix's formulas, the identity mix:log:0 = wflat:0.51 and the
+meaning of every field are those of section "v5.2 negative transfer (1-D screen)"; only what differs here is listed.
+Code: `calib/recall/dim_borrow.py` (rules, records), a hook in `calib/recall/dim_screen.py` (queries without history),
+`calib/recall/test_dim_borrow_v52.py` (new), `figs/recall/logs/s02_v52_real_run.sh` (new). Opt-in: a run without a v5.2
+rule writes what the code at tag recall-v5.1 wrote.
+
+**Rules on this screen.** U is the uniform law on the theta box, theta a vector (dtheta >= 1; 1 on PlantSim). pmix takes
+the mean vector of each filter's particles before batch s; oracle-switch compares the mean absolute error over the
+coordinates; oracle-cand sums the squared differences over them. theta* is constant within a regime, so several windows of
+the current regime tie exactly: at every revisit query of the 4-row replay, where the smaller D_n then decides, and at
+none with 20 rows (one window per regime). Horizon n <= m = 6 (no `--borrow_full`).
+
+**Command.** `--borrow v52`, or single rules, also beside v4.5 rules. Example (writes out.json; prints the usual lines,
+then MAE, share fired, history mass and lambda per rule, revisits / first visits):
+`.venv/Scripts/python -m calib.recall.dim_screen --real plant1-replay --real_batch 4 --seeds 900 --s2 floor --particles 1024 --M_query 1024 --mc_scale auto --horizon 6 --borrow v52 --json out.json`
+
+**Record.** `rec["borrow"]` keeps its v4.5 keys, with version "v5.2 borrow", and gains the fields marked +. V = variant
+("floor|none"), R = rule. Every list has one entry per query, in the order of `rec["queries"]` (visit, n, t, tau, seg,
+n_cand, ...); NaN is written as null; errors in minutes.
+
+      res[V][R]          fired, est (a list of dtheta numbers), mae, rmse, k, wtrue, lam, ess_end
+    +                    hmass, fc_se;  pmix:C also logit
+    + N_next             points of the next batch of the same segment (null at its end, as fc_se)
+    + pmix_diag[V]       dL, de (null where original does not borrow), c_t
+    + no_hist            queries: visit, n, t, tau, seg, N_next;  res[V]: est, mae, rmse, fc_se, alias_of
+
+lam is null for every rule but mix and pmix, and 0 where those do not borrow. no_hist holds the queries of the segments that
+start before any candidate exists (on these streams the first one, 6 queries). They are kept apart, so `rec["queries"]` and
+the sources' numbers stay as they were; every rule is the local estimate there (fired false, lam 0, hmass 0), so the MAE
+over all segments averages both lists. fc_se is in the response's own units: the scale c of the mean curves is not applied.
+
+**Reading notes** (development seed 900, one seed, 1024 particles; not a study result).
+1. pmix is nearly `original` on PlantSim. At n = 1 loc's point prediction is y_sim at the centre of the box, so the first
+   batch alone moves the log odds of pmix:1 by a median of +38 to +358; after it both filters have seen the same data, and
+   all later batches together move them by a median below 0.1 (at most 1.5). Its lambda is above 0.99 at 79-100% of the
+   queries where history is used (exactly 1.0 in floating point at 117 of 185: read logit). Where the retained set is
+   mostly of another regime (wtrue < 0.5) it falls below 0.5 at 3 of 70 queries, so it rarely undoes a wrong recall.
+   Without the first batch lambda would stay near 0.5 (5-95%: 0.32-0.64), i.e. near wflat:0.51.
+2. Particle noise. mix:log:0 and wflat:0.51 are one law; their errors differ by 0.004-0.012 min on average and by more than
+   0.02 min at up to 17% of the queries with history. NTR at d = 0 and 0.02 min therefore counts some noise.
+3. plant1 is fixed data: its seeds differ in the particles only.
+
+**Launcher.** plant1-replay and plant1 at 4 and 20 rows per batch; BRPC_V52_SEEDS (default "1020 1021 1022"),
+BRPC_V52_WORKERS (default 5):
+
+    bash tools/mac/job.sh start v52real -- bash figs/recall/logs/s02_v52_real_run.sh
+    # fresh seeds, only after the choice on the validation seeds is frozen:
+    BRPC_V52_SEEDS="1030 1031 1032" bash tools/mac/job.sh start v52real_fresh -- bash figs/recall/logs/s02_v52_real_run.sh
+
+Output `figs/recall/s02/v5.2/real/<stream>_b<rows>_s<seed>.json` and `.txt`, log `figs/recall/logs/s02_v52_real_run.log`
+(DONE rc=, MISSING, ALLDONE). Finished JSONs are skipped. jobs.txt keeps the lines of earlier seeds, so the completeness
+check works for both seed sets. Exit code 1 if a JSON is missing. dim_borrow_summarize (v4.5) expects the version "v4.5
+borrow" and marks these records as failed.
+
+**Cost** (seed 900, one process, other jobs running; total / borrow rules): plant1-replay 20-26 / 13-18 s, plant1 6-8 /
+2-3 s, plant1-replay [B20] 18-21 / 13-14 s, plant1 [B20] 14-16 / 9-10 s; 1.1-1.3 minutes and 0.9 MB per seed.
+
+**Checks.** `python -m calib.recall.test_dim_borrow_v52 [test ...]` (47 checks, 32 s): three command lines without v5.2 rules
+give the JSON (key order included) and text of the code at recall-v5.1; sources and query list unchanged; wflat:0.02 =
+original, wflat:1 = flat, pooled = all-always; mix:log:0 -> wflat:0.51 as the particles grow; every prior rebuilt from the
+distances by loops, at n = 1 also against the exact posterior mean; pmix, its log odds, dL and de by loops over the particle
+sets, for theta in 1-D and 2-D, with partial and with gated batches; truth scrambled: only the oracles change; no_hist;
+fc_se; the command line. Twenty deliberate errors in scratch copies of the code each made a check fail.
+
+### v5.2 summary (2026-12-20)
+
+The metrics, inference, score, choice and success conditions of `docs/notes/v52_spec.md` over both families of v5.2 runs
+(sections "v5.2 negative transfer (1-D screen)" and "v5.2 negative transfer (PlantSim)"). Code: `calib/recall/summarize_v52.py`
+(every definition in its module text), `calib/recall/test_summarize_v52.py`. It reads JSONs and changes nothing else.
+
+**Commands.** First the choice on the validation seeds, then the fresh seeds (commit the code before the choice: frozen.json
+stores the commit and lists uncommitted files, with a warning):
+
+    .venv/Scripts/python -m calib.recall.summarize_v52 --dir1 figs/recall/s02/v5.2/borrow --dirp figs/recall/s02/v5.2/real \
+        --seeds 1020 1021 1022 --out figs/recall/s02/v5.2/choice --choose
+    .venv/Scripts/python -m calib.recall.summarize_v52 --dir1 figs/recall/s02/v5.2/borrow --dirp figs/recall/s02/v5.2/real \
+        --seeds 1030 1031 1032 --out figs/recall/s02/v5.2/fresh --frozen figs/recall/s02/v5.2/choice/frozen.json
+
+Without `--choose` and `--frozen`: an inspection; one of the two folders is enough (its score is then that of one family and is
+marked so). Files of other seeds in the folders are ignored.
+
+**Output.** `tables.md`: the conditions for the frozen challenger (only with `--frozen`), the score ranking, (a), (b), (c) for every
+other non-oracle rule (post hoc, not a claim), per setting the levels, the paired differences to flat, original and W, Original
+BRPC (flat at kappa 0) next to flat, mix:log:0 against wflat:0.51, the loss tracking of pmix, MAE by n. `summary.csv`: every rule,
+metric, window (early, all n, each n), split and per-seed value. `frozen.json`: W, challenger, scores of all rules, seeds, commit.
+
+**Numbers.** Per seed first (both phases pooled), then over the seeds. MAE(rule) / MAE(flat) is a ratio of seed-pooled means
+(numerator and denominator averaged over the seeds before the division), in the score and in (a). Score = half the mean ratio of
+the 8 1-D settings + half that of the 4 PlantSim settings. plant1 gets no interval and no p.
+
+**Stops.** A setting x seed without its JSON (10 1-D jobs, 4 PlantSim streams); a stream twice, also under another seed; a file
+that is not what its name says; files that differ in rules, particles, horizon, phases or tuned settings; records in which a rule
+that does not fire is not the local estimate. `--choose` does not overwrite a frozen.json. `--frozen` refuses seeds of the
+choice, other run settings than the choice's and the choice's folder as `--out`. The seeds 1030-1032 are refused without
+`--frozen`.
+
+**Choices the specification leaves open.** (i) First-visit MAE of (a) on history-eligible queries: the first segment of a stream
+has no history, every rule equals flat there, and including it would only pull the ratio to 1. (ii) NTR, mean max(Delta, 0), false
+recall, first-visit firing, hmass and lam are shown for n <= 3; for all n they are in summary.csv. (iii) hmass averages over all
+queries (0 where not fired), lam over the queries where rec fires. (iv) The kappa 0 jobs are in neither the score nor (a), (b).
+(v) Ties between values of W go to the smaller W.
+
+**Checks.** `python -m calib.recall.test_summarize_v52 [test ...]` (10 s): the metrics of a six-query seed, sign-flip p, t interval,
+score, conditions at their limits and diagnostics by hand; choice and frozen evaluation on synthetic folders of all 14 jobs (one
+fails (a) in one named setting, one succeeds); 31 refusals; tiny runs of both screens read and compared with a loop over the raw
+JSON. Run by hand on full-size development runs (1-D and PlantSim, choice on seed 10, frozen evaluation on seed 11): 3 s per
+seed. These two seeds were only used to check the program.

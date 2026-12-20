@@ -68,6 +68,41 @@ strict, accum-pool, pred, pred-chi, ugate; before the cap of 32), the accepted c
 Shared formulas: calib/recall/borrow_rules.py (rule parsing, lambda path with fixed share, predictive values, mixture
 estimate, pred log densities / scores / selection, ugate acceptance, Spearman) -- the module of the 1-D screen; here
 only what depends on the dim screen (filters, smoothed laws, mean-curve GP, draws) and accum-pool:K.
+
+v5.2 "negative transfer" (--borrow v52 = borrow_rules.RULES_V52; specification docs/notes/v52_spec.md, formulas in
+borrow_rules, workdoc "v5.2 negative transfer (PlantSim)").  Opt-in: a run without one of its kinds (is_v52) writes the
+v4.5 record unchanged.  rec, loc as above; theta is a vector (dtheta >= 1):
+  flat           loc; never fires.
+  pooled         every candidate, equal weights, flat weight w_flat (= the source all-always, in its candidate order).
+  last           the smoothed law of batch tau - 1 (the last batch of the previous segment), flat weight w_flat.
+  wflat:W        the existing selection with flat weight W in the prior (no match: loc); W = w_flat is original, W = 1
+                 is flat (no history in the prior: never fires).
+  pmix:C         rec and loc weighted by their projected errors: before filter j assimilates batch s, theta_j = the mean
+                 vector of its particles (equal weights: the prior draw at tau, the resampled and moved set after it),
+                     L_j = (1 / N_s) sum_x (y_x - y_sim(x, theta_j))^2,   log u_j = -C alpha_s N_s L_j / (2 s_s^2)
+                 (0 for both where alpha_s = 0); the log odds of lambda accumulate from lambda_0 = 0.5, no share;
+                 estimate (1 - lambda) loc + lambda rec; lambda = 0 where rec does not fire.
+  sgate:K, all   the K candidates of smallest D_n^2 (all: every one), no threshold: S = mean exp(-beta D^2), lambda =
+                 S / (S + exp(-beta eps^2)), prior lambda sum_a omega_a s_a + (1 - lambda) U(box), omega proportional to
+                 exp(-beta n D^2); always fires.
+  oracle-switch  ORACLE: loc or original, whichever has the smaller mean absolute error over the coordinates (a tie: loc).
+  oracle-cand    ORACLE: the candidate with the smallest mean_{r<n} |theta*_{tau+r} - theta*_{a+r}|^2 (summed over the
+                 coordinates; ties, the rule among windows of one regime: the response rank), flat weight w_flat.
+The oracles are evaluated after every other rule of the query and are the only rules that read the truth.  Extra fields of
+such a record (version "v5.2 borrow"; the meanings of the 1-D screen, calib/recall/borrow_v52.py):
+  per rule and query   hmass, the history mass of the prior used: 0 not fired, else 1 - its flat weight, i.e. lambda for
+                 sgate and lambda_0 (1 - w_flat) = 0.49 for mix / pmix (the mass of the mixture prior they are, as
+                 wflat:0.51; lam, their posterior weight, is another quantity).
+                 fc_se = sum_x (y_x - y_sim(x, est))^2 over the next batch of the same segment, in the response's own units
+                 (the scale c of the mean curves is not applied; theta only, no discrepancy).
+                 pmix also logit, the log odds of lam (lam itself rounds to 1 on PlantSim).
+  per query      N_next, that batch's number of points (nan, like fc_se, after the segment's last batch).
+  pmix_diag      per variant and query (evaluation; nan where rec does not fire): dL = L_rec - L_loc at batch t, de = the
+                 mean absolute error of theta_rec minus that of theta_loc (the same estimates, before batch t; in the units
+                 of mae), and c_t, the batch's window coverage.
+  no_hist        the queries n = 1..horizon of the segments that start before any candidate exists (the screen skips them),
+                 only the local estimate: every rule is local there (not fired, lam 0, hmass 0), pooled, last, sgate and
+                 the oracles included.
 """
 from __future__ import annotations
 
@@ -83,11 +118,13 @@ from . import borrow_rules as BR
 from . import dim_screen as D
 
 BORROW_VERSION = "v4.5 borrow"
+BORROW_VERSION_52 = "v5.2 borrow"        # a run with a v5.2 rule: the extra record fields of the module text
 ALL_RULES = BR.RULES_V45[:4] + ("accum-pool:3",) + BR.RULES_V45[4:]     # the shared module's 15 rules + accum-pool:3
 DTRUE_BINS = (0.45, 0.7, 1.0, 1.5)   # true-curve distance bins of the acceptance counts (the 1-D screen's; evaluation)
 ACC_KINDS = ("original", "strict", "accum-pool", "pred", "pred-chi", "ugate")   # rules with an acceptance set
 CHI_KEYS = ("S0", "S_min", "n_below", "n_acc", "thr_pt", "z2_top", "z2_min", "s2_is_sig")
 T_UGATE = 715            # tag of a batch's generator of the posterior mean-curve draws (ugate)
+TIE = 1e-12              # oracle-cand: squared distances of theta this close are a tie (rounding must not decide it)
 UTILS = BR.MIX_UTILS     # ("log", "logpt", "sq"): index of a filter step's predictive values
 
 
@@ -101,10 +138,12 @@ def parse_rule(s: str) -> dict:
 
 
 def expand(rules: Sequence[str]) -> List[str]:
-    """Rule labels of a run: "all" = ALL_RULES; "original" first (the reference), each rule once."""
+    """Rule labels of a run: "all" = ALL_RULES, "v52" = borrow_rules.RULES_V52; "original" first (the reference), each
+    rule once."""
     out = ["original"]
     for r in rules:
-        for x in (ALL_RULES if r == "all" else [y for y in str(r).split(",") if y.strip()]):
+        for x in (ALL_RULES if r == "all" else [z for y in str(r).split(",") if y.strip()
+                                                for z in (BR.RULES_V52 if y.strip() == "v52" else (y,))]):
             lab = parse_rule(x)["label"]
             if lab not in out:
                 out.append(lab)
@@ -121,7 +160,9 @@ def lam_of(sp: dict):
 
 
 def has_lambda(rule: str) -> bool:
-    return lam_of(parse_rule(rule)) is not None
+    """Rules whose record carries lam, the posterior weight of rec: those of lam_of and pmix."""
+    sp = parse_rule(rule)
+    return sp["kind"] == "pmix" or lam_of(sp) is not None
 
 
 def lam_after(rec_steps, loc_steps, util: str, share: float) -> float:
@@ -130,6 +171,13 @@ def lam_after(rec_steps, loc_steps, util: str, share: float) -> float:
     j = UTILS.index(util)
     return float(BR.lambda_path([s[j] for s in rec_steps], [s[j] for s in loc_steps], lam0=BR.LAM0,
                                 share=float(share))[-1])
+
+
+def pmix_lam(rec_proj, loc_proj, C: float) -> tuple:
+    """pmix: (lambda, its log odds) after the last batch from the two filters' (L, N, s2, alpha) per batch."""
+    lu = (BR.proj_log_value(*np.asarray(p, float).T, C) for p in (rec_proj, loc_proj))
+    lam, lo = BR.logit_path(*lu, BR.LAM0)
+    return float(lam[-1]), float(lo[-1])
 
 
 # ------------------------------------------------------------------------------------------------ mean-curve GP
@@ -160,7 +208,7 @@ def gp_fit(mc, x, y) -> dict:
 
 # ------------------------------------------------------------------------------------------------ evaluator
 class Borrow:
-    """Evaluates the borrow rules inside dim_screen.screen_stream (hooks setup, query, result)."""
+    """Evaluates the borrow rules inside dim_screen.screen_stream (hooks setup, query, no_history, result)."""
 
     def __init__(self, rules: Sequence[str], n_draws: int = BR.UGATE_DRAWS):
         self.rules = expand(rules)
@@ -178,6 +226,9 @@ class Borrow:
         self.pred_modes = tuple(m for m in ("delta", "nodelta", "sig") if m in modes)
         self.ugate_levels = [sp["level"] for sp in sps if sp["kind"] == "ugate"]
         self.acc_rules = [r for r in self.rules if self.spec[r]["kind"] in ACC_KINDS]
+        self.v52 = any(BR.is_v52(sp) for sp in sps)            # the extra record fields and the no_hist queries
+        self.pmix = any(sp["kind"] == "pmix" for sp in sps)    # the filters keep their projected errors
+        self.order = sorted(self.rules, key=lambda r: bool(self.spec[r].get("oracle")))    # the oracles last
         self.trace = False           # tests: keep the particle sets of every filter step (run(...)["trace"])
 
     # ---- once per stream
@@ -186,8 +237,9 @@ class Borrow:
         self.prob = st.fam
         self.seed, self.sid, self.Mq = int(seed), int(sid), int(Mq)
         self.names = list(fusers)
-        keys = ("fired", "est", "mae", "rmse", "k", "wtrue", "lam", "ess_end")
-        self.res = {nm: {r: {k: [] for k in keys} for r in self.rules} for nm in self.names}
+        keys = ("fired", "est", "mae", "rmse", "k", "wtrue", "lam", "ess_end") + (("hmass", "fc_se") if self.v52 else ())
+        self.res = {nm: {r: {k: [] for k in keys + (("logit",) if self.spec[r]["kind"] == "pmix" else ())}
+                         for r in self.rules} for nm in self.names}
         self.pdiag = {nm: {k: [] for k in PDIAG_KEYS} for nm in self.names}
         self.udiag = {nm: {k: [] for k in ("n_acc", "pr_max", "infl_med")} for nm in self.names}
         self.cdiag = {nm: {lab: {k: [] for k in CHI_KEYS} for lab, _, _ in self.chi_rules} for nm in self.names}
@@ -197,6 +249,14 @@ class Borrow:
         # evaluation only (never read by a rule): the simulator at every batch's true theta on the search's points
         th_star = np.array([np.asarray(b["th"], float).reshape(-1) for b in st.batches])
         self._F = mc.c * self.prob.ysim(mc.P, th_star)                       # [T, |P|]
+        self._th = th_star                                                    # read by the oracles and the errors only
+        self._reg = np.array([int(b["reg"]) for b in st.batches])             # evaluation only (wtrue of "last")
+        self._end = {int(sg["tau"]): int(sg["tau"] + sg["len"] - 1) for sg in st.segments}
+        self.n_next: List[float] = []
+        self.t_query: List[int] = []
+        self.mdiag = {nm: {k: [] for k in ("dL", "de")} for nm in self.names}
+        self.nohist = dict(queries={k: [] for k in ("visit", "n", "t", "tau", "seg", "N_next")},
+                           res={nm: {k: [] for k in ("est", "mae", "rmse", "fc_se")} for nm in self.names})
         self._gp: Dict[int, dict] = {}
         self._G: Dict[int, np.ndarray] = {}
         self._ysTH: Dict[int, np.ndarray] = {}
@@ -285,16 +345,28 @@ class Borrow:
         e = float(((y - yhat) ** 2).mean())
         return lu, float(BR.per_point(lu, len(y))), float(BR.sq_log_value(e, s2))
 
-    def run(self, cache: dict, pf, a, w, flat_only: bool, tau: int, t: int) -> dict:
-        """The screen's query filter (dim_screen.ThetaPF.prior_sample + filter_from, the same generators and draws) with
-        the predictive values per batch; cached per prior (equal priors give equal numbers)."""
+    def _proj(self, pf, s: int, th: np.ndarray) -> tuple:
+        """pmix, batch s before the filter (particles th, equal weights) assimilates it: the projected estimate theta_j =
+        mean of th, and (L_j, N_s, s_s^2, alpha_s), L_j = the mean squared error of y_sim(x, theta_j); a batch without
+        data in the fuser (alpha_s = 0) has s_s^2 = nan."""
+        b, d = self.st.batches[s], pf.data[s]
+        m = th.mean(0)
+        y = np.asarray(b["y"], float)
+        L = float(((y - self.prob.ysim(b["x"], m[None, :])[0]) ** 2).mean())
+        return m, (L, len(y)) + ((float("nan"), 0.0) if d is None else (float(d[2]), float(d[3])))
+
+    def run(self, cache: dict, pf, a, w, flat_only: bool, tau: int, t: int, wf=None) -> dict:
+        """The screen's query filter (dim_screen.ThetaPF.prior_sample + filter_from, the same generators and draws) from
+        the prior (1 - wf) sum_j w_j s_{a_j} + wf U(box) (wf None: the method's w_flat) with the predictive values per
+        batch; cached per prior, i.e. flat weight, history batches and weights (equal priors give equal numbers)."""
         fo = bool(flat_only or len(a) == 0)
-        key = (fo,) if fo else (tuple(int(v) for v in a), tuple(float(v) for v in w))
+        wf = float(self.S["wflat"] if wf is None else wf)
+        key = (fo,) if fo else (wf, tuple(int(v) for v in a), tuple(float(v) for v in w))
         if key in cache:
             return cache[key]
         rng = np.random.default_rng([self.seed, self.sid, int(t), D.T_FILTER])
         rng_flat = np.random.default_rng([self.seed, self.sid, int(t), D.T_FLAT])
-        th, keys = pf.prior_sample(a, w, self.S["wflat"], fo, self.Mq, rng, rng_flat=rng_flat, return_keys=True)
+        th, keys = pf.prior_sample(a, w, wf, fo, self.Mq, rng, rng_flat=rng_flat, return_keys=True)
         _, first, inv = np.unique(keys, return_index=True, return_inverse=True)
         inv = inv.reshape(-1)
         ll_d, ys_d = self._ll(pf, tau, th[first])            # once per distinct particle, as filter_from
@@ -302,6 +374,7 @@ class Borrow:
         cnt = np.bincount(inv, minlength=len(first)).astype(float)
         steps = [self._step(pf, tau, ll_d, ys_d, w=cnt / cnt.sum())]
         trace = [th] if self.trace else None
+        proj = [self._proj(pf, tau, th)] if self.pmix else None
         wt = D.norm_w(ll)
         for s in range(tau + 1, t + 1):
             th = pf.move(th[D.systematic(wt, len(th), rng.random())], rng)
@@ -309,10 +382,14 @@ class Borrow:
             steps.append(self._step(pf, s, ll, ys))
             if trace is not None:
                 trace.append(th)
+            if proj is not None:
+                proj.append(self._proj(pf, s, th))
             wt = D.norm_w(ll)
         out = dict(est=wt @ th, steps=steps, ess_end=D.ess(wt) / len(th))
         if trace is not None:
             out["trace"] = trace
+        if proj is not None:
+            out["pre"], out["proj"] = [p[0] for p in proj], [p[1] for p in proj]
         cache[key] = out
         return out
 
@@ -420,9 +497,11 @@ class Borrow:
     def query(self, fusers: dict, ents: np.ndarray, n: int, tau: int, t: int, D2: np.ndarray, g, same: np.ndarray,
               th_star_t: np.ndarray) -> None:
         """Every rule at the query after batch t (D2, g: the screen's distances and existing selection).  same and
-        th_star_t (truth) are used only by _record and _truth, after the decisions."""
+        th_star_t (truth) are used only by _record, _pmix_diag and _truth, after the decisions, and by the v5.2 oracles,
+        which come after every other rule (self.order)."""
         t0 = time.perf_counter()
         S = self.S
+        nb = self._next(tau, t) if self.v52 else None
         if self._cys_tau != tau:
             self._cys = {}
             self._cys_tau = tau
@@ -445,10 +524,12 @@ class Borrow:
                 for kk, vv in ud.items():
                     self.udiag[name][kk].append(vv)
             am_f = {}
-            for rl in self.rules:
+            for rl in self.order:
                 sp = self.spec[rl]
                 k = sp["kind"]
                 am = None                # accepted candidates before the cap (evaluation counts only)
+                wf, hm = None, 1.0 - S["wflat"]      # flat weight of the prior (None: the method's), its history mass
+                laws, sm = ents, same    # the batches a selection's positions refer to, their true-regime flags (evaluation)
                 if k == "original":
                     sel, am = g, D2 <= S["eps"] ** 2
                 elif k == "strict":
@@ -461,8 +542,33 @@ class Borrow:
                         cur = self.pooled(tau, n)
                         D2p = np.array([((self.pooled(int(a), n) - cur) ** 2).mean() for a in ents])
                         sel, am = D.rule(D2p, n, S)[0], D2p <= S["eps"] ** 2
-                elif k == "mix":
+                elif k in ("mix", "pmix"):
                     sel = g
+                elif k == "flat":
+                    sel = None
+                elif k == "pooled":          # in the order of the source all-always: the same systematic draw
+                    o = np.argsort(D.rule(D2, n, S)[1], kind="stable")
+                    sel = dict(pos=o, w=np.full(len(o), 1.0 / len(o)), k=len(o))
+                elif k == "last":
+                    laws = np.array([tau - 1])
+                    sm = self._reg[laws] == self._reg[t]
+                    sel = dict(pos=np.zeros(1, int), w=np.ones(1), k=1) if tau - 1 in pf.smo else None
+                elif k == "wflat":
+                    sel, wf, hm = g if sp["W"] < 1.0 else None, sp["W"], 1.0 - sp["W"]
+                elif k == "sgate":
+                    pos, om, hm = BR.sgate_weights(D2, n, sp["K"], S["beta"], S["eps"])
+                    sel, wf = dict(pos=pos, w=om, k=len(pos)), 1.0 - hm
+                elif k == "oracle-switch":   # truth
+                    sel = None
+                    if g:
+                        e_o = self.run(cache, pf, ents[g["pos"]], g["w"], False, tau, t)["est"]
+                        if self._abs_err(e_o, th_star_t).mean() < self._abs_err(loc["est"], th_star_t).mean():
+                            sel = g
+                elif k == "oracle-cand":     # truth
+                    r_ = np.arange(n)
+                    d2 = ((self._th[ents[:, None] + r_] - self._th[tau + r_][None]) ** 2).sum(2).mean(1)
+                    i = np.flatnonzero(d2 <= d2.min() + TIE)              # ties: the response rank
+                    sel = dict(pos=i[[np.argmin(D.rule(D2, n, S)[1][i])]], w=np.ones(1), k=1)
                 elif k == "pred":
                     P = prs["delta" if sp["delta"] else "nodelta"]
                     sel, am = P["sel"], P["S"] < P["S0"]
@@ -475,19 +581,78 @@ class Borrow:
                     raise ValueError(k)
                 am_f[rl] = am
                 lm = lam_of(sp)
-                lam = float("nan") if lm is None else 0.0
+                mixed = lm is not None or k == "pmix"
+                lam, lo = 0.0 if mixed else float("nan"), float("nan")      # lo: pmix's log odds of lam
                 if not sel:
                     est, ess_end = loc["est"], loc["ess_end"]
                 else:
-                    rec = self.run(cache, pf, ents[sel["pos"]], sel["w"], False, tau, t)
+                    rec = self.run(cache, pf, laws[sel["pos"]], sel["w"], False, tau, t, **({} if wf is None else dict(wf=wf)))
                     est, ess_end = rec["est"], rec["ess_end"]
-                    if lm is not None:
+                    if k == "pmix":
+                        lam, lo = pmix_lam(rec["proj"], loc["proj"], sp["C"])
+                    elif mixed:
                         lam = lam_after(rec["steps"], loc["steps"], *lm)
+                    if mixed:
                         est = BR.mix_estimate(loc["est"], rec["est"], lam)
-                self._record(name, rl, sel, est, lam, ess_end, same, th_star_t)
+                self._record(name, rl, sel, est, lam, ess_end, sm, th_star_t)
+                if self.v52:
+                    R = self.res[name][rl]
+                    R["hmass"].append(float(hm) * (BR.LAM0 if mixed else 1.0) if sel else 0.0)
+                    R["fc_se"].append(self.forecast_se(est, nb))
+                    if k == "pmix":
+                        R["logit"].append(lo)
+            if self.pmix:
+                self._pmix_diag(name, self.run(cache, pf, ents[g["pos"]], g["w"], False, tau, t) if g else None, loc,
+                                th_star_t)
             ams[name] = am_f
         self._truth(ents, n, tau, ams)
+        if self.v52:
+            self.n_next.append(float("nan") if nb is None else len(nb["y"]))
+            self.t_query.append(int(t))
         self.seconds += time.perf_counter() - t0
+
+    def no_history(self, fusers: dict, tau: int, n_max: int, visit: str) -> None:
+        """v5.2: the queries n = 1..n_max of a segment that starts before any candidate exists (the screen has no query
+        there): the local estimate, which is every rule's; kept apart from the queries of the record (no_hist)."""
+        t0 = time.perf_counter()
+        Q, th = self.nohist["queries"], self._th
+        for n in range(1, int(n_max) + 1):
+            t = tau + n - 1
+            nb = self._next(tau, t)
+            for kk, vv in (("visit", visit), ("n", n), ("t", int(t)), ("tau", int(tau)), ("seg", D.seg_index(self.st, tau)),
+                           ("N_next", float("nan") if nb is None else len(nb["y"]))):
+                Q[kk].append(vv)
+            for name, (pf, _al) in fusers.items():
+                est = self.run({}, pf, [], [], True, tau, t)["est"]
+                err = self._abs_err(est, th[t])
+                R = self.nohist["res"][name]
+                R["est"].append([float(v) for v in est])
+                R["mae"].append(float(err.mean()))
+                R["rmse"].append(float(math.sqrt((err ** 2).mean())))
+                R["fc_se"].append(self.forecast_se(est, nb))
+        self.seconds += time.perf_counter() - t0
+
+    def _next(self, tau: int, t: int):
+        """Batch t + 1 of the segment that starts at tau, None after its last batch."""
+        return self.st.batches[t + 1] if t < self._end[int(tau)] else None
+
+    def forecast_se(self, est, b) -> float:
+        """fc_se: sum_x (y_x - y_sim(x, est))^2 over batch b in the response's own units (nan without a batch)."""
+        if b is None:
+            return float("nan")
+        ys = self.prob.ysim(b["x"], np.asarray(est, float).reshape(1, -1))[0]
+        return float(((np.asarray(b["y"], float) - ys) ** 2).sum())
+
+    def _abs_err(self, est, th) -> np.ndarray:
+        """|est - theta*| per coordinate in the problem's error units (truth: evaluation and the oracles)."""
+        return np.abs(np.asarray(est, float) - th) * self.prob.err_scale
+
+    def _pmix_diag(self, name: str, rec, loc: dict, th_star_t) -> None:
+        """dL and de of the two filters' projected estimates before batch t (module text; evaluation only)."""
+        dg = self.mdiag[name]
+        dg["dL"].append(float("nan") if rec is None else float(rec["proj"][-1][0] - loc["proj"][-1][0]))
+        dg["de"].append(float("nan") if rec is None else float(self._abs_err(rec["pre"][-1], th_star_t).mean()
+                                                               - self._abs_err(loc["pre"][-1], th_star_t).mean()))
 
     def _truth(self, ents: np.ndarray, n: int, tau: int, ams: dict) -> None:
         """Evaluation only, after every decision of the query: true-curve distances of the candidate windows (module
@@ -536,7 +701,7 @@ class Borrow:
     def _record(self, name: str, rl: str, sel, est, lam: float, ess_end: float, same, th_star_t) -> None:
         """Errors and match diagnostics (evaluation only: the truth enters here)."""
         R = self.res[name][rl]
-        err = np.abs(np.asarray(est, float) - th_star_t) * self.prob.err_scale
+        err = self._abs_err(est, th_star_t)
         R["fired"].append(bool(sel))
         R["est"].append([float(v) for v in np.asarray(est, float).reshape(-1)])
         R["mae"].append(float(err.mean()))
@@ -556,10 +721,18 @@ class Borrow:
             ud[v["name"]] = self.udiag[src]
             cd[v["name"]] = self.cdiag[src]
             ab[v["name"]] = self.accb[src]
-        return dict(version=BORROW_VERSION, rules=list(self.rules), n_draws=self.n_draws, pred_beta=BR.PRED_BETA,
-                    pred_max=BR.PRED_MAX, lam0=BR.LAM0, share_target=BR.SHARE_TARGET, sigma_fit2=self.sig2,
-                    borrow_dtrue_bins=list(DTRUE_BINS), dsim=float(self.S["eps"]), truth=self.truth, res=res,
-                    pred_diag=pd, ugate_diag=ud, chi_diag=cd, acc_bins=ab, seconds=self.seconds)
+        out = dict(version=BORROW_VERSION, rules=list(self.rules), n_draws=self.n_draws, pred_beta=BR.PRED_BETA,
+                   pred_max=BR.PRED_MAX, lam0=BR.LAM0, share_target=BR.SHARE_TARGET, sigma_fit2=self.sig2,
+                   borrow_dtrue_bins=list(DTRUE_BINS), dsim=float(self.S["eps"]), truth=self.truth, res=res,
+                   pred_diag=pd, ugate_diag=ud, chi_diag=cd, acc_bins=ab, seconds=self.seconds)
+        if self.v52:
+            nh = {v["name"]: dict(self.nohist["res"][alias[v["name"]]], alias_of=res[v["name"]]["alias_of"]) for v in variants}
+            out.update(version=BORROW_VERSION_52, N_next=self.n_next, no_hist=dict(queries=self.nohist["queries"], res=nh))
+        if self.pmix:            # c_t by the variant's own coverage measure (--cov none: the mean window length)
+            out["pmix_diag"] = {v["name"]: dict(self.mdiag[alias[v["name"]]], c_t=[
+                D.coverage(self.st.batches[t], "mean" if v["cov"] == "none" else v["cov"]) for t in self.t_query])
+                for v in variants}
+        return out
 
 
 PDIAG_KEYS = ("n_ret", "S0", "Smin", "fit_top", "logvar_top", "fit_ref", "logvar_ref", "rank_corr_med", "top1_same_med",
@@ -586,6 +759,13 @@ def brief(rec: dict) -> str:
                 m = vis == s
                 parts.append((f"{mae[m].mean():.4f}" if m.any() else "-", f"{fired[m].mean():.2f}" if m.any() else "-",
                               f"{np.nanmean(lam[m]):.3f}" if m.any() and np.isfinite(lam[m]).any() else "-"))
+            hm = [f"{np.mean(np.array(r['hmass'])[vis == s]):.2f}" if (vis == s).any() else "-"
+                  for s in ("rev", "first")] if "hmass" in r else []
             lines.append(f"  {v:<12} {rl:<14} MAE {parts[0][0]} / {parts[1][0]}  fired {parts[0][1]} / {parts[1][1]}"
+                         + (f"  history mass {hm[0]} / {hm[1]}" if hm else "")
                          + (f"  lambda {parts[0][2]} / {parts[1][2]}" if has_lambda(rl) else ""))
+        if "no_hist" in b:
+            mae = np.array(b["no_hist"]["res"][v]["mae"], float)
+            lines.append(f"  {v:<12} {'no history':<14} {len(mae)} queries before any candidate (every rule local): MAE "
+                         + (f"{mae.mean():.4f}" if mae.size else "-"))
     return "\n".join(lines)

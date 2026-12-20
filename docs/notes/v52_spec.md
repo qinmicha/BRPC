@@ -58,7 +58,8 @@ cache keys must contain the flat weight and the actual history indices (today's 
 
 ## Record fields (per query and rule, next to the existing ones)
 fired, est, err, hmass (prior history mass: 0 not fired, 1 - the flat weight
-of the prior used otherwise, lambda for sgate), lam (posterior expert weight, mix / pmix only), and for the forecast of the next batch of the same segment fc_se = sum_x (y_x - y_sim(x, est))^2 and N_next (nan at
+of the prior used otherwise, lambda for sgate; mix and pmix: the mixture's own,
+lambda_0 (1 - w_flat) = 0.49), lam (posterior expert weight, mix / pmix only), and for the forecast of the next batch of the same segment fc_se = sum_x (y_x - y_sim(x, est))^2 and N_next (nan at
 the segment end). This is a theta-only forecast (no discrepancy), not the full BRPC forecast.
 pmix diagnostics (one per query, evaluation only): dL = L_rec - L_loc at batch t and de = |theta_rec - theta*_t| - |theta_loc - theta*_t|
 of the same pre-assimilation estimates, and c_t (coverage) of the batch.
