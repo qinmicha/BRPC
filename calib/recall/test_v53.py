@@ -730,7 +730,7 @@ def t_summary():
        and "residual sd of the real rows 0.193." in line["- Q2, 10"] and "0.123, 0.193, 0.039, 0.025" in line["- Q2, all"])
     ok("the notes under Q1's source, Q2 and Q3, each once and right after its question", all(md.count(x) == 1 for x in (
         "\n- Q1, source, note: which redraw reduces the excess more, not an exclusive cause.\n- Q2, all levels",
-        "\n- Q2, note: A4 removes the emulator error AND replaces the residual distribution (sd 0.10, independent); a vanished "
+        "\n- Q2, note: A4 [SYNTHETIC RESPONSE] removes the emulator error AND replaces the residual distribution (sd 0.10, independent); a vanished "
         "excess is consistent with mismatch, it does not prove it as the only cause.\n- Q3, theta",
         "\n- Q3, note: coverage mixes bias and over-concentration; the inference model (moving theta, estimated s2) is approximate "
         "even under emu.\n- Q4")))
