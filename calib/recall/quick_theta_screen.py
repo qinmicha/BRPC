@@ -215,7 +215,8 @@ screen)"; rules and formulas: the module text of calib/recall/borrow_rules.py; t
                   batch of the previous segment), wflat:W (original's retained set with flat weight W), mix:log:0,
                   mix:log:0.1, mix:logpt:0.1, pmix:C (rec and local weighted by their projected errors), sgate:K /
                   sgate:all (soft gate with local as a candidate), oracle-switch and oracle-cand (ORACLE: they read the
-                  truth); each also alone, and together with v4.5 rules (which keep their numbers).
+                  truth); each also alone, and together with v4.5 rules (which keep their numbers, but for rounding in
+                  mix:U:0, whose lambda then comes from accumulated log odds).  Not with --kappa alpha-oracle.
   --borrow_full   the records go on after n = m to the segment end: retrieval, weights and sgate's lambda frozen at
                   n = m, the filters of that query (particles, weights, generator) and the adaptive lambdas going on
                   (needs --borrow_horizon m, the default).
@@ -1613,7 +1614,7 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
     v4.5 borrow (opt-in): borrow = rule strings (borrow_rules.parse_rules; "original" always), borrow_horizon = H
     (default m; 1..m; accum:K needs K <= H); only in a v4.4 run, not with a v4.3 rule.
     v5.2 (opt-in): the rules of borrow_rules.RULES_V52 ("v52" = all of them) and borrow_full (the records go on after
-    n = m to the segment end; needs H = m)."""
+    n = m to the segment end; needs H = m); neither with a kappa that reads the truth."""
     seeds, phases = [int(s) for s in seeds], [str(p) for p in phases]
     if not seeds or not phases:
         raise SystemExit("at least one seed and one phase")
@@ -1700,6 +1701,9 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
             if int(bh) != S["m"]:
                 raise SystemExit(f"--borrow_full goes on from the query n = m = {S['m']}: not with --borrow_horizon {bh}")
             bor = (rules, int(bh), True)
+        if kappa_oracle(k) and BV.wanted(bor):           # v5.2 (opt-in)
+            raise SystemExit(f"--borrow with v5.2 rules or --borrow_full: not with the oracle gate --kappa {kappa_label(k)} "
+                             f"(its alphas read the truth, so every rule, flat included, would be an oracle)")
     listed = canon_sources(priors, S)
     v42 = k is not None or any(is_v42_source(p) for p in listed)
     if v42:              # every three-layer source the run computes: listed, the reference, the default list

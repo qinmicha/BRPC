@@ -99,8 +99,10 @@ relaunch now (no-op if done or running). `j install-resume v44dim`: auto-resume 
 Job files: `figs/recall/logs/mac_jobs/NAME/` (`log` with START / EXIT rc / STOPPED lines and the command's output,
 `env`, `done`, `launchd.log`).
 
-**`done` means the command exited 0, not that every stream succeeded.** The launchers exit 0 even if a stream failed
-(their own logs, e.g. `figs/recall/logs/s02_v44dim_run.log`, have a `DONE ... rc=` line per stream), and
+**`done` means the command exited 0, not that every stream succeeded.** Only `s02_v44_run.sh` and `s02_v52_real_run.sh`
+log `MISSING ...` and exit 1 when a JSON is missing (in a loop over batches the last one's code counts). The other launchers
+exit 0 even if a stream failed (their own logs, e.g. `figs/recall/logs/s02_v44dim_run.log`, have a `DONE ... rc=` line per
+stream), and
 `calib.run_recall_multiregime` catches a job's exception, prints `ERROR <job key>` (traceback in the output folder's
 `errors/`) and still returns 0. After a run, `j status NAME` counts the `rc=[1-9]` / `ERROR` lines of the job log;
 also check the launcher's log, e.g. `grep -E 'rc=[1-9]|ERROR' figs/recall/logs/s02_v44dim_run.log` (no output: all

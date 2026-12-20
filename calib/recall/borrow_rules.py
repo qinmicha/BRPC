@@ -67,7 +67,7 @@ common random numbers; w_flat = the method's flat weight (0.02); a candidate is 
                     share; the log odds are accumulated directly,
                         logit lambda_s = logit lambda_0 + sum_{r <= s} (log u_rec,r - log u_loc,r)   (logit_path)
                     and turned into lambda only for the estimate (mix_estimate) and the report: a lambda that rounds to
-                    0 or 1 is not absorbing (lambda_update's is).
+                    0 or 1 is not absorbing (lambda_update's is: a v5.2 run uses logit_path for mix:U:0 as well).
   sgate:K           soft gate with the local prior as a candidate (K >= 1; sgate:all: every candidate): over the K
   sgate:all         candidates of smallest D_n^2 before the threshold (ties: the earlier), K' = their number,
                         S = (1 / K') sum_a exp(-beta D_n(a)^2),   lambda = S / (S + exp(-beta eps^2)),

@@ -88,6 +88,7 @@ v4.5 record unchanged.  rec, loc as above; theta is a vector (dtheta >= 1):
   oracle-switch  ORACLE: loc or original, whichever has the smaller mean absolute error over the coordinates (a tie: loc).
   oracle-cand    ORACLE: the candidate with the smallest mean_{r<n} |theta*_{tau+r} - theta*_{a+r}|^2 (summed over the
                  coordinates; ties, the rule among windows of one regime: the response rank), flat weight w_flat.
+A mix without share (mix:log:0) takes lambda from accumulated log odds in such a run (lam_after).
 The oracles are evaluated after every other rule of the query and are the only rules that read the truth.  Extra fields of
 such a record (version "v5.2 borrow"; the meanings of the 1-D screen, calib/recall/borrow_v52.py):
   per rule and query   hmass, the history mass of the prior used: 0 not fired, else 1 - its flat weight, i.e. lambda for
@@ -165,12 +166,15 @@ def has_lambda(rule: str) -> bool:
     return sp["kind"] == "pmix" or lam_of(sp) is not None
 
 
-def lam_after(rec_steps, loc_steps, util: str, share: float) -> float:
+def lam_after(rec_steps, loc_steps, util: str, share: float, log_odds: bool = False) -> float:
     """lambda after the last batch from the two filters' per-batch predictive values (tuples in the order of UTILS),
-    lambda_0 = LAM0 (rec fires)."""
+    lambda_0 = LAM0 (rec fires).  log_odds (v5.2 runs): without a share from accumulated log odds, because
+    borrow_rules.lambda_path, the v4.5 runs' recursion, never leaves a lambda that has rounded to 0 or 1."""
     j = UTILS.index(util)
-    return float(BR.lambda_path([s[j] for s in rec_steps], [s[j] for s in loc_steps], lam0=BR.LAM0,
-                                share=float(share))[-1])
+    lr, lo = [s[j] for s in rec_steps], [s[j] for s in loc_steps]
+    if log_odds and not share:
+        return float(BR.logit_path(lr, lo, BR.LAM0)[0][-1])
+    return float(BR.lambda_path(lr, lo, lam0=BR.LAM0, share=float(share))[-1])
 
 
 def pmix_lam(rec_proj, loc_proj, C: float) -> tuple:
@@ -591,7 +595,7 @@ class Borrow:
                     if k == "pmix":
                         lam, lo = pmix_lam(rec["proj"], loc["proj"], sp["C"])
                     elif mixed:
-                        lam = lam_after(rec["steps"], loc["steps"], *lm)
+                        lam = lam_after(rec["steps"], loc["steps"], *lm, log_odds=self.v52)
                     if mixed:
                         est = BR.mix_estimate(loc["est"], rec["est"], lam)
                 self._record(name, rl, sel, est, lam, ess_end, sm, th_star_t)

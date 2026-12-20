@@ -8,20 +8,25 @@ negative transfer (1-D screen)"; calib/recall/borrow_v52.py, calib/recall/borrow
 2. old_unchanged: without a v5.2 rule and without --borrow_full the JSON (key order included) and the printed text of
    six command lines are those of the code at tag recall-v5.1 (a copy from git archive in a temporary folder, run in
    its own process), apart from times;
-3. same_numbers: in a v5.2 run the v4.5 rules have the v4.5 path's entries and query fields; the rest of the output is
+3. same_numbers: in a v5.2 run the v4.5 rules have the v4.5 path's entries (mix:log:0 up to rounding) and query fields; the
+   rest of the output is
    that of a run without --borrow; wflat:0.02 = original and wflat:1 = flat = local at every n, after m too; pooled =
    the source all-always, oracle-cand = the source oracle-1 (where the grid rule fires) of a --horizon 6 run; the
    oracle-switch error is the smaller one; hmass, fired, k;
 4. by_hand: for every record of a stream (n <= m and after m) every rule's prior from its definition written out, its
    filter from tau with the generator of the query n (after m: of the query n = m), the mix / pmix recursions and dL, de
    from a filter loop written out, hmass, fc_se and N_next;
+   unshared_mix: lambda of a mix without share = the accumulated log odds, also where the v4.5 recursion sticks at 0 or 1;
 5. truth_blind: theta*, regimes and true curves scrambled leave every rule but the two oracles unchanged;
 6. mix_wflat: on a grid (exact filtering) mix:log:0 = wflat:0.51 to rounding, with tempered likelihoods, and not with a
    share or logpt; with many particles the two estimates differ by Monte Carlo error only;
 7. no_hist: the segments without candidates are recorded with the local estimate, every batch of the stream once;
    gated: with alpha = 0 (--kappa inf) the adaptive weights stay at 1 / 2;
-8. refusals, and the jobs file figs/recall/logs/s02_v52.jobs (LF, ten conditions, the options of the earlier jobs, each
-   line runs with the launcher's COMMON options on tiny streams).
+8. table: the printed NTR_0 and firing without a similar window, early and over all queries with history, against loops and
+   against summarize_v52;
+9. refusals, the jobs file figs/recall/logs/s02_v52.jobs (LF, ten conditions, the options of the earlier jobs, each line
+   runs with the launcher's COMMON options on tiny streams), and the launcher: a job without its JSON is logged as MISSING
+   and makes the exit code 1.
 """
 from __future__ import annotations
 
@@ -30,6 +35,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -44,6 +50,8 @@ from scipy.special import logsumexp
 from . import borrow_rules as BR
 from . import borrow_v52 as BV
 from . import quick_theta_screen as Q
+from . import summarize_v52 as SV
+from .alpha_rules import RULES as RULES_V43
 from .multiregime import GRID_H
 from .test_track_v44 import _main, _refused, _run
 from .theta_fuse_pf import systematic
@@ -72,6 +80,12 @@ def _eq(a, b) -> bool:
     if isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b):
         return True
     return a == b
+
+
+def _close(a: dict, b: dict) -> bool:
+    """_eq up to rounding in the floats."""
+    return a.keys() == b.keys() and all(_eq(a[k], b[k]) or (isinstance(a[k], float) and math.isclose(
+        a[k], b[k], rel_tol=1e-9, abs_tol=1e-12)) for k in a)
 
 
 def _capture(fn):
@@ -225,8 +239,9 @@ def test_same_numbers():
         a = new[(b["seg"], b["n"])]
         assert not a["no_hist"] and not a["frozen"]
         for k, v in b.items():
-            if isinstance(v, dict):
-                assert _eq(v, {x: y for x, y in a[k].items() if x not in extra}), (b["seg"], b["n"], k)
+            if isinstance(v, dict):                            # mix:log:0: the same lambda by another sum
+                same = _close if k == "mix:log:0" else _eq
+                assert same(v, {x: y for x, y in a[k].items() if x not in extra}), (b["seg"], b["n"], k)
             else:
                 assert _eq(v, a[k]), (b["seg"], b["n"], k)
     assert len(old["borrow"]) == sum(not b["no_hist"] and not b["frozen"] for b in r["borrow"])
@@ -388,10 +403,12 @@ def test_by_hand():
                         lo += -rl["C"] * u["a"] * u["N"] * (u["L"] - v["L"]) / (2 * u["s2"])
                     else:
                         z = (u["lu"] - v["lu"]) / (u["N"] if rl["util"] == "logpt" else 1.0)
+                        lo += z
                         lam = lam * math.exp(z) / (lam * math.exp(z) + 1 - lam)
                         lam = (1 - rl["share"]) * lam + rl["share"] * 0.5
-                if rl["kind"] == "pmix":
+                if rl["kind"] == "pmix" or not rl["share"]:       # accumulated log odds
                     lam = 1 / (1 + math.exp(-lo)) if lo > -700 else 0.0
+                if rl["kind"] == "pmix":
                     assert math.isclose(e["logit"], lo, rel_tol=1e-9, abs_tol=1e-9), (tau, n, lab, e["logit"], lo)
                 assert math.isclose(e["lam"], lam, rel_tol=1e-9, abs_tol=1e-12), (tau, n, lab, e["lam"], lam)
                 est = (1 - lam) * loc[-1]["est"] + lam * f[-1]["est"]
@@ -415,6 +432,44 @@ def test_by_hand():
                     assert math.isclose(b[lab]["fc_se"], se, rel_tol=1e-9), (tau, n, lab)
     assert cnt["frozen"] and cnt["adaptive"]
     return cnt
+
+
+def test_unshared_mix():
+    """lambda of a mix without share in a v5.2 run = the accumulated log odds of its two filters (values from
+    quick_theta_screen.filter_trace) at every n, also where the recursion of lambda itself sticks at 1 (two particles, no
+    coverage weight: often); with a share, and in a run without v5.2 rules, that recursion to the last bit."""
+    st, mixes = _stream(904), ["mix:log:0", "mix:logpt:0", "mix:sq:0", "mix:log:0.1"]
+
+    def screen(rules, *full):
+        return Q.screen_stream(904, st.cfg, False, 2, 3, S, ["distance"], stream=st, kappa=0.0, v42=True, s2="floor", v44=True,
+                               borrow=(BR.parse_rules(rules), 6, *full))
+    r, calls = _capture(lambda: screen(mixes + ["flat"], True))
+    v45 = {(b["tau"], b["n"]): b for b in screen(mixes)["borrow"]}
+    n = dict(fired=0, stuck=0, stuck_after_m=0)
+    for c, tau, _, ents, _ in calls:
+        for b in (x for x in r["borrow"] if x["tau"] == tau and x["original"]["fired"]):
+            nq, p = min(b["n"], 6), _hand(c, tau, min(b["n"], 6), ents, BR.parse_rule("mix:log:0"))
+            tr = []
+            for hist, w, W, flat in ((p[0], p[1], p[2], False), ([], [], 0.02, True)):
+                rng = np.random.default_rng([c.seed, c.sid, tau + nq - 1, Q.T_FILTER])
+                th0, _ = c.pf.prior_sample(hist, w, W, flat, c.M, rng)
+                th, wt, lu, lq, N = Q.filter_trace(c.pf, th0, tau, b["t"], rng, c.batches)
+                tr.append(dict(log=np.asarray(lu), logpt=np.asarray(lu) / np.asarray(N), sq=np.asarray(lq), est=float(wt @ th)))
+            for lab in mixes:
+                rl, e = BR.parse_rule(lab), b[lab]
+                a, z = (x[rl["util"]] for x in tr)
+                rec, lo = float(BR.lambda_path(a, z, share=rl["share"])[-1]), sum(float(x) - float(y) for x, y in zip(a, z))
+                lam = rec if rl["share"] else 1 / (1 + math.exp(-lo)) if lo > -700 else 0.0
+                same = e["lam"] == lam if rl["share"] else math.isclose(e["lam"], lam, rel_tol=1e-9)
+                assert same, (tau, b["n"], lab, e["lam"], lam)
+                assert math.isclose(e["est"], (1 - lam) * tr[1]["est"] + lam * tr[0]["est"], rel_tol=1e-9), (tau, b["n"], lab)
+                if b["n"] <= 6:
+                    assert v45[(tau, b["n"])][lab]["lam"] == rec, (tau, b["n"], lab)
+                n["fired"] += 1
+                n["stuck"] += abs(rec - lam) > 0.5
+                n["stuck_after_m"] += abs(rec - lam) > 0.5 and b["n"] > 6
+    assert n["stuck"] > n["stuck_after_m"] > 0, n              # both at n <= m and after it
+    return n
 
 
 def test_truth_blind():
@@ -579,6 +634,35 @@ def test_gated():
     return dict(fired=n, full=len(full))
 
 
+def test_table():
+    """The printed table against loops over the JSON and against the summary: NTR_0 and the firing without a similar window
+    over the queries with n <= 3 (early) and over all queries with history."""
+    js = Path(tempfile.mkdtemp()) / "t.json"
+    txt = _main(["--seeds", "902", "--particles", "32", "--n_segments", "14", "--kappa", "cov-len:4", "--s2", "floor", "--v44",
+                 "--priors", "distance", "--borrow", "v52", "--borrow_full", "--json", str(js)])
+    recs = [b for s in json.loads(js.read_text(encoding="utf-8"))["streams"] for b in s["borrow"]]
+    ends = np.cumsum([2, 22, 10, 12, 9, 13, 12, 8, 18, 12, 8, 8])
+    rows = [[x[i:j].strip() for i, j in zip(ends, ends[1:])] for x in txt[txt.index(BV.VERSION + " rules"):].splitlines()[1:24]]
+    assert rows[0] == ["rule", "early rev", "early first", "all n", "early fcRMSE", "early NTR_0", "NTR_0", "early fired nosim",
+                       "fired nosim", "hmass", "lam"]
+    assert [x[0].replace(" [ORACLE]", "") for x in rows[1:]] == list(BR.RULES_V52)
+    elig = [b for b in recs if not b["no_hist"]]
+    q = SV._queries_1d(recs, BR.RULES_V52)
+    M, moved = SV.masks(q), [0, 0]
+    for lab, row in zip(BR.RULES_V52, rows[1:]):
+        cells, L = dict(zip(rows[0], row)), SV.levels(q, lab, M)
+        for w, pre, b in (("early", "early ", [b for b in elig if b["n"] <= 3]), ("all", "", elig)):
+            nos = [x for x in b if x["dtrue_all"] > 0.45]
+            ntr = sum(x[lab]["err"] - x["err_local"] >= 1e-9 for x in b) / len(b)
+            fn = sum(x[lab]["fired"] for x in nos) / len(nos)
+            assert cells[pre + "NTR_0"] == f"{ntr:.3f}" == f"{L[('ntr0', w, 'all')]:.3f}", (lab, w, cells, ntr)
+            assert cells[pre + "fired nosim"] == f"{fn:.3f}" == f"{L[('fired', w, 'nosim')]:.3f}", (lab, w, cells, fn)
+        moved[0] += cells["early NTR_0"] != cells["NTR_0"]
+        moved[1] += cells["early fired nosim"] != cells["fired nosim"]
+    assert min(moved) > 0 and any(b["frozen"] for b in elig) and len(elig) < len(recs)
+    return dict(rows=len(rows) - 1, ntr_differs=moved[0], nosim_differs=moved[1])
+
+
 def test_refusals():
     b = ["--seeds", "1020", "--phase", "reset", "--particles", "16", "--n_segments", "6"]
     _refused(b + ["--v44", "--borrow_full"], "--borrow_full needs --borrow")
@@ -588,7 +672,17 @@ def test_refusals():
     _refused(b + ["--v44", "--borrow", "v52", "flat"], "twice")
     _refused(b + ["--v44", "--borrow", "v52", "--kappa", "alpha-pop"], "v4.3")
     _refused(b + ["--v44", "--borrow_full", "--grid", "s2=floor,nofloor"], "2")       # argparse: exit status 2
-    return dict(refused=7)
+    # gates that read the truth: alpha-oracle by the v5.2 check, the v4.3 oracles with every --borrow
+    orc = [k for k, v in RULES_V43.items() if v["oracle"]]
+    _refused(b + ["--v44", "--borrow", "v52", "--kappa", "alpha-oracle"], "its alphas read the truth")
+    _refused(b + ["--v44", "--borrow", "original", "flat", "--kappa", "alpha-oracle:0.1"], "its alphas read the truth")
+    _refused(b + ["--v44", "--borrow", "original", "--borrow_full", "--kappa", "alpha-oracle"], "its alphas read the truth")
+    for k in orc:
+        _refused(b + ["--v44", "--borrow", "v52", "--kappa", k], "v4.3")
+    p = Q.plan_screen([1020], ["reset"], dict(n_segments=6), None, 16, 3, S, kappa="alpha-oracle", v44=True,
+                      borrow=["original", "mix:log:0"])                              # v4.5 rules: as before
+    assert len(orc) > 3 and [rl["label"] for rl in p["borrow"][0]] == ["original", "mix:log:0"]
+    return dict(refused=10 + len(orc))
 
 
 def test_jobs():
@@ -627,8 +721,55 @@ def test_jobs():
     return dict(jobs=len(lines), records=sum(n.values()))
 
 
-TESTS = (test_interface, test_old_unchanged, test_same_numbers, test_by_hand, test_truth_blind, test_mix_wflat, test_no_hist,
-         test_gated, test_refusals, test_jobs)
+STUB = """#!/bin/bash
+# stand-in for the screen: writes the JSON, but job B fails at seed 2 and job C writes nothing at seed 1 (until ./fixed)
+while [ $# -gt 0 ]; do
+  case "$1" in --seeds) s=$2 ;; --job) j=$2 ;; --json) f=$2 ;; esac
+  shift
+done
+[ -e fixed ] || case "$j$s" in B2) exit 3 ;; C1) exit 0 ;; esac
+echo "{}" > "$f"
+"""
+
+
+def test_launcher():
+    """The launcher in a copy of its folders with a stand-in for the screen: every job x seed without its JSON is logged as
+    MISSING before ALLDONE and makes the exit code 1; the rerun runs those only and exits with 0."""
+    if shutil.which("bash") is None:
+        return dict(skipped="no bash")
+    tmp = Path(tempfile.mkdtemp())
+    logs, py, nox = tmp / "figs" / "recall" / "logs", tmp / ".venv" / "Scripts" / "python", tmp / "nox" / "xargs"
+    for d in (logs, py.parent, nox.parent):
+        d.mkdir(parents=True)
+    shutil.copy(ROOT / "figs" / "recall" / "logs" / "s02_v44_run.sh", logs)
+    (logs / "s02_v44_t.jobs").write_bytes(b"# a comment\nA__x|--job A\n\nB__x|--job B\nC__x|--job C\n")
+    for f, txt in ((py, STUB), (nox, "#!/bin/bash\nexit 1\n")):
+        f.write_bytes(txt.encode())
+        f.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("V44_")}
+    shim = [str(ROOT / "tools" / "mac" / "bin")] if sys.platform == "darwin" else []
+
+    def go(path, **kw):
+        e = dict(env, V44_SEEDS="1 2", V44_P="2", PATH=os.pathsep.join(path + [env["PATH"]]), **kw)
+        rc = subprocess.run(["bash", str(logs / "s02_v44_run.sh"), "t"], env=e, capture_output=True, timeout=120).returncode
+        log = [x.split()[:3] for x in (tmp / kw.get("V44_LOG", "figs/recall/logs/s02_v44_t.log")).read_text().splitlines()]
+        return rc, log
+    out = tmp / "figs" / "recall" / "s02" / "v4.4" / "t"
+    rc, log = go(shim)
+    assert rc == 1 and [x[0] for x in log] == ["START"] + ["DONE"] * 6 + ["MISSING"] * 2 + ["ALLDONE"], (rc, log)
+    assert [x[1:] for x in log[7:9]] == [["B__x", "s2"], ["C__x", "s1"]]
+    assert sorted(x.name for x in out.glob("*.json")) == ["A__x__s1.json", "A__x__s2.json", "B__x__s1.json", "C__x__s2.json"]
+    (tmp / "fixed").touch()
+    rc, log = go(shim)
+    assert rc == 0 and [x[0] for x in log[10:]] == ["START", "DONE", "DONE", "ALLDONE"], (rc, log[10:])
+    assert {tuple(x[1:]) for x in log[11:13]} == {("B__x", "s2"), ("C__x", "s1")} and len(list(out.glob("*.json"))) == 6
+    rc, log = go([str(nox.parent)], V44_OUT="out2", V44_LOG="log2")                   # an xargs that runs nothing
+    assert rc == 1 and [x[0] for x in log] == ["START"] + ["MISSING"] * 6 + ["ALLDONE"], (rc, log)
+    return dict(runs=3)
+
+
+TESTS = (test_interface, test_old_unchanged, test_same_numbers, test_by_hand, test_unshared_mix, test_truth_blind,
+         test_mix_wflat, test_no_hist, test_gated, test_table, test_refusals, test_jobs, test_launcher)
 
 if __name__ == "__main__":
     names = [a if a.startswith("test_") else "test_" + a for a in sys.argv[1:]]

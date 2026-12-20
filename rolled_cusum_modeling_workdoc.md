@@ -6537,7 +6537,8 @@ SEEDS = "1020 1021 1022" in the script (validation seeds no earlier run used; ex
 skipped). One job per (line of the jobs file, seed): `quick_theta_screen --seeds <seed> <job options> --particles
 1024 --horizon 3 --steps --priors distance all flat --by_n --v44` (both phases), 6 at a time (xargs -P 6), one thread
 each; output figs/recall/s02/v4.4/<batch>/<job>__s<seed>.json (written as .json.part, renamed after rc 0) and .txt;
-log figs/recall/logs/s02_v44_<batch>.log (START, DONE <job> s<seed> rc=..., ALLDONE). Smoke overrides (environment):
+log figs/recall/logs/s02_v44_<batch>.log (START, DONE <job> s<seed> rc=..., since v5.2 MISSING <job> s<seed> for a job
+without its JSON, ALLDONE; exit code 1 if one is missing). Smoke overrides (environment):
 V44_SEEDS, V44_OUT, V44_LOG, V44_EXTRA (appended options), V44_NSEG, V44_P. Jobs:
 
 - batch1 (64 jobs x 3 seeds): conditions H, Hu (partial_start uniform), Hw (partial_width_range [0.2, 0.9]), P
@@ -6943,7 +6944,9 @@ prior) and loc (U), with lambda_0 = 0.5 where rec borrows and lambda = 0 (local)
     oracle-switch   ORACLE: loc or rec, whichever has the smaller |error| at this n (a tie: loc)
 
 alpha_s (the coverage weight) enters pmix once; alpha_s = 0 leaves lambda unchanged. The log odds are summed and turned
-into lambda only for the estimate, so a lambda that rounds to 1 can come back (the recursion of mix cannot).
+into lambda only for the estimate, so a lambda that rounds to 0 or 1 can come back. In a v5.2 run this holds for mix without a
+share too (mix:log:0; both screens, every n): the v4.5 recursion of lambda itself, kept in v4.5 runs, never leaves a
+rounded 0 or 1 (seed 902 with two particles: lambda 1 where the log odds are -34).
 
 **The identity behind the fixed-weight grid (H1).** rec's prior holds w_flat of U already, so with H = sum_a q(a) s_a
 
@@ -6970,10 +6973,12 @@ recorded with no_hist = true: every rule, pooled, last, sgate and the oracles in
 of a query are stored by flat weight, history batches and weights.
 
 **Flags.** `--borrow v52` = `borrow_rules.RULES_V52`, or any of its rules, also together with v4.5 rules (which keep their
-numbers). `--borrow_full` needs `--borrow` and the borrow horizon m. A run with either writes the fields below. Example:
+numbers; mix without a share up to rounding). `--borrow_full` needs `--borrow` and the borrow horizon m. A run with either
+writes the fields below and is refused with `--kappa alpha-oracle` (the alphas read the truth, so every rule would). Example:
 `conda run -n BRPC python -m calib.recall.quick_theta_screen --seeds 10 --particles 1024 --design H --kappa cov-len:4 --s2
 floor --v44 --borrow v52 --borrow_full --json out.json` (writes out.json; prints the usual tables, then one pooled table
-of the v5.2 rules as a reading aid).
+of the v5.2 rules as a reading aid; NTR_0 and the false recall "fired nosim" there for n <= 3, "early", and for all queries
+with history).
 
 **Output.** JSON stream "borrow", one record per segment and n, with the v4.5 fields and
 
@@ -7007,14 +7012,17 @@ retained set on batches that did not choose it. sgate always borrows, so its fir
 coverage weighting; flat is then the paper's Original BRPC). Validation seeds 1020-1022, fresh seeds 1030-1032 after the
 choice is frozen; on the Mac with `tools/mac/bin` first on PATH, or through `tools/mac/job.sh`:
 `V44_JOBS=figs/recall/logs/s02_v52.jobs V44_OUT=figs/recall/s02/v5.2/borrow V44_LOG=figs/recall/logs/s02_v52.log V44_SEEDS="1020 1021 1022" V44_P=4 bash figs/recall/logs/s02_v44_run.sh borrow`
-(writes `<condition>__<variant>__s<seed>.json` and `.txt`; finished JSONs are skipped).
+(writes `<condition>__<variant>__s<seed>.json` and `.txt`; finished JSONs are skipped). At the end the launcher logs `MISSING
+<job> s<seed>` for every job of the list without its JSON, then ALLDONE, and exits with 1 if there is one, so `job.sh` marks
+only a complete run as done.
 
 **Checks.** `python -m calib.recall.test_borrow_v52 [test ...]`: six command lines without v5.2 options give the JSON (key
 order included) and the text of the code at recall-v5.1 (once also by hand at production size: H, 30 segments, 1024
-particles, 15 v4.5 rules, the raw JSON equal up to its run times); in a v5.2 run the v4.5 rules keep their v4.5 entries; every
+particles, 15 v4.5 rules, the raw JSON equal up to its run times); in a v5.2 run the v4.5 rules keep their v4.5 entries (mix
+without a share up to rounding; its lambda = the accumulated log odds also where the old recursion sticks at 1); every
 rule's prior, filter (n <= 6 and after), lambda, log odds, hmass, fc_se, dL and de recomputed from the definitions at every
 query of a stream; pooled = all-always, oracle-cand = oracle-1; truth scrambled: only the oracles change; the identity
-above; no_hist records; alpha = 0; refusals; the jobs file.
+above; no_hist records; alpha = 0; the printed table; refusals; the jobs file; the launcher's exit code.
 
 **Cost.** One process of two on an M1 Pro (other jobs running), 1024 particles: 25-28 s per H or P stream of 80 segments
 (1134 batches; the same stream without `--borrow`: 13 s), 2 s for nr10, 4 s for nr18w; JSON 15 MB per 80-segment job
@@ -7650,16 +7658,17 @@ BRPC_V52_WORKERS (default 5):
 
 Output `figs/recall/s02/v5.2/real/<stream>_b<rows>_s<seed>.json` and `.txt`, log `figs/recall/logs/s02_v52_real_run.log`
 (DONE rc=, MISSING, ALLDONE). Finished JSONs are skipped. jobs.txt keeps the lines of earlier seeds, so the completeness
-check works for both seed sets. Exit code 1 if a JSON is missing. dim_borrow_summarize (v4.5) expects the version "v4.5
-borrow" and marks these records as failed.
+check works for both seed sets. Exit code 1 if a JSON is missing. `calib.recall.dim_borrow_summarize` is for v4.5 records
+only (version "v4.5 borrow") and marks v5.2 records as failed: summarise those with `calib.recall.summarize_v52` (section
+"v5.2 summary").
 
 **Cost** (seed 900, one process, other jobs running; total / borrow rules): plant1-replay 20-26 / 13-18 s, plant1 6-8 /
 2-3 s, plant1-replay [B20] 18-21 / 13-14 s, plant1 [B20] 14-16 / 9-10 s; 1.1-1.3 minutes and 0.9 MB per seed.
 
-**Checks.** `python -m calib.recall.test_dim_borrow_v52 [test ...]` (47 checks, 32 s): three command lines without v5.2 rules
+**Checks.** `python -m calib.recall.test_dim_borrow_v52 [test ...]` (53 checks, 34 s): three command lines without v5.2 rules
 give the JSON (key order included) and text of the code at recall-v5.1; sources and query list unchanged; wflat:0.02 =
-original, wflat:1 = flat, pooled = all-always; mix:log:0 -> wflat:0.51 as the particles grow; every prior rebuilt from the
-distances by loops, at n = 1 also against the exact posterior mean; pmix, its log odds, dL and de by loops over the particle
+original, wflat:1 = flat, pooled = all-always; mix:log:0 -> wflat:0.51 as the particles grow, its lambda = the accumulated
+log odds; every prior rebuilt from the distances by loops, at n = 1 also against the exact posterior mean; pmix, its log odds, dL and de by loops over the particle
 sets, for theta in 1-D and 2-D, with partial and with gated batches; truth scrambled: only the oracles change; no_hist;
 fc_se; the command line. Twenty deliberate errors in scratch copies of the code each made a check fail.
 

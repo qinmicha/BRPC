@@ -25,6 +25,7 @@ import numpy as np
 from . import borrow_rules as BR
 from . import dim_borrow as B
 from . import dim_screen as D
+from .dim_borrow_summarize import borrow_mismatch
 from .test_dim_borrow import ok, short
 
 SPEC = ("original flat pooled last wflat:0 wflat:0.02 wflat:0.1 wflat:0.25 wflat:0.5 wflat:0.51 wflat:0.75 wflat:1 "
@@ -169,9 +170,13 @@ def t_identities():
     ok("flat = the source flat; pooled = the source all-always; original = the source distance (flat without a match)",
        np.array_equal(col(b, v, "flat", "mae"), src["flat"]) and np.array_equal(col(b, v, "pooled", "mae"), src["all-always"])
        and np.array_equal(col(b, v, "original", "mae"), np.where(f, src["distance"], src["flat"])))
-    ok("original and mix:* as in a run without v5.2 rules (the new fields are added beside the old ones)",
-       all(D._clean(r4["borrow"]["res"][v][rl][k]) == D._clean(b["res"][v][rl][k]) for rl in r4["borrow"]["rules"]
-           for k in r4["borrow"]["res"][v][rl]) and r4["borrow"]["version"] == "v4.5 borrow" and "no_hist" not in r4["borrow"])
+    old, num = r4["borrow"]["res"][v], lambda x: np.array(x, float)
+    ok("original and mix:* as in a run without v5.2 rules (the new fields are added beside the old ones); mix:log:0, whose "
+       "lambda is another sum there, up to rounding",
+       all(D._clean(old[rl][k]) == D._clean(b["res"][v][rl][k])
+           or rl == "mix:log:0" and np.allclose(num(old[rl][k]), num(b["res"][v][rl][k]), rtol=1e-9, atol=1e-12, equal_nan=True)
+           for rl in r4["borrow"]["rules"] for k in old[rl])
+       and r4["borrow"]["version"] == "v4.5 borrow" and "no_hist" not in r4["borrow"])
     always = ("pooled", "last", "sgate:8", "sgate:all", "oracle-cand")
     ok("firing: flat and wflat:1 never; pooled, last, sgate, oracle-cand always; the other wflat, mix, pmix with original",
        not fired["flat"].any() and all(fired[rl].all() for rl in always)
@@ -199,6 +204,47 @@ def t_identities():
        np.array_equal(np.array(b["res"][v]["sgate:8"]["k"]), np.minimum(8, r["queries"]["n_cand"]))
        and all((b["res"][v]["sgate:8"]["est"][q] == b["res"][v]["sgate:all"]["est"][q]) == (c <= 8)
                for q, c in enumerate(r["queries"]["n_cand"])))
+
+
+class Loud(Cap):
+    """Cap whose filters report their log predictive values 100 times as large: log odds that saturate and come back (at
+    the true size they reach 39 on the stream below, and lambda rounds to 1 above 37)."""
+
+    def _step(self, *a, **kw):
+        return tuple(100.0 * x for x in super()._step(*a, **kw))
+
+
+def t_unshared_mix():
+    """mix:log:0 in a v5.2 run: lambda from accumulated log odds; a share, and a run without v5.2 rules, keep the recursion
+    of lambda itself, which never leaves a lambda that has rounded to 1."""
+    rec, loc = [(50.0,) * 3, (-60.0,) * 3], [(0.0,) * 3] * 2
+    got = [B.lam_after(rec, loc, u, a, log_odds=o) for o in (False, True)
+           for u, a in (("log", 0.0), ("logpt", 0.0), ("log", 0.1))]
+    ok("log odds +50 then -60: the recursion stays at 1, the accumulated log odds give expit(-10); with a share the same",
+       got[:2] == [1.0, 1.0] and np.allclose(got[3:5], 1 / (1 + math.exp(10.0)), rtol=1e-12) and got[2] == got[5] < 0.06,
+       " ".join(f"{x:.3g}" for x in got))
+    st, S, out = addsin(900, 12), D.load_settings(), {}
+    for nm, rules in (("v5.2", ["mix:log:0", "mix:log:0.1", "flat"]), ("v4.5", ["mix:log:0", "mix:log:0.1"])):
+        bw = Loud(rules)
+        r = D.screen_stream(st, S, M=64, horizon=6, s2_modes=("floor",), cov_modes=("mean",), kappa=4.0, seed=st.seed,
+                            phase="reset", M_query=64, borrow=bw)
+        rows = []
+        for i, q in enumerate(bw.log):
+            if not q["g"]:
+                continue
+            a = q["runs"][(S["wflat"], tuple(map(int, q["ents"][q["g"]["pos"]])), tuple(map(float, q["g"]["w"])))]["steps"]
+            z = q["runs"][("loc",)]["steps"]
+            lo = sum(x[0] - y[0] for x, y in zip(a, z))
+            path = [float(BR.lambda_path([x[0] for x in a], [y[0] for y in z], share=h)[-1]) for h in (0.0, 0.1)]
+            rows.append([1 / (1 + math.exp(-lo)) if lo > -700 else 0.0, *path]
+                        + [r["borrow"]["res"][ADDSIN][rl]["lam"][i] for rl in ("mix:log:0", "mix:log:0.1")])
+        out[nm] = np.array(rows)
+    new, old = out["v5.2"], out["v4.5"]
+    stuck = np.abs(new[:, 0] - new[:, 1]) > 0.5
+    ok("a run with a v5.2 rule: lam of mix:log:0 = expit(the summed log odds), also where the recursion sticks",
+       np.allclose(new[:, 3], new[:, 0], rtol=1e-9, atol=1e-12) and stuck.any(), f"{stuck.sum()} of {len(new)} stuck")
+    ok("mix:log:0.1 there, and both in a run without v5.2 rules: the recursion, to the last bit",
+       np.array_equal(new[:, 4], new[:, 2]) and np.array_equal(old[:, 3:], old[:, 1:3]) and len(old) == len(new))
 
 
 def t_mix_is_wflat():
@@ -507,6 +553,9 @@ def t_cli():
        and all(sorted(b["pmix_diag"][v]) == ["c_t", "dL", "de"] and len(b["pmix_diag"][v]["c_t"]) == nq for v in names)
        and list(b["no_hist"]["queries"]) == ["visit", "n", "t", "tau", "seg", "N_next"]
        and all(list(b["no_hist"]["res"][v]) == ["est", "mae", "rmse", "fc_se", "alias_of"] for v in names), f"{nq} queries")
+    msg = borrow_mismatch(r, dict(borrow=["v52"], horizon="4"))
+    ok("dim_borrow_summarize (v4.5 records only) refuses such a record by its version", len(msg) == 1
+       and "'v5.2 borrow' vs 'v4.5 borrow'" in msg[0], "; ".join(msg))
     ok("the estimates are 2-D vectors, mae their mean absolute error",
        all(len(e) == 2 for rl in SPEC for e in b["res"][names[0]][rl]["est"]))
     cv, cm = (np.array(b["pmix_diag"][v]["c_t"]) for v in names)
@@ -518,8 +567,8 @@ def main(argv=None) -> int:
     """All checks, or the named ones."""
     t0 = time.perf_counter()
     names = list(sys.argv[1:] if argv is None else argv)
-    for fn in (t_rules, t_identities, t_mix_is_wflat, t_priors, t_exact_n1, t_cache, t_pmix, t_truth_scramble, t_no_hist, t_fc_se, t_cli,
-               t_same_as_v51):
+    for fn in (t_rules, t_identities, t_unshared_mix, t_mix_is_wflat, t_priors, t_exact_n1, t_cache, t_pmix, t_truth_scramble,
+               t_no_hist, t_fc_se, t_cli, t_same_as_v51):
         if not names or fn.__name__ in names:
             t1 = time.perf_counter()
             fn()

@@ -6,7 +6,8 @@
 # each; output figs/recall/s02/v4.4/<batch>/<job>__s<seed>.json (+ .txt with the printed tables).  A finished JSON is
 # skipped, so a rerun resumes and a longer SEEDS list runs only the new seeds.  Each JSON is written to <name>.json.part
 # and renamed when the run ends with rc 0, so a killed job leaves no partial JSON.  Log: figs/recall/logs/s02_v44_<batch>.log
-# (START, DONE <job> s<seed> rc=..., ALLDONE).
+# (START, DONE <job> s<seed> rc=..., MISSING <job> s<seed> for every job without its JSON at the end, ALLDONE); exit code 1
+# if a JSON is missing, so tools/mac/job.sh does not call the run done.
 # Overrides for smoke tests only (environment): V44_SEEDS (seed list), V44_OUT (output folder), V44_EXTRA (options
 # appended to every job, e.g. "--particles 32"), V44_NSEG (--n_segments for jobs that do not set it), V44_P (workers).
 # Other batches (opt-in): V44_JOBS (jobs file instead of figs/recall/logs/s02_v44_<batch>.jobs) with V44_OUT (required
@@ -41,4 +42,11 @@ done | xargs -P "${V44_P:-6}" -d '\n' -I{} bash -c '
   rc=$?
   if [ $rc -eq 0 ] && [ -s "$f.json.part" ]; then mv -f "$f.json.part" "$f.json"; else rm -f "$f.json.part"; fi
   echo "DONE $n s$s rc=$rc $(date)" >> "$LOG"' _ {}
+missing=0
+while IFS= read -r line; do
+  for s in $SEEDS; do
+    [ -s "$O/${line%%|*}__s${s}.json" ] || { echo "MISSING ${line%%|*} s$s $(date)" >> "$LOG"; missing=1; }
+  done
+done < <(grep -v '^\s*#' "$O/jobs.txt" | grep -v '^\s*$')
 echo "ALLDONE $B $(date)" >> "$LOG"
+exit $missing

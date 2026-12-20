@@ -6,7 +6,9 @@ calib/recall/quick_theta_screen.py calls this module only in a v5.2 run: --borro
 
 Query after batch t = tau + n - 1, n = 1..min(segment length, H) (retrieval refreshed at every batch):
   * the v4.5 rules of the run go through quick_theta_screen._borrow_query itself (its fields, selections and numbers),
-    which only takes its filters from here (Runs.old: the same prior, generator and draws);
+    which only takes its filters from here (Runs.old: the same prior, generator and draws); only the lambda of a mix
+    without share (mix:U:0) comes from lam_at at every n: accumulated log odds (borrow_rules.logit_path), because
+    borrow_rules.lambda_path, the v4.5 runs' recursion, never leaves a lambda that has rounded to 0 or 1;
   * every v5.2 rule is a prior (1 - W) sum_a w_a s_a + W U[0, 3] given by (history batches, weights, flat weight W), or
     a mixture of two filters (pmix), or a choice by the truth (the oracles):
         flat          no history: local
@@ -58,6 +60,7 @@ from .theta_fuse_pf import norm_w, systematic
 VERSION = "v5.2 borrow"
 NAN = float("nan")
 ADAPTIVE = ("log", "logpt", "sq", "proj")       # Use.mix[0] of the mixtures of rec and local with a data-driven lambda
+TIE = 1e-9                                      # print_table, NTR_0: a smaller difference is a tie (as in summarize_v52)
 
 
 def wanted(borrow) -> bool:
@@ -240,7 +243,7 @@ def _use_new(c: SimpleNamespace, runs: Runs, ents: np.ndarray, rl: dict, D2: np.
 
 def lam_at(q: SimpleNamespace, u: Use, j: int) -> tuple:
     """(lambda, log odds or None) of rec after the batches tau..tau + j of a mixture of rec (u.f) and local: the
-    recursion of its rule over the two filters' values, from lambda_0 = LAM0."""
+    recursion of its rule over the two filters' values, from lambda_0 = LAM0; without a share as accumulated log odds."""
     util, a = u.mix
     f, loc, J = u.f, q.runs.local(), slice(0, j + 1)
     if util == "proj":
@@ -253,7 +256,7 @@ def lam_at(q: SimpleNamespace, u: Use, j: int) -> tuple:
         lr, ll = BR.per_point(f.lu[J], q.N[J]), BR.per_point(loc.lu[J], q.N[J])
     else:
         lr, ll = f.lu[J], loc.lu[J]
-    return float(BR.lambda_path(lr, ll, BR.LAM0, a)[-1]), None
+    return float((BR.lambda_path(lr, ll, BR.LAM0, a) if a else BR.logit_path(lr, ll, BR.LAM0)[0])[-1]), None
 
 
 def entry(q: SimpleNamespace, u: Use, j: int) -> dict:
@@ -330,7 +333,9 @@ def _refreshed(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: st
                 q.uses[lab] = _use_new(c, q.runs, ents, rl, ex["D2"], ex["g"])
             else:
                 q.uses[lab] = u = _use_old(c, q.runs, ents, rl, ex["sel"][lab])
-                old[lab] = dict(q.rec.pop(lab), hmass=u.hmass)
+                v = q.rec.pop(lab)
+                if u.mix is None or u.mix[1]:                      # else (a mix without share): entry, lambda by lam_at
+                    old[lab] = dict(v, hmass=u.hmass)
     e = {rl["label"]: old[rl["label"]] if rl["label"] in old else entry(q, q.uses[rl["label"]], n - 1)
          for rl in c.v52.rules}
     _finish(c, q, n, q.rec, e, False)
@@ -368,20 +373,23 @@ def segment(c: SimpleNamespace, tau: int, length: int, ents: np.ndarray, visit: 
 def print_table(res: dict, file=None) -> None:
     """A reading aid for the run's text output (every seed and phase pooled; the summary pools per seed first): per rule
     the mean |error| of early (n <= 3) revisits and first visits on history-eligible queries and of every record, the early
-    forecast RMSE, the share of early eligible queries with a larger error than flat (NTR_0), the share that borrows
-    without a truly similar window (dtrue_all > 0.45), the prior history mass and the posterior weight lam where fired."""
+    forecast RMSE, then over the early and over all eligible queries the share with a larger error than flat (NTR_0; ties,
+    |difference| < TIE, count as not larger) and the share that borrows without a truly similar window (nosim: dtrue_all >
+    0.45), then the prior history mass and the posterior weight lam (early queries, where fired)."""
     recs = [r for st in res["streams"] for r in st.get("borrow", [])]
     if not recs:
         return
     c = res["config"]["v44"]
-    early = [r for r in recs if r["n"] <= 3 and not r["no_hist"]]
-    nos = [r for r in early if r["dtrue_all"] > 0.45]
+    elig = [r for r in recs if not r["no_hist"]]
+    early = [r for r in elig if r["n"] <= 3]
+    nos, nos_all = ([r for r in q if r["dtrue_all"] > 0.45] for q in (early, elig))
     orc = c["v52"]["oracles"]
     print(f"\n{VERSION} rules ({len(recs)} records: {sum(r['no_hist'] for r in recs)} without history, "
-          f"{sum(r['frozen'] for r in recs)} after n = m; early = n <= 3 with history: {len(early)} queries, {len(nos)} "
-          f"without a similar window; every seed and phase pooled):", file=file)
-    print(f"  {'rule':22s}{'early rev':>10s}{'early first':>12s}{'all n':>9s}{'early fcRMSE':>13s}{'NTR_0':>8s}"
-          f"{'fired nosim':>12s}{'hmass':>8s}{'lam':>8s}", file=file)
+          f"{sum(r['frozen'] for r in recs)} after n = m; with history: {len(elig)} queries, {len(nos_all)} without a similar "
+          f"window (nosim); early = those with n <= 3: {len(early)}, {len(nos)} nosim; NTR_0 and fired nosim: early, then all "
+          f"with history; hmass, lam: early, where fired; every seed and phase pooled):", file=file)
+    print(f"  {'rule':22s}{'early rev':>10s}{'early first':>12s}{'all n':>9s}{'early fcRMSE':>13s}{'early NTR_0':>12s}"
+          f"{'NTR_0':>8s}{'early fired nosim':>18s}{'fired nosim':>12s}{'hmass':>8s}{'lam':>8s}", file=file)
 
     def mean(v) -> float:
         return float(np.mean(v)) if len(v) else NAN
@@ -392,8 +400,10 @@ def print_table(res: dict, file=None) -> None:
         row = (mean([r[lab]["err"] for r in early if r["visit"] == "rev"]),
                mean([r[lab]["err"] for r in early if r["visit"] == "first"]), mean([r[lab]["err"] for r in recs]),
                math.sqrt(sum(a for a, _ in fc) / sum(b for _, b in fc)) if fc else NAN,
-               mean([r[lab]["err"] > r["err_local"] for r in early]), mean([r[lab]["fired"] for r in nos]),
+               *(mean([r[lab]["err"] - r["err_local"] >= TIE for r in q]) for q in (early, elig)),
+               *(mean([r[lab]["fired"] for r in q]) for q in (nos, nos_all)),
                mean([e["hmass"] for e in fired]), mean([e["lam"] for e in fired if "lam" in e]))
         cells = "".join("-".rjust(k) if not math.isfinite(v) else f"{v:{k}.{d}f}"
-                        for v, (k, d) in zip(row, ((10, 4), (12, 4), (9, 4), (13, 4), (8, 3), (12, 3), (8, 3), (8, 3))))
+                        for v, (k, d) in zip(row, ((10, 4), (12, 4), (9, 4), (13, 4), (12, 3), (8, 3), (18, 3), (12, 3),
+                                                   (8, 3), (8, 3))))
         print(f"  {lab + (' [ORACLE]' if lab in orc else ''):22s}{cells}", file=file)
