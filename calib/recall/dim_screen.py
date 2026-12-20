@@ -100,7 +100,9 @@ Borrow rules (v4.5 "when to borrow", --borrow RULE ...; calib/recall/dim_borrow.
 sources, with the same generators (default off: without --borrow nothing changes).  --horizon must stay <= m (= 6);
 --real_batch other than 4 gives the stream label the suffix [B<rows>] and so its own random numbers.  --borrow v52: the
 v5.2 "negative transfer" rules (borrow_rules.RULES_V52), which also record the segments without any candidate.
-Checks: python -m calib.recall.test_dim_screen, test_dim_borrow, test_dim_borrow_v52.  Summary: python -m
+v5.3 diagnostic (docs/notes/v53_spec.md; with --real): --row_split, --split_id and --response (other batches of the same
+rows, synthetic responses: dim_real.py), --calib (the posterior and entrance laws against the truth: dim_borrow.py).
+Checks: python -m calib.recall.test_dim_screen, test_dim_borrow, test_dim_borrow_v52, test_v53.  Summary: python -m
 calib.recall.dim_summarize --dir <folder>; borrow rules: python -m calib.recall.dim_borrow_summarize --dir <folder>.
 """
 from __future__ import annotations
@@ -1085,6 +1087,8 @@ def screen_stream(st, S: dict, M: int = 1024, horizon: int = 3, s2_modes=("floor
             for name, (pf, al) in fusers.items():
                 pf.close_segment(tau, end)
             eligible.extend(range(tau, end - S["m"] + 2))
+            if borrow is not None and borrow.calib:
+                borrow.entrance_laws(fusers, tau, range(tau, end - S["m"] + 2))
     secs["fusers_and_queries"] = time.perf_counter() - t2
     secs["history"] = {name: pf.seconds for name, (pf, al) in fusers.items()}
     res = {}
@@ -1211,7 +1215,10 @@ def brief(rec: dict) -> str:
     vis = np.array(Q["visit"])
     k = np.array(Q["k"])
     mcs = rec.get("mc_scale", {})
-    lines = [f"{rec['label']} seed {rec['seed']} {rec['phase']}: T={rec['T']} segments={rec['n_segments']} queries={len(vis)} "
+    arm = rec.get("real_info") or {}
+    arm = (f" row split {arm['row_split']}, id {arm['split_id']}, response {arm['response']}"
+           + " [SYNTHETIC RESPONSE]" * arm["synthetic_response"]) if "row_split" in arm else ""
+    lines = [f"{rec['label']} seed {rec['seed']} {rec['phase']}{arm}: T={rec['T']} segments={rec['n_segments']} queries={len(vis)} "
              f"(rev {int((vis == 'rev').sum())}); M history {rec['M']}, M query {rec.get('M_query', rec['M'])}; mean-curve "
              f"scale c {mcs.get('c', 1.0):.4f} (S {mcs.get('S_problem', float('nan')):.4f}, S_1D {mcs.get('S_1D', float('nan')):.4f}); "
              f"seconds {rec['seconds']['total']:.1f}"]
@@ -1272,6 +1279,13 @@ def main(argv=None) -> int:
                     help="default: distance all all-always flat (synthetic), + carry (real)")
     ap.add_argument("--real", default=None, help="dim_real stream: plant0, plant1, plant1-replay (rcam: refused)")
     ap.add_argument("--real_batch", type=int, default=4, help="PlantSim rows per batch (the runner's default 4)")
+    ap.add_argument("--row_split", default="orig", help="v5.3, plant1 and plant1-replay: the batches from permuted rows of "
+                    "each level: orig (off), hist, rev (plant1-replay at 20 rows), both; needs --split_id")
+    ap.add_argument("--split_id", type=int, default=None, metavar="K", help="number of the row permutation / synthetic noise")
+    ap.add_argument("--response", default="real", help="v5.3: real, or emu = y_sim at the true theta + 0.10 N(0, 1) "
+                    "[SYNTHETIC RESPONSE]; needs --split_id")
+    ap.add_argument("--calib", action="store_true", help="v5.3, with --real and --borrow: record the rules' posteriors and "
+                    "the entrance laws against the truth (record key borrow / calib); changes no estimate")
     ap.add_argument("--tuned", default=TUNED)
     ap.add_argument("--json", default=None, help="write the record(s) here (atomic; one seed and phase per file)")
     ap.add_argument("--check_theta", action="store_true", help="theta* identifiability check only")
@@ -1285,6 +1299,10 @@ def main(argv=None) -> int:
     if a.check_theta:
         check_theta([(a.dx, a.dtheta)], a.seeds, n_seg=a.n_segments)
         return 0
+    if not a.real and (a.row_split, a.split_id, a.response) != ("orig", None, "real"):
+        raise SystemExit("--row_split, --split_id and --response need --real")
+    if a.calib and not (a.real and a.borrow):
+        raise SystemExit("--calib needs --real and --borrow")
     S = load_settings(a.tuned)
     if a.retrieval_only:
         a.s2 = []
@@ -1299,7 +1317,7 @@ def main(argv=None) -> int:
             raise SystemExit("--borrow needs the fuser (not with --retrieval_only)")
 
     def borrow():
-        return dim_borrow.Borrow(a.borrow) if a.borrow else None
+        return dim_borrow.Borrow(a.borrow, calib=a.calib) if a.borrow else None
 
     def m_query(dth):
         return (M_QUERY_HD if dth >= 2 else a.particles) if a.M_query == "auto" else int(a.M_query)
@@ -1308,7 +1326,8 @@ def main(argv=None) -> int:
         from . import dim_real
         cov = a.cov or ["none"]
         for seed in a.seeds:
-            st = dim_real.make_real_stream(a.real, seed, batch=a.real_batch)
+            st = dim_real.make_real_stream(a.real, seed, batch=a.real_batch, row_split=a.row_split, split_id=a.split_id,
+                                           response=a.response)
             rec = screen_stream(st, S, M=a.particles, horizon=a.horizon, s2_modes=a.s2, cov_modes=cov, kappa=a.kappa,
                                 eval_kind="sobol", n_eval=a.n_eval, seed=seed, phase="real", sources=a.sources,
                                 M_query=m_query(st.fam.dth), mc_scale=a.mc_scale, borrow=borrow())

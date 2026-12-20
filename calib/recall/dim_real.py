@@ -41,6 +41,14 @@ factory_aggregated.npz; the transforms of calib/run_plantSim_v3_std.py, init_pip
                    the second (4 batches) is the revisit; first visits are queried up to n = 6, revisits up to n = 4.
     plant0         quarter segments of 5 batches: no window of m = 6 batches, so no candidate ever (not run).
   Labels of streams with other than 4 rows per batch end in [B<rows>] (their own random numbers).
+  Row redraws and responses (v5.3, docs/notes/v53_spec.md; plant1 and plant1-replay; default: the rows and y above):
+    --row_split    hist (rows 0-119 of every level, the replay's chunk 0 at 20 rows, permuted among themselves), rev (rows
+                   120-199, its chunk 1; both for plant1-replay at 20 rows only) or both (all 200 rows, then cut as above);
+                   the permutation of a level comes from default_rng([53, split_id, level]).  Redraws of the same 1200
+                   rows: overlapping, not independent data.
+    --response emu y_s = y_sim(x_s, theta*_s) + 0.10 e, e from default_rng([54, split_id]), one per ROW: SYNTHETIC.
+    The label, and so every random number of the filters, stays that of the stream without these options; split, id and
+    response are in info (only where one of them is not the default).
   Noise sd sigma = 0.10 in the mean curve AND as the floor of s_t^2 (variant "floor"): the emulator's held-out error,
   RMS of y_s - y_sim(x, theta) over the npz TEST rows (the split above) inside the physical x box = 0.103 (24 rows;
   heldout_rms(); all 400 test rows: 0.189, most of them outside the box).  Not the misfit at the true theta of the
@@ -76,6 +84,8 @@ X_COLS = ("W", "R", "M1", "M2", "Q")
 DESIGN_LO = np.array([10.0, 50.0, 1.0, 1.0, 50.0])      # physical x box (design ranges of W, R, M1, M2, Q)
 DESIGN_HI = np.array([15.0, 100.0, 3.0, 3.0, 100.0])
 SIGMA_PLANT = 0.10                                       # held-out emulator error inside the box (heldout_rms: 0.103)
+ROW_SPLITS = {"orig": (0, 0), "hist": (0, 120), "rev": (120, 200), "both": (0, 200)}       # positions of a level permuted
+RESPONSES = ("real", "emu")
 RCAM_REASON = ("RCAM wind jump is not suitable for the recall screen: y = Va + theta exactly (closed form, no "
                "discrepancy), so theta = y - x on every row; no theta level is revisited (closest pair 2.5 m/s apart); "
                "rows 3000-5999 hold theta = 0 (an artifact of the generator).")
@@ -166,6 +176,7 @@ class PlantProblem:
         self.sigma = SIGMA_PLANT
         self.sigma_floor = SIGMA_PLANT
         self.err_scale = self.emu.theta_sd
+        self.err_zero = self.emu.theta_mu            # theta in minutes = err_zero + err_scale * theta
         self.box_lo, self.box_hi = box
         self.name = f"plant[{prior_min[0]:g},{prior_min[1]:g}]"
 
@@ -247,15 +258,48 @@ REPLAY_CHUNKS = {4: [(50 * c, 48) for c in range(4)],      # (first row in the l
                  20: [(0, 120), (120, 80)]}                # 6 + 4 batches of 20 (v4.5 control)
 
 
-def make_real_stream(name: str, seed: int, batch: int = 4):
-    """A dim_screen stream: batches (x, y, th, seg, reg, N), segments (tau, len, reg, revisit), fam = the problem."""
+def check_arm(name: str, B: int, row_split: str, split_id, response: str) -> None:
+    """Refuses the combinations of --row_split, --split_id and --response that mean nothing (module text)."""
+    arm = row_split != "orig" or response != "real"
+    bad = (f"--row_split {row_split!r}: one of {', '.join(ROW_SPLITS)}" if row_split not in ROW_SPLITS else
+           f"--response {response!r}: one of {', '.join(RESPONSES)}" if response not in RESPONSES else
+           f"--row_split and --response are for plant1 and plant1-replay, not {name}" if arm and name == "plant0" else
+           f"--row_split {row_split} permutes one chunk of plant1-replay at 20 rows per batch, not {name} at {B}"
+           if row_split in ("hist", "rev") and (name, B) != ("plant1-replay", 20) else
+           f"--row_split {row_split} --response {response} needs --split_id K" if arm and split_id is None else
+           "--split_id without --row_split hist | rev | both or --response emu changes nothing" if not arm and split_id is not None
+           else f"--split_id {split_id}: must be >= 0" if arm and int(split_id) < 0 else None)
+    if bad:
+        raise SystemExit(bad)
+
+
+def row_order(row_split: str, split_id, n: int = 1200) -> np.ndarray:
+    """The row at every position of mode 1: within each level the positions ROW_SPLITS[row_split] permuted (module text)."""
+    o = np.arange(n)
+    a, b = ROW_SPLITS[row_split]
+    for l0 in range(0, n if b > a else 0, 200):
+        o[l0 + a:l0 + b] = l0 + a + np.random.default_rng([53, int(split_id), l0 // 200]).permutation(b - a)
+    return o
+
+
+def emu_response(split_id: int, X_s, TH_s) -> np.ndarray:
+    """SYNTHETIC responses of all rows of mode 1 (module text); one call for every arm: the same numbers per row."""
+    th, lev = np.unique(TH_s, return_inverse=True)
+    f = emulator().y_sim(X_s, th)[lev, np.arange(len(X_s))]
+    return f + SIGMA_PLANT * np.random.default_rng([54, int(split_id)]).standard_normal(len(X_s))
+
+
+def make_real_stream(name: str, seed: int, batch: int = 4, row_split: str = "orig", split_id=None, response: str = "real"):
+    """A dim_screen stream: batches (x, y, th, seg, reg, N), segments (tau, len, reg, revisit), fam = the problem.
+    row_split, split_id, response: the v5.3 redraws (module text)."""
     if name == "rcam":
         raise SystemExit(RCAM_REASON)
     if name not in REAL:
         raise SystemExit(f"--real {name!r}: one of {', '.join(REAL)} (rcam: refused)")
+    B = int(batch)
+    check_arm(name, B, row_split, split_id, response)
     emu = emulator()
     box = _box()
-    B = int(batch)
     if name == "plant0":
         d = plant_frame(0)
         prob = PlantProblem((3.0, 21.0), box)
@@ -267,6 +311,9 @@ def make_real_stream(name: str, seed: int, batch: int = 4):
     TH = d["CustomerLbd_min"].to_numpy(float)
     TH_s = emu.theta_s(TH)
     t_col = d["t"].to_numpy(int)
+    if response == "emu":
+        Y_s = emu_response(split_id, X_s, TH_s)
+    order = row_order(row_split, split_id, len(d))
     plan = []                        # (rows, regime label)
     if name == "plant0":
         for q0 in range(0, len(d), 100):
@@ -283,7 +330,7 @@ def make_real_stream(name: str, seed: int, batch: int = 4):
             plan.append((np.arange(r0, r0 + chunks[ch][1]), lev))
     batches, segments, seen = [], [], set()
     for k, (rows, lab) in enumerate(plan):
-        bs = _batches(rows, X_s, Y_s, TH_s, B, k, lab, len(batches))
+        bs = _batches(order[rows], X_s, Y_s, TH_s, B, k, lab, len(batches))
         segments.append(dict(reg=lab, s0=0, len=len(bs), tau=len(batches), revisit=lab in seen))
         seen.add(lab)
         batches.extend(bs)
@@ -296,9 +343,27 @@ def make_real_stream(name: str, seed: int, batch: int = 4):
                 x_box=dict(lo=DESIGN_LO.tolist(), hi=DESIGN_HI.tolist()), heldout=heldout_rms(),
                 changepoints=("none: theta continuous at the constructed boundaries" if name == "plant0" else
                               "level changes at the segment boundaries"))
+    if (row_split, response) != ("orig", "real"):
+        info.update(row_split=row_split, split_id=int(split_id), response=response, synthetic_response=response == "emu")
     return SimpleNamespace(seed=int(seed), fam=prob, batches=batches, segments=segments,
                            label=name + ("[SEMI-SYNTHETIC]" if name == "plant1-replay" else "") + (f"[B{B}]" if B != 4 else ""),
                            semi_synthetic=(name == "plant1-replay"), info=info, th_info={})
+
+
+def lag1() -> dict:
+    """Mode 1 in its original row order, per level: lag-1 autocorrelation of every x coordinate and of the emulator's
+    residual y_s - y_sim(x, theta*), with that residual's mean and sd (v5.3 check of exchangeable rows)."""
+    emu, d, out = emulator(), plant_frame(1), {}
+    X_s, Y_s = emu.x_s(d[list(X_COLS)].to_numpy(float)), emu.y_s(d["NetRevenue"].to_numpy(float))
+    for l0 in range(0, len(d), 200):
+        x, th = X_s[l0:l0 + 200], float(d["CustomerLbd_min"].iloc[l0])
+        r = Y_s[l0:l0 + 200] - emu.y_sim(x, [emu.theta_s(th)])[0]
+        ac = {}
+        for k, v in list(zip(X_COLS, x.T)) + [("residual", r)]:
+            v = v - v.mean()
+            ac[k] = float((v[1:] * v[:-1]).sum() / (v * v).sum())
+        out[f"{th:g}"] = dict(ac, residual_mean=float(r.mean()), residual_sd=float(r.std()))
+    return out
 
 
 def facts(B: int = 4) -> None:

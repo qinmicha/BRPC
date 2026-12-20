@@ -104,6 +104,18 @@ such a record (version "v5.2 borrow"; the meanings of the 1-D screen, calib/reca
   no_hist        the queries n = 1..horizon of the segments that start before any candidate exists (the screen skips them),
                  only the local estimate: every rule is local there (not fired, lam 0, hmass 0), pooled, last, sgate and
                  the oracles included.
+
+Calibration record (v5.3, --calib, with --real; specification docs/notes/v53_spec.md; 1-D theta): key "calib" of the borrow
+record, evaluation only: it reads particles the filters have already used and changes no estimate and no random draw.
+A law = weighted particles; against the true theta: mean, sd, q025 and q975 (weighted quantiles: the smallest particle
+whose cumulative weight reaches the level), pit = P(theta <= theta*) with ties counted half, cov = 1 if
+q025 <= theta* <= q975.  Minutes.
+  res            per variant and rule of CALIB_RULES in the run: its posterior after batch t, per query of the record
+                 (theta: the truth per query); no_hist: the local posterior at the queries without history.
+  entrance       per variant: the smoothed law s_a of every eligible entrance batch a of a closed segment against theta*_a
+                 (laws: seg, reg = the level, pos = a - the segment's first batch, theta).
+The equal-tailed interval cannot hold a truth at the edge of the box (PlantSim: theta* = 30 min), whatever the law: the
+summary gives that level apart.
 """
 from __future__ import annotations
 
@@ -126,6 +138,8 @@ ACC_KINDS = ("original", "strict", "accum-pool", "pred", "pred-chi", "ugate")   
 CHI_KEYS = ("S0", "S_min", "n_below", "n_acc", "thr_pt", "z2_top", "z2_min", "s2_is_sig")
 T_UGATE = 715            # tag of a batch's generator of the posterior mean-curve draws (ugate)
 TIE = 1e-12              # oracle-cand: squared distances of theta this close are a tie (rounding must not decide it)
+CALIB_RULES = ("flat", "original", "wflat:0.1", "wflat:0.25", "sgate:8")     # the rules of the calibration record
+CALIB_KEYS = ("mean", "sd", "q025", "q975", "pit", "cov")
 UTILS = BR.MIX_UTILS     # ("log", "logpt", "sq"): index of a filter step's predictive values
 
 
@@ -184,6 +198,30 @@ def pmix_lam(rec_proj, loc_proj, C: float) -> tuple:
     return float(lam[-1]), float(lo[-1])
 
 
+# ------------------------------------------------------------------------------------------------ calibration record
+def wquantile(x, w, q) -> np.ndarray:
+    """Weighted quantiles: the smallest x whose cumulative weight reaches q (to rounding, TIE)."""
+    o = np.argsort(x, kind="stable")
+    c = np.cumsum(np.asarray(w, float)[o])
+    return np.asarray(x, float)[o][np.minimum(np.searchsorted(c / c[-1], np.asarray(q, float) - TIE), len(o) - 1)]
+
+
+def pit(x, w, v: float) -> float:
+    """P(theta <= v) under the weighted particles, ties (|x - v| <= TIE) counted half."""
+    d, w = np.asarray(x, float) - v, np.asarray(w, float)
+    return float((w[d < -TIE].sum() + 0.5 * w[np.abs(d) <= TIE].sum()) / w.sum())
+
+
+def law_stats(x, w, v: float, scale: float = 1.0, zero: float = 0.0) -> dict:
+    """CALIB_KEYS of the weighted particles x against the truth v; theta in the unit zero + scale * theta."""
+    w = np.asarray(w, float) / np.sum(w)
+    m = float(w @ x)
+    lo, hi = wquantile(x, w, (0.025, 0.975))
+    out = dict(mean=zero + scale * m, sd=scale * math.sqrt(float(w @ (x - m) ** 2)), q025=zero + scale * lo,
+               q975=zero + scale * hi, pit=pit(x, w, v))
+    return dict({k: round(float(z), 6) for k, z in out.items()}, cov=int(lo - TIE <= v <= hi + TIE))
+
+
 # ------------------------------------------------------------------------------------------------ mean-curve GP
 def gp_fit(mc, x, y) -> dict:
     """MeanCurves.mean of one batch with its GP posterior: the same arithmetic (mu equal to mc.mean(x, y)), plus
@@ -212,9 +250,9 @@ def gp_fit(mc, x, y) -> dict:
 
 # ------------------------------------------------------------------------------------------------ evaluator
 class Borrow:
-    """Evaluates the borrow rules inside dim_screen.screen_stream (hooks setup, query, no_history, result)."""
+    """Evaluates the borrow rules inside dim_screen.screen_stream (hooks setup, query, no_history, entrance_laws, result)."""
 
-    def __init__(self, rules: Sequence[str], n_draws: int = BR.UGATE_DRAWS):
+    def __init__(self, rules: Sequence[str], n_draws: int = BR.UGATE_DRAWS, calib: bool = False):
         self.rules = expand(rules)
         self.spec = {r: parse_rule(r) for r in self.rules}
         self.n_draws = int(n_draws)
@@ -233,6 +271,7 @@ class Borrow:
         self.v52 = any(BR.is_v52(sp) for sp in sps)            # the extra record fields and the no_hist queries
         self.pmix = any(sp["kind"] == "pmix" for sp in sps)    # the filters keep their projected errors
         self.order = sorted(self.rules, key=lambda r: bool(self.spec[r].get("oracle")))    # the oracles last
+        self.calib = bool(calib)     # the calibration record (module text)
         self.trace = False           # tests: keep the particle sets of every filter step (run(...)["trace"])
 
     # ---- once per stream
@@ -261,6 +300,11 @@ class Borrow:
         self.mdiag = {nm: {k: [] for k in ("dL", "de")} for nm in self.names}
         self.nohist = dict(queries={k: [] for k in ("visit", "n", "t", "tau", "seg", "N_next")},
                            res={nm: {k: [] for k in ("est", "mae", "rmse", "fc_se")} for nm in self.names})
+        if self.calib and self.prob.dth != 1:
+            raise ValueError("--calib: a 1-D theta only")
+        self.cal = {nm: dict(res={r: {k: [] for k in CALIB_KEYS} for r in self.rules if r in CALIB_RULES},
+                             **{w: {k: [] for k in CALIB_KEYS} for w in ("no_hist", "entrance")}) for nm in self.names}
+        self.laws = {k: [] for k in ("seg", "reg", "pos", "theta")}
         self._gp: Dict[int, dict] = {}
         self._G: Dict[int, np.ndarray] = {}
         self._ysTH: Dict[int, np.ndarray] = {}
@@ -390,6 +434,8 @@ class Borrow:
                 proj.append(self._proj(pf, s, th))
             wt = D.norm_w(ll)
         out = dict(est=wt @ th, steps=steps, ess_end=D.ess(wt) / len(th))
+        if self.calib:
+            out["law"] = (th[:, 0], wt)
         if trace is not None:
             out["trace"] = trace
         if proj is not None:
@@ -599,6 +645,8 @@ class Borrow:
                     if mixed:
                         est = BR.mix_estimate(loc["est"], rec["est"], lam)
                 self._record(name, rl, sel, est, lam, ess_end, sm, th_star_t)
+                if self.calib and rl in CALIB_RULES:
+                    self._calib(self.cal[name]["res"][rl], (rec if sel else loc)["law"], t)
                 if self.v52:
                     R = self.res[name][rl]
                     R["hmass"].append(float(hm) * (BR.LAM0 if mixed else 1.0) if sel else 0.0)
@@ -612,7 +660,7 @@ class Borrow:
         self._truth(ents, n, tau, ams)
         if self.v52:
             self.n_next.append(float("nan") if nb is None else len(nb["y"]))
-            self.t_query.append(int(t))
+        self.t_query.append(int(t))
         self.seconds += time.perf_counter() - t0
 
     def no_history(self, fusers: dict, tau: int, n_max: int, visit: str) -> None:
@@ -627,14 +675,35 @@ class Borrow:
                            ("N_next", float("nan") if nb is None else len(nb["y"]))):
                 Q[kk].append(vv)
             for name, (pf, _al) in fusers.items():
-                est = self.run({}, pf, [], [], True, tau, t)["est"]
+                loc = self.run({}, pf, [], [], True, tau, t)
+                est = loc["est"]
                 err = self._abs_err(est, th[t])
+                if self.calib:
+                    self._calib(self.cal[name]["no_hist"], loc["law"], t)
                 R = self.nohist["res"][name]
                 R["est"].append([float(v) for v in est])
                 R["mae"].append(float(err.mean()))
                 R["rmse"].append(float(math.sqrt((err ** 2).mean())))
                 R["fc_se"].append(self.forecast_se(est, nb))
         self.seconds += time.perf_counter() - t0
+
+    def _calib(self, out: dict, law: tuple, b: int) -> None:
+        """Appends the calibration numbers of a law (particles, weights) against the truth at batch b (evaluation only)."""
+        for k, v in law_stats(*law, float(self._th[b, 0]), self.prob.err_scale, getattr(self.prob, "err_zero", 0.0)).items():
+            out[k].append(v)
+
+    def entrance_laws(self, fusers: dict, tau: int, ents) -> None:
+        """--calib, after the segment from tau is closed: its eligible entrance laws s_a (evaluation only)."""
+        for a in ents:
+            for k, v in zip(self.laws, (D.seg_index(self.st, tau), int(self._reg[a]), int(a - tau), self._unit(a))):
+                self.laws[k].append(v)
+            for name, (pf, _al) in fusers.items():
+                th, w = pf.smo[a]
+                self._calib(self.cal[name]["entrance"], (th[:, 0], w), a)
+
+    def _unit(self, b: int) -> float:
+        """The true theta of batch b in the error unit (minutes)."""
+        return round(float(getattr(self.prob, "err_zero", 0.0) + self.prob.err_scale * self._th[b, 0]), 6)
 
     def _next(self, tau: int, t: int):
         """Batch t + 1 of the segment that starts at tau, None after its last batch."""
@@ -732,6 +801,10 @@ class Borrow:
         if self.v52:
             nh = {v["name"]: dict(self.nohist["res"][alias[v["name"]]], alias_of=res[v["name"]]["alias_of"]) for v in variants}
             out.update(version=BORROW_VERSION_52, N_next=self.n_next, no_hist=dict(queries=self.nohist["queries"], res=nh))
+        if self.calib:
+            out["calib"] = dict(unit=self.prob.unit, theta=[self._unit(t) for t in self.t_query], laws=self.laws,
+                                **{w: {v["name"]: self.cal[alias[v["name"]]][w] for v in variants}
+                                   for w in ("res", "no_hist", "entrance")})
         if self.pmix:            # c_t by the variant's own coverage measure (--cov none: the mean window length)
             out["pmix_diag"] = {v["name"]: dict(self.mdiag[alias[v["name"]]], c_t=[
                 D.coverage(self.st.batches[t], "mean" if v["cov"] == "none" else v["cov"]) for t in self.t_query])
@@ -768,6 +841,10 @@ def brief(rec: dict) -> str:
             lines.append(f"  {v:<12} {rl:<14} MAE {parts[0][0]} / {parts[1][0]}  fired {parts[0][1]} / {parts[1][1]}"
                          + (f"  history mass {hm[0]} / {hm[1]}" if hm else "")
                          + (f"  lambda {parts[0][2]} / {parts[1][2]}" if has_lambda(rl) else ""))
+        if "calib" in b:
+            c = dict(b["calib"]["res"][v], **{"entrance laws": b["calib"]["entrance"][v]})
+            lines.append(f"  {v:<12} 95% interval holds the truth / mean PIT: " + ", ".join(
+                f"{rl} {np.mean(x['cov']):.2f} / {np.mean(x['pit']):.2f}" for rl, x in c.items() if x["cov"]))
         if "no_hist" in b:
             mae = np.array(b["no_hist"]["res"][v]["mae"], float)
             lines.append(f"  {v:<12} {'no history':<14} {len(mae)} queries before any candidate (every rule local): MAE "

@@ -66,3 +66,23 @@ Q4. (a') early first-visit ratio <= 1.02 in A3, A5, A7, and (b') mean D <= 0 in 
   wflat:0.25 over wflat:0.1 if it meets more of these conditions; if equal, wflat:0.1 (the v5.2 score choice) stays. This cannot turn v5.2's verdict into a success
   and is not a claim of adaptive superiority: sgate:8 is reported beside them.
 All of it is screening evidence on one physical data set; independent PlantSim runs would need new simulator output.
+
+## Amendments before the runs (2026-12-20; after the smoke run on seed 999, split 900 only)
+1. Q3 is read on the levels with theta* < 30 min. 30 min is the upper edge of the prior box, where an equal-tailed interval cannot contain the truth; over
+   all six levels the entrance coverage at 20 rows could not exceed 5/6. The all-level numbers are printed beside it, without a role in the reading.
+2. Q2: `emu` removes the mismatch but also sets the noise sd to 0.10 at every level, while the residual sd of the real rows is 0.123, 0.193, 0.039, 0.025, 0.023,
+   0.024 at 5 ... 30 min. A3 against A4 is close to a pure mismatch contrast only at 5 min; the overall reading carries this caveat.
+3. Q4 counts six conditions: (a') in A3, A5, A7; D <= 0 in A3; the gain in A3; the gain in A5.
+4. Q3 posteriors: all n <= 6, both visits, queries with history; a verdict per law (entrance, flat, original).
+5. A2 redraws only chunk 1: its first visits and entrance laws repeat over the 10 splits of a seed; flat's revisits repeat likewise in A1.
+
+Second set, after the code review and still before any run on seeds 1040-1042. The reviewer's illustration on seed 999 (the same physical rows: D at 5 min
++0.283 orig, +0.006 hist, +0.161 rev) was seen before writing 6, so 6 is a confirmation on new splits, not a blind prediction.
+
+6. Q1, source at 5 min: the comparison of split sds is replaced, since a fault of the original history split shows as a shift of the mean. With E0 = A0's D at
+   5 min (mean over the seeds; needs > 0 in all three seeds, else "not readable"), r1 = mean D(A1) / E0, r2 = mean D(A2) / E0: history driven: r1 <= 1/3 and
+   r2 >= 1/3 + r1; revisit driven: r2 <= 1/3 and r1 >= 1/3 + r2; else both / undecided. The split sds (pooled and within seed) are printed without a role.
+7. Q1 "not structural" and "structural" additionally need A0's overall D > 0 in all three seeds (else "the failure does not reproduce on these seeds").
+   A0's rank among the 10 A3 splits of its seed is printed.
+8. Q4 counts five conditions: (a') in A3, A5, A7; the gain condition in A3 (it contains D <= 0) and in A5.
+9. Q3: where A3 < 0.85 and A4 is in [0.85, 0.90): "undecided". The all-level numbers get no verdict.
