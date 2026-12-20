@@ -836,3 +836,22 @@ To continue on another machine: `git fetch <fork> recall-experiments --tags; git
 - Existing launchers in figs/recall/logs/ are unchanged; on the Mac they run through the `.venv/Scripts/python` shim.
 - Pinned-digest tests (test_alpha_rules_v43, test_recall_v41g, test_theta_gate_v42::test_defaults) fail on the Mac and on
   Linux x86 because float bits differ across platforms; smoke.sh leaves them out.
+
+## Second review of the v4.5 follow-ups (2026-12-20, code at tag `recall-v5.1`; no code change)
+
+pred-chi, pred-chi:sig, the PlantSim truth flag, the summary tables and the 20-row replay design, the part the v5.1 entry lists
+as not yet reviewed: no code bug. All published tables recompute from the JSONs. Corrections to the v4.5 text above, which is
+left as written:
+
+- 20-row replay, "recall is WORSE than flat" (0.508 against 0.466): the whole excess comes from ONE level, theta* = 5 min
+  (flat 0.382, recall 0.675); levels 1-5 together give flat 0.482, recall 0.474. Over the 6 levels the mean difference has
+  t = 0.82. At that level theta is weakly identified and the only history entrance batch is an outlier (smoothed mean 1.25 min
+  too low). The other errors are mostly emulator bias that history and current data share, which no borrowing can remove.
+- Every seed interval on plant1-replay is over replay orders of the same 18 revisit queries: it measures order and particle
+  noise, not data variability.
+- Reading (4): strict:0.30 keeps almost all of the revisit gain (H 0.042, P 0.087) and strict:0.20 about 73-83%; only accum:3 and
+  ugate lose most of it. Reading (3) does not hold for pred-chi:0.9:sig (P_nr18w 0.410 against pop-fallback 0.296). Reading (1):
+  at P the revisit cost of the lambda rules is 0.011 to 0.044.
+- In the 1-D table the columns H_nr10, P_nr10, H_nr18w and P_nr18w are the nosim split.
+- "All test suites pass" and "deterministic per seed" hold per machine: the pinned digests fail on the Mac (float differences of
+  about 1e-8), which also stops test_dim_borrow at check 16 of 62; with the digest bypassed the other 61 pass.

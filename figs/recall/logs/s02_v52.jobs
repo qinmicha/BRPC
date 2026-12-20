@@ -1,0 +1,16 @@
+# v5.2 negative transfer, 1-D jobs (docs/notes/v52_spec.md): <condition>__<variant>|<options>; run by
+#   PATH="$PWD/tools/mac/bin:$PATH" V44_P=4 V44_JOBS=figs/recall/logs/s02_v52.jobs V44_OUT=figs/recall/s02/v5.2/borrow V44_LOG=figs/recall/logs/s02_v52.log V44_SEEDS="1020 1021 1022" bash figs/recall/logs/s02_v44_run.sh borrow
+# (the PATH entry is the Mac xargs shim, which tools/mac/job.sh adds itself; not needed on Windows / Linux)
+# (fresh seeds: V44_SEEDS="1030 1031 1032", after the choice on the validation seeds is frozen); workdoc section
+# "v5.2 negative transfer (1-D screen)".  k0 = --kappa 0: no coverage weighting, flat = the paper's Original BRPC.
+# recurring: H, P; non-recurring: *_nr10, *_nr18w; increasing drift: *_stairs80.
+H__covlen4_floor|--design H --kappa cov-len:4 --s2 floor --borrow_horizon 6 --borrow_full --borrow v52
+P__covlen4_floor|--design H --cfg partial_share=1.0 --kappa cov-len:4 --s2 floor --borrow_horizon 6 --borrow_full --borrow v52
+H_nr10__covlen4_floor|--design H --cfg no_reuse=0.45 --n_segments 10 --kappa cov-len:4 --s2 floor --borrow_horizon 6 --borrow_full --borrow v52
+P_nr10__covlen4_floor|--design H --cfg partial_share=1.0 no_reuse=0.45 --n_segments 10 --kappa cov-len:4 --s2 floor --borrow_horizon 6 --borrow_full --borrow v52
+H_nr18w__covlen4_floor|--design H --cfg no_reuse=0.45 b0_lo=3.5 b0_hi=11.5 --n_segments 18 --kappa cov-len:4 --s2 floor --borrow_horizon 6 --borrow_full --borrow v52
+P_nr18w__covlen4_floor|--design H --cfg partial_share=1.0 no_reuse=0.45 b0_lo=3.5 b0_hi=11.5 --n_segments 18 --kappa cov-len:4 --s2 floor --borrow_horizon 6 --borrow_full --borrow v52
+H_stairs80__covlen4_floor|--design H --cfg trend=stairs --kappa cov-len:4 --s2 floor --borrow_horizon 6 --borrow_full --borrow v52
+P_stairs80__covlen4_floor|--design H --cfg partial_share=1.0 trend=stairs --kappa cov-len:4 --s2 floor --borrow_horizon 6 --borrow_full --borrow v52
+H__k0_floor|--design H --kappa 0 --s2 floor --borrow_horizon 6 --borrow_full --borrow v52
+P__k0_floor|--design H --cfg partial_share=1.0 --kappa 0 --s2 floor --borrow_horizon 6 --borrow_full --borrow v52

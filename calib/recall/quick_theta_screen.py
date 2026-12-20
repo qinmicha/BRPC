@@ -208,9 +208,25 @@ workdoc section "v4.5 borrow rules (screen)"; the rule arithmetic: calib/recall/
                   (0.7, 1.0], (1.0, 1.5], above 1.5.  No rule reads the truth.  Not with a v4.3 rule or --grid.
                   Summary: calib/recall/summarize_v45.py.
 
+Version "v5.2 borrow" (opt-in: a v5.2 rule in --borrow, or --borrow_full; every other run computes, prints and writes
+exactly what it did before; specification docs/notes/v52_spec.md; workdoc section "v5.2 negative transfer (1-D
+screen)"; rules and formulas: the module text of calib/recall/borrow_rules.py; the code: calib/recall/borrow_v52.py):
+  --borrow v52    the rules of borrow_rules.RULES_V52: original, flat (= local), pooled (= all-always), last (the last
+                  batch of the previous segment), wflat:W (original's retained set with flat weight W), mix:log:0,
+                  mix:log:0.1, mix:logpt:0.1, pmix:C (rec and local weighted by their projected errors), sgate:K /
+                  sgate:all (soft gate with local as a candidate), oracle-switch and oracle-cand (ORACLE: they read the
+                  truth); each also alone, and together with v4.5 rules (which keep their numbers).
+  --borrow_full   the records go on after n = m to the segment end: retrieval, weights and sgate's lambda frozen at
+                  n = m, the filters of that query (particles, weights, generator) and the adaptive lambdas going on
+                  (needs --borrow_horizon m, the default).
+  JSON: the records of --borrow with, per query, no_hist (a segment without candidates: recorded too, every rule
+                  local), frozen (n > m), c_t, N_next, fc_se_local, dL, de and, per rule, hmass, fc_se (and logit for
+                  pmix); config v44 v52.  After the tables, one pooled table of these rules (a reading aid).
+
 Checks: python -m calib.recall.test_quick_theta_screen; python -m calib.recall.test_theta_gate_v42;
 python -m calib.recall.test_alpha_rules_v43; python -m calib.recall.test_screen_v44;
-python -m calib.recall.test_borrow_rules; python -m calib.recall.test_borrow_v45
+python -m calib.recall.test_borrow_rules; python -m calib.recall.test_borrow_v45;
+python -m calib.recall.test_borrow_v52
 """
 from __future__ import annotations
 
@@ -230,6 +246,7 @@ from scipy.special import logsumexp
 
 from . import alpha_rules as AR
 from . import borrow_rules as BR
+from . import borrow_v52 as BV
 from .driver import HeadSpec, ObsDist, pair_e, quarter_mask, select_q
 from .fingerprint import FPConfig, Fingerprinter, fingerprints, fingerprints_and_states
 from .multiregime import GRID_H, MRConfig, _v44_key, make_stream, projection_bias
@@ -1027,12 +1044,15 @@ def _sel(pos, w) -> Optional[dict]:
     return None if pos.size == 0 else dict(pos=pos, w=np.asarray(w, float))
 
 
-def _borrow_query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str, length: int, cache: dict) -> dict:
+def _borrow_query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit: str, length: int, cache: dict,
+                  ex: Optional[dict] = None) -> dict:
     """v4.5 (opt-in, --borrow): the query after batch t = tau + n - 1 under every borrow rule of c.borrow (module text,
     workdoc "v4.5 borrow rules (screen)").  Every rule's prior is filtered from tau with the query's generator
     (seed, stream number, t, T_FILTER), as every source of _query: common random numbers; "original" and local are
     the numbers of the distance and local sources of _query.  The truth enters only the record's errors and
-    diagnostics (wtrue, has, dtrue_*, dtrue_bins, acc_bins)."""
+    diagnostics (wtrue, has, dtrue_*, dtrue_bins, acc_bins).
+    ex (v5.2, opt-in; borrow_v52): ex["run"] gives the filters in place of run below (the same draws and numbers, kept
+    so that they can go on after n = m); filled with the query's D2, grid rule g and ex["sel"][rule] = its selection."""
     t = tau + n - 1
     S, M = c.S, c.M
     r = np.arange(n)
@@ -1065,6 +1085,9 @@ def _borrow_query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit:
             memo[key] = dict(est=float(w @ th), lu=lu, lq=lq, N=Ns)
         return memo[key]
 
+    if ex is not None:               # v5.2 (opt-in)
+        run = ex["run"]
+        ex.update(D2=D2g, g=g)
     loc = run(None)
     rec["est_local"] = loc["est"]
     rec["err_local"] = abs(loc["est"] - c.th[t])
@@ -1153,6 +1176,8 @@ def _borrow_query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit:
         if am is not None:
             out["acc_bins"] = np.bincount(bi[am], minlength=len(DTRUE_BINS) + 1).tolist()
         mix = (rl["util"], rl["share"]) if kind == "mix" else rl.get("mix")
+        if ex is not None:           # v5.2 (opt-in)
+            ex["sel"][rl["label"]] = sel
         fired = sel is not None
         if not fired:
             est = loc["est"]
@@ -1183,7 +1208,10 @@ def _borrow_query(c: SimpleNamespace, tau: int, n: int, ents: np.ndarray, visit:
 
 def borrow_segment(c: SimpleNamespace, tau: int, length: int, ents: np.ndarray, visit: str) -> List[dict]:
     """v4.5 (opt-in, --borrow): the queries n = 1..min(length, c.bor_H) of a segment with candidates under every rule
-    of c.borrow (_borrow_query); the pred and ugate terms of an aligned batch are computed once per segment."""
+    of c.borrow (_borrow_query); the pred and ugate terms of an aligned batch are computed once per segment.  In a v5.2
+    run (opt-in) the records of borrow_v52.segment."""
+    if getattr(c, "v52", None) is not None:
+        return BV.segment(c, tau, length, ents, visit)
     cache: dict = {}
     return [_borrow_query(c, tau, n, ents, visit, length, cache) for n in range(1, min(length, c.bor_H) + 1)]
 
@@ -1198,7 +1226,9 @@ def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S:
     likelihood scale mode (None: its default "floor"); v44: the extra fields of every query and the stream's s_t^2 /
     coverage reports (the mean-curve noise of S["fp_sigma"] when --sigma_eps set it).  v4.4 track (opt-in): track =
     (N_MAX, F): out["track"], the records of track_segment for every segment with candidates.  v4.5 borrow (opt-in,
-    needs v44): borrow = (rules of borrow_rules.parse_rules, H): out["borrow"], the records of borrow_segment."""
+    needs v44): borrow = (rules of borrow_rules.parse_rules, H): out["borrow"], the records of borrow_segment.  v5.2
+    (opt-in): a v5.2 rule among them, or a third element True (--borrow_full): the records of borrow_v52.segment, also
+    for the segments without candidates."""
     t0 = time.perf_counter()
     st = make_stream(int(seed), cfg) if stream is None else stream
     v42 = bool(v42 or kappa is not None or any(is_v42_source(p) for p in priors))
@@ -1232,6 +1262,8 @@ def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S:
         c.bor_deltas = tuple(sorted({rl["delta"] for rl in c.borrow if rl["kind"] in ("pred", "pred-chi")},
                                     reverse=True))
         c.bor_sig = any(rl["kind"] == "pred-chi" and rl["sig"] for rl in c.borrow)
+        if BV.wanted(borrow):           # v5.2 (opt-in): c.v52, and c.borrow = the v4.5 rules alone
+            BV.setup(c, borrow, _borrow_query, T_FILTER)
     if any(p.startswith("ind-") for p in priors):
         c.ind = independent_history(seed, st.cfg, gate, M, S, kappa, s2)
     eligible, steps, T = [], [], len(st.batches)
@@ -1260,6 +1292,8 @@ def screen_stream(seed: int, cfg: MRConfig, gate: bool, M: int, horizon: int, S:
                 tracks.extend(track_segment(c, tau, seg["len"], ents, vis, recs, track[0], track[1], keep))
             if borrow:
                 bors.extend(borrow_segment(c, tau, seg["len"], ents, vis))
+        elif getattr(c, "v52", None) is not None:        # v5.2 (opt-in): segments without candidates (no_hist records)
+            bors.extend(borrow_segment(c, tau, seg["len"], np.zeros(0, int), "rev" if seg["revisit"] else "first"))
         if end + 1 < T:                                  # only closed segments enter the history of later queries
             c.pf.close_segment(tau, end)
             if c.eng is not None:
@@ -1558,7 +1592,7 @@ def canon_sources(priors, S: dict, what: str = "--priors") -> List[str]:
 
 def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict, priors=None, kappa=None, s2=None,
                 sigma_eps=None, v44: bool = False, track=None, track_freeze=None, borrow=None,
-                borrow_horizon=None) -> dict:
+                borrow_horizon=None, borrow_full: bool = False) -> dict:
     """Checks the settings of one run and builds its streams, so that an invalid value stops before anything runs (with
     --grid: before the first run).  Sources: the listed ones and the references; by default every source except EXTRA,
     and the obs sources only when some batch of some stream misses a quarter of [0, 1] (with full coverage the
@@ -1577,7 +1611,9 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
     v4.4 track (opt-in): track = N_MAX, track_freeze = F (default m): every batch n = 1..min(length, N_MAX) of every
     segment with candidates (track_segment); only in a v4.4 run, not with a v4.3 rule; 1 <= F <= m and F <= N_MAX.
     v4.5 borrow (opt-in): borrow = rule strings (borrow_rules.parse_rules; "original" always), borrow_horizon = H
-    (default m; 1..m; accum:K needs K <= H); only in a v4.4 run, not with a v4.3 rule."""
+    (default m; 1..m; accum:K needs K <= H); only in a v4.4 run, not with a v4.3 rule.
+    v5.2 (opt-in): the rules of borrow_rules.RULES_V52 ("v52" = all of them) and borrow_full (the records go on after
+    n = m to the segment end; needs H = m)."""
     seeds, phases = [int(s) for s in seeds], [str(p) for p in phases]
     if not seeds or not phases:
         raise SystemExit("at least one seed and one phase")
@@ -1641,9 +1677,9 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
             raise SystemExit(f"--track {track!r}: an integer >= the freeze point F = {fz}")
         trk = (int(track), int(fz))
     bor = None
-    if borrow is not None or borrow_horizon is not None:      # v4.5 borrow (opt-in)
+    if borrow is not None or borrow_horizon is not None or borrow_full:      # v4.5 borrow (opt-in)
         if not borrow:
-            raise SystemExit("--borrow_horizon needs --borrow RULE ...")
+            raise SystemExit(f"{'--borrow_full' if borrow_full else '--borrow_horizon'} needs --borrow RULE ...")
         if not v44:
             raise SystemExit("--borrow needs a v4.4 run (--v44 or another v4.4 option)")
         if kappa_rule(k) is not None:
@@ -1660,6 +1696,10 @@ def plan_screen(seeds, phases, cfg_kw: dict, gate, M: int, horizon: int, S: dict
         if bad:
             raise SystemExit(f"--borrow {bad}: K above the borrow horizon {bh} never borrows")
         bor = (rules, int(bh))
+        if borrow_full:              # v5.2 (opt-in)
+            if int(bh) != S["m"]:
+                raise SystemExit(f"--borrow_full goes on from the query n = m = {S['m']}: not with --borrow_horizon {bh}")
+            bor = (rules, int(bh), True)
     listed = canon_sources(priors, S)
     v42 = k is not None or any(is_v42_source(p) for p in listed)
     if v42:              # every three-layer source the run computes: listed, the reference, the default list
@@ -1736,6 +1776,8 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
                        f"n = {plan['track'][1]})")
             if "borrow" in r:          # v4.5 borrow (opt-in)
                 ax += f"; borrow: {len(r['borrow'])} records ({len(plan['borrow'][0])} rules, n <= {plan['borrow'][1]})"
+                if len(plan["borrow"]) > 2:         # v5.2 (opt-in)
+                    ax += ", then frozen to the segment end"
             print(f"seed={seed} phase={ph} design={design} {gx} M={M}: T={r['T']}, "
                   f"{r['n_segments']} segments, revisit queries {summ['rev']['n_steps']} (grid match "
                   f"{_f(summ['rev']['match_grid'], 0, 3)}), first-visit queries {summ['first']['n_steps']} (grid match "
@@ -1768,6 +1810,8 @@ def run_plan(plan: dict, S: dict, quiet: bool = False, keep_steps: bool = False)
         if plan.get("borrow"):   # v4.5 borrow (opt-in)
             config["v44"].update(borrow=[rl["label"] for rl in plan["borrow"][0]], borrow_horizon=plan["borrow"][1],
                                  borrow_dtrue_bins=list(DTRUE_BINS))
+            if BV.wanted(plan["borrow"]):        # v5.2 (opt-in)
+                config["v44"]["v52"] = BV.config_info(plan["borrow"], S)
     return dict(config=config, settings=S, streams=streams, seeds=seeds_out, aggregate=agg)
 
 
@@ -2055,9 +2099,13 @@ def main(argv=None) -> int:
                     help="v4.5 borrow rules evaluated on the same queries (repeatable; commas allowed): original, "
                          "strict:E, accum:K, mix:U:A (U = log, logpt, sq), pred, pred:nodelta, pred+mix, "
                          "pred-chi:L[:sig], ugate:L (calib/recall/borrow_rules.py); needs a v4.4 run; not with --grid; "
-                         "default off")
+                         "default off; v5.2: flat, pooled, last, wflat:W, pmix:C, sgate:K, sgate:all, oracle-switch, "
+                         "oracle-cand, or v52 = the v5.2 list")
     ap.add_argument("--borrow_horizon", type=int, default=None, metavar="H",
                     help="v4.5 borrow: queries n = 1..min(segment length, H) (1..m; default m = 6)")
+    ap.add_argument("--borrow_full", action="store_true",
+                    help="v5.2: the borrow records go on after n = m to the segment end (retrieval frozen at n = m, the "
+                         "filters of that query and the adaptive lambdas going on; calib/recall/borrow_v52.py)")
     ap.add_argument("--tuned", default=TUNED)
     ap.add_argument("--alt", default="e0.45", help="search settings: the entry of tuned['alt'] with this name")
     ap.add_argument("--json", default=None, help="write everything to this file (before the tables are printed)")
@@ -2102,15 +2150,19 @@ def main(argv=None) -> int:
     if a.grid is None:
         bx = {} if a.borrow is None and a.borrow_horizon is None else dict(borrow=a.borrow,
                                                                            borrow_horizon=a.borrow_horizon)
+        if a.borrow_full:       # v5.2 (opt-in)
+            bx = dict(borrow=a.borrow, borrow_horizon=a.borrow_horizon, borrow_full=True)
         res = run_plan(plan_screen(a.seeds, a.phase, cfg_kw, a.gate, a.particles, a.horizon, S, priors, a.kappa,
                                    a.s2, a.sigma_eps, a.v44, a.track, a.track_freeze, **bx), S, keep_steps=a.steps)
         if a.json:
             write_json(a.json, argv, res)
         print_screen(res, a.by_n, a.per_seed)
-        if bx:                  # v4.5 borrow (opt-in)
+        if "v52" in res["config"].get("v44", {}):            # v5.2 (opt-in)
+            BV.print_table(res)
+        elif bx:                # v4.5 borrow (opt-in)
             print_borrow(res)
         return 0
-    if a.borrow is not None or a.borrow_horizon is not None:
+    if a.borrow is not None or a.borrow_horizon is not None or a.borrow_full:
         ap.error("--borrow is not combined with --grid")
     key, vals = parse_grid(a.grid)
     plans = []                                              # every value checked, every stream built, before any run

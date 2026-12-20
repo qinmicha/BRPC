@@ -48,6 +48,36 @@ Rules (parse_rule; every constant fixed in advance, no tuning):
   ugate:L           accept a iff Pr(D_n(a) <= eps | data) >= L, the probability = the share of UGATE_DRAWS joint
                     posterior draws of the two mean curves with D^2 <= eps^2 (accept_prob); weights as now among the
                     accepted.
+
+v5.2 "negative transfer" (opt-in; specification docs/notes/v52_spec.md; is_v52 is True for exactly these kinds).
+rec = the filter from the original retained set, loc = the filter from the flat prior U, both from tau with the query's
+common random numbers; w_flat = the method's flat weight (0.02); a candidate is an entrance of a closed segment:
+  flat              never borrows (= loc).
+  pooled            every candidate, equal weights, flat weight w_flat (= the source all-always).
+  last              the smoothed law of the last batch of the previous segment (batch tau - 1), weight 1 - w_flat;
+                    always fires.
+  wflat:W           the original retained set with flat weight W in the prior instead of w_flat, 0 <= W <= 1 (no match:
+                    local).  wflat:<w_flat> = original number for number, wflat:1 = flat.
+  pmix:C            projected adaptive mixture (C > 0): at batch s, before the filters assimilate it, theta_j = the
+                    weighted mean of filter j's particles (j = rec, loc),
+                        L_j = (1 / N_s) sum_x (y_x - y_sim(x, theta_j))^2                 (no discrepancy)
+                        log u_j = -C alpha_s N_s L_j / (2 s_s^2)                          (proj_log_value)
+                    alpha_s = the batch's coverage weight, applied exactly once (the tempered likelihood alpha_s log L_s
+                    is not used here); alpha_s = 0: both log utilities 0.  lambda_0 = LAM0 where rec fires (else 0), no
+                    share; the log odds are accumulated directly,
+                        logit lambda_s = logit lambda_0 + sum_{r <= s} (log u_rec,r - log u_loc,r)   (logit_path)
+                    and turned into lambda only for the estimate (mix_estimate) and the report: a lambda that rounds to
+                    0 or 1 is not absorbing (lambda_update's is).
+  sgate:K           soft gate with the local prior as a candidate (K >= 1; sgate:all: every candidate): over the K
+  sgate:all         candidates of smallest D_n^2 before the threshold (ties: the earlier), K' = their number,
+                        S = (1 / K') sum_a exp(-beta D_n(a)^2),   lambda = S / (S + exp(-beta eps^2)),
+                        omega_a proportional to exp(-beta n D_n(a)^2),   prior = lambda sum_a omega_a s_a + (1 - lambda) U
+                    (sgate_weights): the flat weight is 1 - lambda; always fires.  S <= 1, so lambda <= 1 / (1 +
+                    exp(-beta eps^2)) (0.5505 at beta = 1, eps = 0.45).
+  oracle-switch     ORACLE: per query the one of loc and original with the smaller true error (the bound of any rule
+                    that only chooses between the two).
+  oracle-cand       ORACLE: the candidate with the smallest mean_r (theta*_{tau + r} - theta*_{a + r})^2, weight
+                    1 - w_flat (a truth-informed candidate, no guaranteed error bound).
 """
 from __future__ import annotations
 
@@ -55,7 +85,7 @@ import math
 from typing import Dict, List, Sequence, Tuple
 
 import numpy as np
-from scipy.special import logsumexp
+from scipy.special import expit, logit, logsumexp
 
 LAM0 = 0.5               # mix: lambda after the prior, where rec fires
 SHARE_TARGET = 0.5       # mix: the fixed-share target
@@ -68,13 +98,21 @@ PRED_MIX = ("logpt", 0.1)            # pred+mix: the mix part
 RULES_V45 = ("original", "strict:0.30", "strict:0.20", "accum:3", "mix:log:0", "mix:log:0.1", "mix:logpt:0.1",
              "mix:sq:0", "mix:sq:0.1", "pred", "pred:nodelta", "pred+mix", "pred-chi:0.9", "pred-chi:0.9:sig",
              "ugate:0.9")
+# v5.2 (opt-in): the kinds of the negative-transfer screen and its rule list ("v52" in parse_rules; spec order)
+KINDS_V52 = ("flat", "pooled", "last", "wflat", "pmix", "sgate", "oracle-switch", "oracle-cand")
+ORACLES_V52 = ("oracle-switch", "oracle-cand")      # read the truth: diagnostics, not methods
+RULES_V52 = ("original", "flat", "pooled", "last", "wflat:0", "wflat:0.02", "wflat:0.1", "wflat:0.25", "wflat:0.5",
+             "wflat:0.51", "wflat:0.75", "wflat:1", "mix:log:0", "mix:log:0.1", "mix:logpt:0.1", "pmix:0.25", "pmix:1",
+             "pmix:4", "sgate:8", "sgate:all", "oracle-switch", "oracle-cand")
 
 
 # ------------------------------------------------------------------------------------------------------------- rules
 def parse_rule(s: str) -> dict:
     """Rule string -> dict(label, kind, ...): kind original | strict (eps) | accum (K) | mix (util, share) | pred
     (delta: bool, mix: None or (util, share)) | pred-chi (level, sig: bool = the fit's noise variance in place of
-    the fuser's s2, delta True, mix None) | ugate (level).  Raises ValueError on anything else."""
+    the fuser's s2, delta True, mix None) | ugate (level); v5.2: flat | pooled | last | wflat (W) | pmix (C) | sgate
+    (K: int, None = every candidate) | oracle-switch | oracle-cand (both with oracle: True).  Raises ValueError on
+    anything else."""
     lab = str(s).strip()
     p = lab.split(":")
     try:
@@ -109,18 +147,46 @@ def parse_rule(s: str) -> dict:
             if not 0.0 < lv <= 1.0:
                 raise ValueError
             return dict(label=lab, kind="ugate", level=lv)
+        if len(p) == 1 and p[0] in ("flat", "pooled", "last"):           # v5.2 from here on
+            return dict(label=lab, kind=p[0])
+        if len(p) == 1 and p[0] in ORACLES_V52:
+            return dict(label=lab, kind=p[0], oracle=True)
+        if p[0] == "wflat" and len(p) == 2:
+            wf = float(p[1])
+            if not 0.0 <= wf <= 1.0:
+                raise ValueError
+            return dict(label=lab, kind="wflat", W=wf)
+        if p[0] == "pmix" and len(p) == 2:
+            cc = float(p[1])
+            if not (math.isfinite(cc) and cc > 0.0):
+                raise ValueError
+            return dict(label=lab, kind="pmix", C=cc)
+        if p[0] == "sgate" and len(p) == 2:
+            if p[1] == "all":
+                return dict(label=lab, kind="sgate", K=None)
+            k = int(p[1])
+            if k < 1 or str(k) != p[1]:
+                raise ValueError
+            return dict(label=lab, kind="sgate", K=k)
     except ValueError:
         pass
     raise ValueError(f"borrow rule {lab!r}: one of original, strict:E (E > 0), accum:K (K >= 1), mix:U:A (U in "
                      f"{', '.join(MIX_UTILS)}, 0 <= A < 1), pred, pred:nodelta, pred+mix, pred-chi:L[:sig] (0 < L < 1), "
-                     f"ugate:L (0 < L <= 1)")
+                     f"ugate:L (0 < L <= 1), flat, pooled, last, wflat:W (0 <= W <= 1), pmix:C (C > 0), sgate:K (K >= 1), "
+                     f"sgate:all, oracle-switch, oracle-cand")
+
+
+def is_v52(rl: dict) -> bool:
+    """True for a v5.2 rule (a parse_rule dict of one of KINDS_V52); False for every earlier one (original and mix too)."""
+    return rl["kind"] in KINDS_V52
 
 
 def parse_rules(items: Sequence[str]) -> List[dict]:
-    """The rules of a run: "original" first (the reference, added when absent), each rule once (by label)."""
+    """The rules of a run: "original" first (the reference, added when absent), each rule once (by label); the item
+    "v52" stands for RULES_V52."""
     out: Dict[str, dict] = {"original": parse_rule("original")}
     for s in items:
-        for x in str(s).split(","):
+        for x in [z for y in str(s).split(",") for z in (RULES_V52 if y.strip() == "v52" else (y,))]:
             if x.strip():
                 r = parse_rule(x)
                 if r["label"] in out and r["label"] != "original":
@@ -184,6 +250,63 @@ def mix_estimate(mean_loc, mean_rec, lam) -> np.ndarray:
     """(1 - lambda) mean_loc + lambda mean_rec."""
     lam = np.asarray(lam, float)
     return (1.0 - lam) * np.asarray(mean_loc, float) + lam * np.asarray(mean_rec, float)
+
+
+# ------------------------------------------------------------------------------------------------------------- v5.2
+def proj_log_value(L, N, s2, alpha, C: float) -> np.ndarray:
+    """pmix: log u = -C alpha N L / (2 s2), L = the mean squared error of a filter's projected prediction
+    y_sim(x, E theta) on the batch's N points, s2 = the fuser's likelihood scale of the batch, alpha = its coverage weight
+    (applied here, once); alpha = 0 gives 0 whatever the rest (a gated batch has no s2: pass nan).  Elementwise over
+    arrays; scalars give a scalar."""
+    L, N, s2, alpha = np.broadcast_arrays(*(np.asarray(v, float) for v in (L, N, s2, alpha)))
+    on = alpha != 0.0
+    if not (math.isfinite(float(C)) and float(C) > 0.0):
+        raise ValueError("proj_log_value: C > 0")
+    if not (np.all(alpha[on] > 0.0) and np.all(s2[on] > 0.0)):      # also refuses nan
+        raise ValueError("proj_log_value: alpha >= 0, and s2 > 0 where alpha > 0")
+    out = np.zeros(L.shape)
+    out[on] = -float(C) * alpha[on] * N[on] * L[on] / (2.0 * s2[on])
+    return out[()]
+
+
+def logit_path(lu_rec: Sequence[float], lu_loc: Sequence[float], lam0: float = LAM0) -> Tuple[np.ndarray, np.ndarray]:
+    """(lambda, log odds) after each batch s = 1..S from accumulated log odds: logit lambda_s = logit lambda_0 +
+    sum_{r <= s} (lu_rec[r] - lu_loc[r]), lambda_s = expit of it.  The values of a longer path start with those of a
+    shorter one (sequential sums): a path may be continued.  Both log values -inf: no information (difference 0); one
+    of them, or lambda_0 = 0 or 1: infinite log odds from there on (lambda_0 = 0: zeros, rec unused)."""
+    lr, lo = np.asarray(lu_rec, float), np.asarray(lu_loc, float)
+    if lr.shape != lo.shape or lr.ndim != 1:
+        raise ValueError("logit_path: two 1-D arrays of the same length")
+    if not 0.0 <= float(lam0) <= 1.0:
+        raise ValueError("logit_path: 0 <= lambda_0 <= 1")
+    if np.any(np.isnan(lr) | np.isnan(lo) | (lr == np.inf) | (lo == np.inf)):
+        raise ValueError("logit_path: log predictive values must be finite or -inf")
+    cur, out = float(logit(float(lam0))), np.empty(len(lr))
+    for s in range(len(lr)):
+        if math.isfinite(cur) and not (lr[s] == -np.inf and lo[s] == -np.inf):
+            cur += float(lr[s]) - float(lo[s])
+        out[s] = cur
+    return expit(out), out
+
+
+def sgate_weights(D2: np.ndarray, n: int, K, beta: float, eps: float) -> Tuple[np.ndarray, np.ndarray, float]:
+    """sgate: (positions, omega, lambda) from the window distances D2 [number of candidates] = D_n(a)^2 of every
+    candidate (no threshold applied).  positions = the K smallest D2 in increasing order (ties: the earlier position; K
+    None or above the number of candidates: all), omega = exp(-beta n D2) normalised over them, lambda = S / (S +
+    exp(-beta eps^2)) with S = mean exp(-beta D2) over them: the prior is lambda sum_a omega_a s_a + (1 - lambda) U.
+    No candidate: empty arrays and lambda 0."""
+    D2 = np.asarray(D2, float)
+    if D2.ndim != 1 or not np.all(np.isfinite(D2)):
+        raise ValueError("sgate_weights: a 1-D array of finite squared distances")
+    if K is not None and int(K) < 1:
+        raise ValueError("sgate_weights: K >= 1 or None")
+    if D2.size == 0:
+        return np.zeros(0, int), np.zeros(0), 0.0
+    pos = np.argsort(D2, kind="stable")[:None if K is None else int(K)]
+    d = D2[pos]
+    om = np.exp(-float(beta) * n * (d - d[0]))
+    log_S = float(logsumexp(-float(beta) * d)) - math.log(len(d))
+    return pos, om / om.sum(), float(expit(log_S + float(beta) * float(eps) ** 2))
 
 
 # ------------------------------------------------------------------------------------------------------------- pred
