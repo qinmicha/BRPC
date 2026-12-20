@@ -93,6 +93,8 @@ both before evaluating the fresh seeds. Only the frozen challenger may claim suc
     early revisits;
 (c) a strictly smaller score than the frozen W.
 Each condition is reported separately, with the failing settings named.
+The kappa 0 jobs (H and P) are excluded from (a), (b), (c) and the score; their own (a) and (b) are a descriptive table only
+(added 2026-12-20, before any v5.2 result of the validation or fresh seeds was opened; development seeds had been seen (and one 12-segment, 64-particle smoke run of seed 1020)).
 
 ## Code interface (shared by both screens)
 borrow_rules.parse_rule returns dict(label, kind, ...) with kind flat | pooled | last | wflat (W) | pmix (C) | sgate (K: int or

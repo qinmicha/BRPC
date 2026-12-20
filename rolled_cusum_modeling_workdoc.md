@@ -7680,29 +7680,32 @@ stores the commit and lists uncommitted files, with a warning):
 Without `--choose` and `--frozen`: an inspection; one of the two folders is enough (its score is then that of one family and is
 marked so). Files of other seeds in the folders are ignored.
 
-**Output.** `tables.md`: the conditions for the frozen challenger (only with `--frozen`), the score ranking, (a), (b), (c) for every
+**Output.** `tables.md`: at a glance (per setting the early MAE at revisits / first visits of flat, original, W, the challenger, the
+best non-oracle rule and oracle-switch), the conditions for the frozen challenger (only with `--frozen`), the score ranking, (a), (b), (c) for every
 other non-oracle rule (post hoc, not a claim), per setting the levels, the paired differences to flat, original and W, Original
-BRPC (flat at kappa 0) next to flat, mix:log:0 against wflat:0.51, the loss tracking of pmix, MAE by n. `summary.csv`: every rule,
+BRPC (flat at kappa 0) next to flat, (a) and (b) at kappa 0 (descriptive), mix:log:0 against wflat:0.51, the loss tracking of pmix, MAE by n. `summary.csv`: every rule,
 metric, window (early, all n, each n), split and per-seed value. `frozen.json`: W, challenger, scores of all rules, seeds, commit.
 
 **Numbers.** Per seed first (both phases pooled), then over the seeds. MAE(rule) / MAE(flat) is a ratio of seed-pooled means
 (numerator and denominator averaged over the seeds before the division), in the score and in (a). Score = half the mean ratio of
-the 8 1-D settings + half that of the 4 PlantSim settings. plant1 gets no interval and no p.
+the 8 1-D settings + half that of the 4 PlantSim settings. plant1 gets no interval and no p. |Delta| and |paired difference| below
+1e-9 count as ties (0): without this, rounding alone moves NTR_0 by up to 0.1 in small settings.
 
 **Stops.** A setting x seed without its JSON (10 1-D jobs, 4 PlantSim streams); a stream twice, also under another seed; a file
 that is not what its name says; files that differ in rules, particles, horizon, phases or tuned settings; records in which a rule
-that does not fire is not the local estimate. `--choose` does not overwrite a frozen.json. `--frozen` refuses seeds of the
-choice, other run settings than the choice's and the choice's folder as `--out`. The seeds 1030-1032 are refused without
-`--frozen`.
+that does not fire is not the local estimate. `--choose` and `--frozen` need the specification's run settings (rules, 1024 particles,
+n <= 6, eps 0.45, beta 1, m 6, w_flat 0.02). `--choose` does not overwrite a frozen.json. `--frozen` refuses seeds of the choice,
+other run settings than the choice's, the choice's folder as `--out` and a frozen.json whose W or challenger is not the first
+smallest of its own scores. The seeds 1030-1032 need `--frozen` with a choice made on exactly 1020-1022; without it they are
+refused before a file is read.
 
 **Choices the specification leaves open.** (i) First-visit MAE of (a) on history-eligible queries: the first segment of a stream
 has no history, every rule equals flat there, and including it would only pull the ratio to 1. (ii) NTR, mean max(Delta, 0), false
 recall, first-visit firing, hmass and lam are shown for n <= 3; for all n they are in summary.csv. (iii) hmass averages over all
-queries (0 where not fired), lam over the queries where rec fires. (iv) The kappa 0 jobs are in neither the score nor (a), (b).
-(v) Ties between values of W go to the smaller W.
+queries (0 where not fired), lam over the queries where rec fires. (iv) Ties between values of W go to the smaller W.
 
-**Checks.** `python -m calib.recall.test_summarize_v52 [test ...]` (10 s): the metrics of a six-query seed, sign-flip p, t interval,
-score, conditions at their limits and diagnostics by hand; choice and frozen evaluation on synthetic folders of all 14 jobs (one
-fails (a) in one named setting, one succeeds); 31 refusals; tiny runs of both screens read and compared with a loop over the raw
+**Checks.** `python -m calib.recall.test_summarize_v52 [test ...]` (15 s): the metrics of a seven-query seed, sign-flip p, t
+interval, score, conditions at their limits and diagnostics by hand; choice and frozen evaluation on synthetic folders of all 14
+jobs (only (a), only (b), only (c) fails, or none; one where other rules than the frozen ones are best); 56 refusals; tiny runs of both screens read and compared with a loop over the raw
 JSON. Run by hand on full-size development runs (1-D and PlantSim, choice on seed 10, frozen evaluation on seed 11): 3 s per
 seed. These two seeds were only used to check the program.
