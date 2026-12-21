@@ -572,10 +572,12 @@ def tables(P: dict, P2: dict, RD: dict, A: dict, BC: dict, dev: str = "") -> str
     for k, x in RD["K"].items():
         for i, cc in enumerate(x["conditions"]):
             rows.append([k, cc["name"], f"{cc['op']} {f4(cc['limit'])}", f"{f4(cc['value'])} {yn[cc['met']]}"]
-                        + [f4(RD["beside"][r][k]["conditions"][i]["value"]) if i < len(RD["beside"][r][k]["conditions"]) else "-"
+                        + [(f4(RD["beside"][r][k]["conditions"][i]["value"]) + f" (limit {f4(RD['beside'][r][k]['conditions'][i]['limit'])})")
+                           if i < len(RD["beside"][r][k]["conditions"]) else "-"
                            for r in BESIDE]
                         + [f4(RD["secondary"]["K"][k]["conditions"][i]["value"]) if "secondary" in RD else "-"])
-    md += table(["K", "condition", "limit", PRIMARY] + [f"{r} (no role)" for r in BESIDE] + [f"{PRIMARY}, secondary (no role)"], rows)
+    md.append("PIT values are recorded to 6 decimals: a K2 margin within 7.5e-7 of its limit is not decided by these numbers (recompute).")
+    md += table(["K", "condition", f"limit ({PRIMARY})", PRIMARY] + [f"{r} (no role)" for r in BESIDE] + [f"{PRIMARY}, secondary (no role)"], rows)
     md += ["## The correction: a per run (standardised y units)", "",
            "a = sign(rbar) max(|rbar| - 0.10 / sqrt(N), 0) from the calibration rows of the version's levels; the same for B3, B5, "
            "B7 (real responses) and for B4, B6 [SYNTHETIC RESPONSE] (checked). d(theta) = a clip((theta - 12) / 3, 0, 1)."]

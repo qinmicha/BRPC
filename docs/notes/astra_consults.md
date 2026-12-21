@@ -645,3 +645,41 @@ Average splits within seeds, then seeds, then form ratios. Report all three pair
 No files changed or model runs launched.
 
 **Action.** Adopted as v5.6 (docs/notes/v56_spec.md), to run after v5.5.
+
+
+## 9. code review of v5.5 (2026-12-20)
+
+### Question
+
+````
+Code review, read-only (no file changes; you may run `OMP_NUM_THREADS=1 .venv/Scripts/python -m calib.recall.test_v55` and small runs with seed 999 / split ids >= 950 only; never seeds 1050-1052).
+
+Commit 9e15121 on branch recall-v5.2 (diff against fb83e7c) implements docs/notes/v55_spec.md, the cross-fitting design you gave in consultation 7
+(docs/notes/astra_consults.md): row geometry with calibration blocks (calib/recall/dim_real.py v55_rows, cal_residuals, emu_corr, PlantProblem.corr),
+d(theta) = a clip((theta-12)/3,0,1) at particle theta via lik_sim (calib/recall/dim_screen.py), the launcher figs/recall/logs/s05_v55_run.sh (900 runs),
+the summary calib/recall/summarize_v55.py (validation, primary leave-one-level-out / secondary assembly, K1-K7, keep / ask / drop) and calib/recall/test_v55.py.
+An independent review found nothing serious (minor: resume by file existence, now with the commit in the START line; K7 vacuous for B3 at 5/10 min since d = 0 there).
+Smoke output: /private/tmp/claude-501/s/202570774666/scratchpad/v55_smoke.
+
+Find anything that would make the 900-run study wrong or the verdict misleading relative to your design and the spec: geometry, a, where d acts, common random
+numbers across versions, assembly, measures, K1-K7 thresholds and the keep / ask / drop logic. Ranked list, file:line, concrete failure, fix; or say it is ready to run.
+At most 600 words.
+````
+
+### Answer
+
+**Ready to run.** I found no blocking defect in `9e15121` against the specification and consultation 7. Two low-severity findings remain.
+
+1. **Low — `calib/recall/dim_borrow.py:230`, `summarize_v55.py:480–483` — K2 precision.** The inherited calibration record rounds each PIT to six decimals before aggregation, despite the decision tolerance of \(10^{-9}\). I reproduced a boundary case with baseline PIT 0.700000 and corrected PIT 0.6000004. K2 fails at full precision and passes after recording, changing the verdict from drop to ask when the other smoke readings are retained. The maximum displacement of the K2 margin is \(7.5\times10^{-7}\). This is unlikely to matter. Preserve unrounded PIT for v5.5 decisions, or flag results within that margin for verification.
+
+2. **Low — `calib/recall/summarize_v55.py:571–578` — Misleading K2 comparison column.** The table displays the primary rule’s K2 limit alongside every descriptive rule, although each has its own baseline PIT. In the smoke output, the displayed limit is 0.1390, whereas original’s actual limit is 0.1379 and sgate:8’s is 0.1392. The underlying calculations and primary verdict are correct. Label the column “primary limit” or display each rule’s own K2 limit.
+
+**Verified.** The calibration blocks, duplicate removal, screening permutations, chunks, synthetic noise indexing, amplitude estimator and particle-level correction agree with the design. Retrieval stays unchanged, and the random-number streams are shared across versions. Both assemblies, eligibility masks, aggregation order, K1–K7 thresholds and keep/ask/drop branches are correct.
+
+One qualification to the independent review: **K7 at 5/10 minutes is not mathematically vacuous** (`dim_real.py:227–231`, `dim_screen.py:691–693`). Although \(d(\theta^*)=0\), particles above 12 minutes and corrected competing histories can affect estimates. B3 tied exactly in both supplied splits, but B5’s 5-minute coverage changed by −0.0208. Retain those checks.
+
+I independently reconstructed the measures and decisions from all 60 supplied smoke JSONs. Both assemblies matched, including the primary failure of K1 and K2 despite a 0.0556 coverage increase. The targeted `t_paths` test also passed in BRPC.
+
+No files changed. No evaluation seeds were run.
+
+**Action.** Study launched from 9e15121. Finding 2 fixed (each rule's own K2 limit shown); finding 1: the tables now flag that a K2 margin within 7.5e-7 must be recomputed. K7 at 5/10 min kept.
