@@ -124,7 +124,8 @@ candidates' smoothed laws and the flat reference), pmix's projected errors and f
 (gp_fit, ugate's draws, accum-pool's pooled curves) and the true-curve distances (evaluation): retrieval sees no c.
 Emulator correction (v5.5, dim_screen --emu_corr; dim_screen.lik_sim): y_sim + d(theta) in the same places as c, d at the
 theta of every particle (filters, candidates' smoothed laws), of the flat reference's theta set (pred), of the projected
-estimate (pmix) and of the estimate (fc_se); nowhere in retrieval or in the true-curve distances.
+estimate (pmix) and of the estimate (fc_se); nowhere in retrieval or in the true-curve distances.  v5.7 (--emu_corr_form v57):
+the same places, with its shape d = a h(theta) (dim_real.PlantProblem.corr).
 """
 from __future__ import annotations
 

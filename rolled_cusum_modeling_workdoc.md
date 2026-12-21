@@ -7957,3 +7957,73 @@ every reading at its limit (at, within, beyond the tolerance; nan; the seed coun
 emu without a role; each statement). test_v53 and test_v55 pass with the change. Smoke (seed 999, ids 950-951, 40 runs, 2
 workers, 1024 particles): all ran, the summary validates them (development set; one seed, so reading 3's seed count fails by
 construction there).
+
+### v5.7 rising theta-dependent emulator correction with noise-based shrinkage (PlantSim) (2026-12-21)
+
+Fixed before any run: `docs/notes/v57_spec.md` (binding; design in consultation 11 of the consultation log in `docs/notes`); all
+it does not change is v5.5 (`docs/notes/v55_spec.md`). Exploratory: the shape was chosen after seeing v5.5's held-out results; a
+failure closes the correction programme on the existing PlantSim rows. Code: `calib/recall/dim_real.py` (`CORR_FORMS`, `h57`,
+`v57_estimate`, `emu_corr_v57`, `emu_corr(..., form=)`, `PlantProblem.corr_form`, `make_real_stream(..., corr_form=)`),
+`dim_screen.py` (flag `--emu_corr_form`, the header; `lik_sim` unchanged: it already calls `PlantProblem.corr`), `dim_borrow.py`
+(text only), `summarize_v57.py` and `test_v57.py` (new), `figs/recall/logs/s07_v57_run.sh` (new, gitignored: `git add -f`).
+Opt-in: without `--emu_corr_form v57` (default `v55`) every batch, record and printed line is that of commit 65fd3c3 (checked
+bit for bit: v5.5 correction runs of each arm kind, v5.4's intercept, plant1, the 2-D family; three runs of the v5.5 smoke at
+M = 1024 reproduce their JSON and text).
+
+**Correction (`--emu_corr VERSION --emu_corr_form v57`).** d(theta) = a h(theta), h(theta) = (theta / 20) clip((theta - 12) / 3,
+0, 1), theta in minutes at each particle (`PlantProblem.corr` with `corr_form = "v57"`): 0 up to 12 min, theta / 20 from 15 min
+(0.75, 1, 1.25, 1.5 at 15, 20, 25, 30). It acts where v5.5's d acts (fuser log likelihood, min SSE and s_t^2, every borrow
+likelihood or projection, all through `lik_sim`); not in retrieval, the true-curve distances, motion or floor. Estimator on the
+calibration rows of the version's levels (v5.5's rows, responses and versions): r_i = y_s,i - y_sim(x_i, theta*_i)
+(`cal_residuals`), h_i = h(theta*_i), S = sum h_i^2, b = sum h_i r_i / S, tau = sqrt(sum_L n_L h(L)^2 s_L^2) / S (s_L the sample
+sd, ddof 1, of the residuals of level L, n_L = 20 their number), a = sign(b) max(|b| - tau, 0) (`v57_estimate`). V0: a = 0, the
+run without `--emu_corr` number for number. `real_info['emu_corr']`: version, form, shape, response, levels, cal_block (rng for
+emu), a, b, tau, S, N, per_level {minutes: n, s, h}, rows; the header names a, b, tau and S. Refused: `--emu_corr_form v57`
+without `--emu_corr`, an unknown form, and all v5.5 refuses. On the smoke (seed 999, K 950-951): real a +0.0195 .. +0.0258 (b
++0.0224 .. +0.0286, tau 0.0023-0.0036); synthetic a +0.0013 .. +0.0098 (tau 0.0096-0.0134); in test_v57's sample (seeds
+998-999, five splits) 14 of 25 synthetic a are 0 (shrinkage) and some are negative.
+
+**Commands.** 900 runs: arms B3-B7 of v5.5, seeds 1070-1072 with K = 300 + 10 (seed - 1070) + j, j = 0..9 (block j = K mod 10),
+versions V0 V15 V20 V25 V30 Vall, settings of v5.5 plus `--emu_corr_form v57` (BRPC_V57_WORKERS default 5, BRPC_V57_ARMS,
+BRPC_V57_VERSIONS; development only, all three together and never the study seeds or folder: BRPC_V57_SEEDS, BRPC_V57_IDS,
+BRPC_V57_OUT, marked DEVELOPMENT in the START line). The launcher starts only if dim_real knows the v57 form. Then the summary,
+which needs all 900:
+
+    bash tools/mac/job.sh start v57 -- bash figs/recall/logs/s07_v57_run.sh
+    .venv/Scripts/python -m calib.recall.summarize_v57     # --dir figs/recall/s07/v5.7 --out <dir>
+
+One run (screen seconds at M = 1024, one thread, 4 workers busy: B7 4.5, B3 / B4 8.6, B5 / B6 11.7; versions alike; about 3 s more
+for start-up): the 60-run smoke took 164 s wall on 4 workers, so the 900 runs about 35 min on 5 workers.
+
+    .venv/Scripts/python -m calib.recall.dim_screen --real plant1-replay --real_batch 20 --row_split v55 --response real \
+        --split_id 950 --seeds 999 --emu_corr V25 --emu_corr_form v57 --s2 floor --particles 1024 --M_query 1024 \
+        --mc_scale auto --horizon 6 --sources flat --borrow original flat wflat:0.1 wflat:0.25 wflat:0.5 sgate:8 \
+        oracle-switch --calib --json out.json
+
+Output `figs/recall/s07/v5.7/<arm>_s<seed>_k<K>_<version>.json` and `.txt`, `tables.md`, `summary.json`; log
+`figs/recall/logs/s07_v57_run.log` (START with date, commit, changed files under calib and counts, DONE rc=, MISSING, ALLDONE;
+exit code 1 if a JSON is missing). A development set: `summarize_v57 --dir <runs> --seeds 999 --ids 950 951`.
+
+**Summary.** v5.5's validation, assembly, measures, readings K1-K7 (`summarize_v55.LIMITS`, tolerance 1e-9, nan fails) and
+verdict, unchanged (its functions), on records with the v57 form; the correction check recomputes a, b, tau, S and per level n,
+s, h from the rows (tolerance 1e-9) and the firing record of every rule is checked. Consequence: keep (all hold) or ask (K1 alone
+fails while B3's coverage rises by >= 0.04): request new PlantSim output (three 200-row panels at each of 5-30 min, 3,600 rows,
+x random in the physical box, balanced R; with ask the correction is not kept); drop: the correction programme on the existing
+rows closes. Beside, without a role: b, tau, a per run and version (real, synthetic); mean PIT per level of every calibration rule
+and of the entrance laws, baseline and corrected, with the mean over 5-25 min of |level mean PIT - 0.5| (cancellation; levels
+without a law left out and counted: B7 has no 5-min query); NTR_0, NTR_0.02, positive excess and firing of every rule but flat
+on early queries, baseline and corrected, per visit, to 4 decimals with (events / queries) pooled; bias change per level with
+d = a h(theta*).
+
+**Checks.** `python -m calib.recall.test_v57 [test ...]` (85 checks, about 85 s): h by hand; the estimator by loops for every
+version, both responses, several seeds and splits, and on made-up residuals (a > 0, a < 0, the a = 0 shrinkage branch, b just
+inside tau; refusals); lik_sim, min SSE, the fuser's and the borrow filters' likelihoods with a h(theta of the particle) by loops;
+retrieval unchanged; a simulator with the known offset y_sim - 0.1 h(theta) corrected by the v57 d of a = 0.1 = the unbiased run
+to 1e-9 in every borrow path, biased without d, and left biased at 25 min by v5.5's shape; V0 with v57 = the run without the
+flag; `--emu_corr_form v55` = no flag; a version whose a is 0 = V0; the summary's checks accept runs of each arm; refusals; the
+launcher with a stand-in for python (the 900 command lines from the specification, skip, MISSING / exit 1, development overrides
+all or none, study seeds and folder refused, precheck stderr shown); the summary by loops on made-up records (every stop,
+measures, b / tau / a, level PIT and cancellation, NTR and firing with counts, bias change); every K and the ask branch at their
+limits (with and without the tolerance, 1e-6 beyond and inside), nan, the rules beside and the secondary assembly without a
+role; defaults against commit 65fd3c3. test_v53 to test_v56 pass with the change. Smoke (seed 999, ids 950-951, 60 runs, 4
+workers): all ran (rc 0), the summary validates them (development set: one seed, no reading counts).

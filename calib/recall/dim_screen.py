@@ -113,7 +113,12 @@ minutes, a frozen from the calibration rows of the version's levels (dim_real.em
 [M, N] wherever c of v5.4 acts (the same paths), never in retrieval, the true-curve distances, the transition or the floor.
 Refused with --emu_intercept (kept off) and --retrieval_only.  The label, and so every random number, is that of the run
 without it; V0 (a = 0) is that run number for number.  real_info: v55 (rows) and emu_corr (a, rbar, N, rows).
-Checks: python -m calib.recall.test_dim_screen, test_dim_borrow, test_dim_borrow_v52, test_v53, test_v54, test_v55.  Summary: python -m
+v5.7 (docs/notes/v57_spec.md; PlantSim only): --emu_corr_form v57 (needs --emu_corr; default v55 = the v5.5 correction, number
+for number): d(theta) = a h(theta), h(theta) = (theta / 20) clip((theta - 12) / 3, 0, 1) at each particle's theta in minutes, in
+the same paths as v5.5's d (lik_sim through PlantProblem.corr); a = sign(b) max(|b| - tau, 0) from the same calibration rows
+(dim_real.v57_estimate: b the least-squares coefficient of h, tau from the per-level residual sd).  real_info emu_corr: form
+v57, a, b, tau, S, N, per level n, s, h, rows.
+Checks: python -m calib.recall.test_dim_screen, test_dim_borrow, test_dim_borrow_v52, test_v53, test_v54, test_v55, test_v57.  Summary: python -m
 calib.recall.dim_summarize --dir <folder>; borrow rules: python -m calib.recall.dim_borrow_summarize --dir <folder>.
 """
 from __future__ import annotations
@@ -679,8 +684,8 @@ def systematic_pos(w: np.ndarray, v: np.ndarray) -> np.ndarray:
 def lik_sim(prob, X, TH, f32: bool = False) -> np.ndarray:
     """The simulator of every likelihood and of min SSE: y_sim(X, TH) + c + d(TH) [M, N], c = prob.intercept (v5.4
     --emu_intercept), d = prob.corr(TH) where prob.corr_a is not 0 (v5.5 --emu_corr: one value per row of TH, i.e. per
-    particle, added to all N observations); both absent or 0: y_sim itself, number for number.  f32: prob.ysim32 (dtheta >
-    1).  The mean curves of retrieval call prob.ysim, without c and d."""
+    particle, added to all N observations; v5.7 --emu_corr_form v57: its shape a h(theta)); both absent or 0: y_sim itself,
+    number for number.  f32: prob.ysim32 (dtheta > 1).  The mean curves of retrieval call prob.ysim, without c and d."""
     ys = prob.ysim32(X, TH) if f32 else prob.ysim(X, TH)
     c = float(getattr(prob, "intercept", 0.0))
     a = float(getattr(prob, "corr_a", 0.0))
@@ -1255,9 +1260,13 @@ def brief(rec: dict) -> str:
             + " [SYNTHETIC RESPONSE]" * arm["synthetic_response"]) if "row_split" in arm else "") + (
         f", emulator intercept c {ei['c']:+.6f} ({ei['source']})" if ei else "") + (
         f", calibration block {v5['cal_block']}" if v5 else "") + (
-        (f", emulator correction {ec['version']}: " + (
-            f"a {ec['a']:+.6f} (rbar {ec['rbar']:+.6f}, N {ec['N']}, levels {' '.join(map(str, ec['levels']))} min; "
-            f"{ec['shape']})" if ec["N"] else "none (a = 0)")) if ec else "")
+        (f", emulator correction {ec['version']} (form v57): " + (
+            f"a {ec['a']:+.6f} (b {ec['b']:+.6f}, tau {ec['tau']:.6f}, S {ec['S']:.4f}, N {ec['N']}, levels "
+            f"{' '.join(map(str, ec['levels']))} min; {ec['shape']})" if ec["N"] else "none (a = 0)"))
+         if ec and ec.get("form") == "v57" else
+         (f", emulator correction {ec['version']}: " + (
+             f"a {ec['a']:+.6f} (rbar {ec['rbar']:+.6f}, N {ec['N']}, levels {' '.join(map(str, ec['levels']))} min; "
+             f"{ec['shape']})" if ec["N"] else "none (a = 0)")) if ec else "")
     lines = [f"{rec['label']} seed {rec['seed']} {rec['phase']}{arm}: T={rec['T']} segments={rec['n_segments']} queries={len(vis)} "
              f"(rev {int((vis == 'rev').sum())}); M history {rec['M']}, M query {rec.get('M_query', rec['M'])}; mean-curve "
              f"scale c {mcs.get('c', 1.0):.4f} (S {mcs.get('S_problem', float('nan')):.4f}, S_1D {mcs.get('S_1D', float('nan')):.4f}); "
@@ -1335,6 +1344,9 @@ def main(argv=None) -> int:
                          "at each particle's theta (minutes), a from the calibration rows of the version's levels: V0 (none, "
                          "a = 0), V15, V20, V25, V30 (the other three upper levels), Vall (all four); every likelihood and min "
                          "SSE, not the mean curves; default off")
+    ap.add_argument("--emu_corr_form", default="v55", metavar="FORM",
+                    help="v5.7, with --emu_corr only: v55 (default, the v5.5 correction) or v57 = d(theta) = a h(theta), "
+                         "h = (theta / 20) clip((theta - 12) / 3, 0, 1), a = sign(b) max(|b| - tau, 0) (dim_real.v57_estimate)")
     ap.add_argument("--tuned", default=TUNED)
     ap.add_argument("--json", default=None, help="write the record(s) here (atomic; one seed and phase per file)")
     ap.add_argument("--check_theta", action="store_true", help="theta* identifiability check only")
@@ -1365,6 +1377,12 @@ def main(argv=None) -> int:
             raise SystemExit("--emu_corr with --emu_intercept: v5.5 keeps the intercept off")
         if a.retrieval_only:
             raise SystemExit("--emu_corr acts on the fuser's likelihoods only: not with --retrieval_only")
+    if a.emu_corr_form != "v55":
+        from . import dim_real
+        if a.emu_corr_form not in dim_real.CORR_FORMS:
+            raise SystemExit(f"--emu_corr_form {a.emu_corr_form!r}: one of {', '.join(dim_real.CORR_FORMS)}")
+        if a.emu_corr is None:
+            raise SystemExit(f"--emu_corr_form {a.emu_corr_form} needs --emu_corr VERSION")
     S = load_settings(a.tuned)
     if a.retrieval_only:
         a.s2 = []
@@ -1389,7 +1407,8 @@ def main(argv=None) -> int:
         cov = a.cov or ["none"]
         for seed in a.seeds:
             st = dim_real.make_real_stream(a.real, seed, batch=a.real_batch, row_split=a.row_split, split_id=a.split_id,
-                                           response=a.response, intercept=a.emu_intercept, corr=a.emu_corr)
+                                           response=a.response, intercept=a.emu_intercept, corr=a.emu_corr,
+                                           corr_form=a.emu_corr_form)
             rec = screen_stream(st, S, M=a.particles, horizon=a.horizon, s2_modes=a.s2, cov_modes=cov, kappa=a.kappa,
                                 eval_kind="sobol", n_eval=a.n_eval, seed=seed, phase="real", sources=a.sources,
                                 M_query=m_query(st.fam.dth), mc_scale=a.mc_scale, borrow=borrow())

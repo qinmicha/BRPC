@@ -74,6 +74,14 @@ factory_aggregated.npz; the transforms of calib/run_plantSim_v3_std.py, init_pip
     of the levels of the version (EMU_CORR: V0 none = no correction; V15, V20, V25, V30 the other three upper levels; Vall all
     four), N = their number (60 or 80), y_s the run's responses (real, or emu of K).  info["emu_corr"]: version, a, rbar, N,
     the threshold, levels and rows (ids, sorted).
+  Emulator correction, v5.7 form (docs/notes/v57_spec.md; dim_screen --emu_corr VERSION --emu_corr_form v57; default v55 =
+    the v5.5 correction above, number for number): d(theta) = a h(theta), h(theta) = (theta / 20) clip((theta - 12) / 3, 0, 1),
+    theta in minutes, at each particle's theta (PlantProblem.corr with corr_form "v57"; the same places as v5.5's d).  On the
+    calibration rows i of the version's levels (the same rows and responses as v5.5): r_i = y_s,i - y_sim(x_i, theta*_i)
+    (cal_residuals), h_i = h(theta*_i), S = sum_i h_i^2, b = sum_i h_i r_i / S, tau = sqrt(sum_L n_L h(L)^2 s_L^2) / S with n_L
+    the number and s_L the sample sd (ddof 1) of the residuals of level L, a = sign(b) max(|b| - tau, 0) (v57_estimate).
+    info["emu_corr"]: version, form "v57", shape, response, levels, the block, a, b, tau, S, N, per level (minutes) n, s and
+    h, rows (ids, sorted); V0: no rows, a = 0 (no correction).
   Noise sd sigma = 0.10 in the mean curve AND as the floor of s_t^2 (variant "floor"): the emulator's held-out error,
   RMS of y_s - y_sim(x, theta) over the npz TEST rows (the split above) inside the physical x box = 0.103 (24 rows;
   heldout_rms(); all 400 test rows: 0.189, most of them outside the box).  Not the misfit at the true theta of the
@@ -125,6 +133,10 @@ EMU_CORR = {"V0": (), "V15": (20, 25, 30), "V20": (15, 25, 30), "V25": (15, 20, 
             "Vall": (15, 20, 25, 30)}                    # the levels (minutes) whose calibration rows fit d
 CORR_KNOT, CORR_WIDTH = 12.0, 3.0                        # d(theta) = a clip((theta - 12) / 3, 0, 1), minutes
 CORR_SHAPE = "d(theta) = a clip((theta - 12) / 3, 0, 1), theta in minutes, at each particle's theta"
+CORR_FORMS = ("v55", "v57")                              # --emu_corr_form: v5.5's d (the default) or v5.7's (module text)
+V57_SCALE = 20.0                                         # v5.7: h(theta) = (theta / 20) clip((theta - 12) / 3, 0, 1), minutes
+CORR_SHAPE_V57 = ("d(theta) = a h(theta), h(theta) = (theta / 20) clip((theta - 12) / 3, 0, 1), theta in minutes, at each "
+                  "particle's theta")
 RCAM_REASON = ("RCAM wind jump is not suitable for the recall screen: y = Va + theta exactly (closed form, no "
                "discrepancy), so theta = y - x on every row; no theta level is revisited (closest pair 2.5 m/s apart); "
                "rows 3000-5999 hold theta = 0 (an artifact of the generator).")
@@ -207,6 +219,7 @@ class PlantProblem:
     unit = "min"
     intercept = 0.0                                  # v5.4 emulator intercept c (make_real_stream(..., intercept=True))
     corr_a = 0.0                                     # v5.5 amplitude a of d(theta) (make_real_stream(..., corr=VERSION))
+    corr_form = "v55"                                # v5.7: "v57" = d(theta) = a h(theta) (make_real_stream(..., corr_form=))
 
     def __init__(self, prior_min=(3.0, 21.0), box=None):
         self.emu = emulator()
@@ -226,8 +239,11 @@ class PlantProblem:
 
     def corr(self, TH) -> np.ndarray:
         """v5.5: d(theta) [M] at the standardised thetas TH (one per particle): a clip((theta - 12) / 3, 0, 1), theta in
-        minutes; dim_screen.lik_sim adds it to y_sim of every observation of the particle."""
+        minutes; dim_screen.lik_sim adds it to y_sim of every observation of the particle.  corr_form "v57" (v5.7): a h(theta),
+        h = h57."""
         th = self.err_zero + self.err_scale * np.asarray(TH, float).reshape(-1, 1)[:, 0]
+        if self.corr_form == "v57":
+            return self.corr_a * h57(th)
         return self.corr_a * np.clip((th - CORR_KNOT) / CORR_WIDTH, 0.0, 1.0)
 
     def to_unit(self, X):
@@ -429,10 +445,14 @@ def cal_residuals(response: str = "real", split_id=None) -> np.ndarray:
     return _RES[key].copy()
 
 
-def emu_corr(version: str, seed: int, split_id, response: str = "real") -> tuple:
+def emu_corr(version: str, seed: int, split_id, response: str = "real", form: str = "v55") -> tuple:
     """v5.5: (a, record) of the correction d(theta) of a run (module text): the calibration rows of the levels of the version
     (v55_rows of seed and split id), their residuals under the run's responses, a = sign(rbar) max(|rbar| - 0.10 / sqrt(N), 0).
-    V0: no rows, a = 0 (no correction)."""
+    V0: no rows, a = 0 (no correction).  form "v57": v5.7's estimator (emu_corr_v57)."""
+    if form not in CORR_FORMS:
+        raise SystemExit(f"--emu_corr_form {form!r}: one of {', '.join(CORR_FORMS)}")
+    if form == "v57":
+        return emu_corr_v57(version, seed, split_id, response)
     if version not in EMU_CORR:
         raise SystemExit(f"--emu_corr {version!r}: one of {', '.join(EMU_CORR)}")
     if response not in RESPONSES:
@@ -454,15 +474,85 @@ def emu_corr(version: str, seed: int, split_id, response: str = "real") -> tuple
     return a, dict(rec, a=a, rbar=rbar, N=int(len(rows)), thr=thr, rows=[int(r) for r in rows])
 
 
+def h57(th_min) -> np.ndarray:
+    """v5.7: h(theta) = (theta / 20) clip((theta - 12) / 3, 0, 1) at thetas in minutes (0 up to 12 min, theta / 20 from 15)."""
+    th = np.asarray(th_min, float)
+    return (th / V57_SCALE) * np.clip((th - CORR_KNOT) / CORR_WIDTH, 0.0, 1.0)
+
+
+_MIN: dict = {}
+
+
+def mode1_minutes() -> np.ndarray:
+    """theta* in minutes of every row of mode 1 (index = row id; CustomerLbd_min of physical_data.csv)."""
+    if "th" not in _MIN:
+        _MIN["th"] = plant_frame(1)["CustomerLbd_min"].to_numpy(float)
+    return _MIN["th"].copy()
+
+
+def v57_estimate(r, th_min) -> dict:
+    """v5.7's estimator (module text) from the residuals r of calibration rows and their theta* th_min (minutes): h_i = h(theta*_i),
+    S = sum h_i^2, b = sum h_i r_i / S; per level L (the distinct thetas, ascending) n_L, s_L (sample sd, ddof 1) and h(L);
+    tau = sqrt(sum_L n_L h(L)^2 s_L^2) / S; a = sign(b) max(|b| - tau, 0).  Refuses S = 0 or a level with fewer than 2 rows."""
+    r, th = np.asarray(r, float).reshape(-1), np.asarray(th_min, float).reshape(-1)
+    if r.shape != th.shape:
+        raise ValueError("v57_estimate: one theta per residual")
+    h = h57(th)
+    S = float(h @ h)
+    if not S > 0.0:
+        raise ValueError("v57_estimate: h = 0 at every row (S = 0)")
+    b = float(h @ r) / S
+    per, v = {}, 0.0
+    for L in np.unique(th):
+        m = th == L
+        n = int(m.sum())
+        if n < 2:
+            raise ValueError(f"v57_estimate: {n} row at {L:g} min (s_L needs 2)")
+        s, hL = float(np.std(r[m], ddof=1)), float(h57(L))
+        per[f"{L:g}"] = dict(n=n, s=s, h=hL)
+        v += n * hL * hL * s * s
+    tau = math.sqrt(v) / S
+    m = abs(b) - tau
+    a = math.copysign(m, b) if m > 0.0 else 0.0
+    return dict(a=a, b=b, tau=tau, S=S, N=int(r.size), per_level=per)
+
+
+def emu_corr_v57(version: str, seed: int, split_id, response: str = "real") -> tuple:
+    """v5.7: (a, record) of the correction d(theta) = a h(theta) of a run (module text): the calibration rows of the levels of the
+    version (as v5.5), their residuals under the run's responses and theta*, v57_estimate.  V0: no rows, a = 0 (no correction)."""
+    if version not in EMU_CORR:
+        raise SystemExit(f"--emu_corr {version!r}: one of {', '.join(EMU_CORR)}")
+    if response not in RESPONSES:
+        raise SystemExit(f"--response {response!r}: one of {', '.join(RESPONSES)}")
+    if split_id is None:
+        raise SystemExit("--emu_corr needs --split_id K (the calibration block)")
+    levels = EMU_CORR[version]
+    rec = dict(version=version, form="v57", shape=CORR_SHAPE_V57, response=response, levels=list(levels),
+               cal_block=v55_block(split_id))
+    if response == "emu":
+        rec["rng"] = [54, int(split_id)]
+    if not levels:
+        return 0.0, dict(rec, a=0.0, b=None, tau=None, S=0.0, N=0, per_level={}, rows=[])
+    cal = v55_rows(seed, split_id)
+    rows = np.sort(np.concatenate([cal[lv // 5 - 1][0] for lv in levels]))
+    e = v57_estimate(cal_residuals(response, split_id)[rows], mode1_minutes()[rows])
+    return e["a"], dict(rec, **e, rows=[int(r) for r in rows])
+
+
 def make_real_stream(name: str, seed: int, batch: int = 4, row_split: str = "orig", split_id=None, response: str = "real",
-                     intercept: bool = False, corr=None):
+                     intercept: bool = False, corr=None, corr_form: str = "v55"):
     """A dim_screen stream: batches (x, y, th, seg, reg, N), segments (tau, len, reg, revisit), fam = the problem.
     row_split, split_id, response: the v5.3 redraws (row_split v55: the v5.5 cross-fitting rows); intercept: the v5.4
-    emulator intercept on fam; corr: the version of the v5.5 correction d(theta) on fam, None = off (module text)."""
+    emulator intercept on fam; corr: the version of the v5.5 correction d(theta) on fam, None = off; corr_form: its shape and
+    estimator, v55 (default) or v57 (needs corr; module text)."""
     if name == "rcam":
         raise SystemExit(RCAM_REASON)
     if name not in REAL:
         raise SystemExit(f"--real {name!r}: one of {', '.join(REAL)} (rcam: refused)")
+    if corr_form not in CORR_FORMS:
+        raise SystemExit(f"--emu_corr_form {corr_form!r}: one of {', '.join(CORR_FORMS)}")
+    if corr_form != "v55" and corr is None:
+        raise SystemExit(f"--emu_corr_form {corr_form} needs --emu_corr VERSION")
     B = int(batch)
     check_arm(name, B, row_split, split_id, response)
     if corr is not None and row_split != V55:
@@ -538,7 +628,10 @@ def make_real_stream(name: str, seed: int, batch: int = 4, row_split: str = "ori
                            rows=[int(r) for r in used])
     if intercept:
         prob.intercept, info["emu_intercept"] = emu_intercept(response, split_id)
-    if corr is not None:
+    if corr is not None and corr_form == "v57":
+        prob.corr_form = "v57"
+        prob.corr_a, info["emu_corr"] = emu_corr(corr, seed, split_id, response, form="v57")
+    elif corr is not None:
         prob.corr_a, info["emu_corr"] = emu_corr(corr, seed, split_id, response)
     return SimpleNamespace(seed=int(seed), fam=prob, batches=batches, segments=segments,
                            label=name + ("[SEMI-SYNTHETIC]" if name == "plant1-replay" else "") + (f"[B{B}]" if B != 4 else ""),
