@@ -1,0 +1,347 @@
+# Consultations of the external reviewer (GPT 6.3 Astra, reasoning effort max, read-only)
+
+Every question put to the reviewer and its answer, verbatim, newest last. Command:
+`codex exec -s read-only -m gpt-6.3-astra -c model_reasoning_effort=max -C <repo> -o <answer> - < <prompt>`.
+What was done with each answer follows it under **Action**.
+
+## 1. v5.2 design review (2026-12-20)
+
+### Question
+
+````
+You are reviewing an experiment design, read only. Read docs/notes/v52_spec.md, then docs/notes/recall_versions.md from "## v4.5" on, calib/recall/borrow_rules.py and _borrow_query in calib/recall/quick_theta_screen.py (and calib/recall/dim_borrow.py as needed). Do not edit files. Decide, concretely and briefly:
+1. Are the formulas sound (projected mixture pmix incl. the N_s/(2 s_s^2) scaling and the alpha weighting; soft gate sgate incl. lambda <= 0.55; H1's equivalence claim incl. tempering, moves and fixed share)?
+2. Is the choice rule / success criterion fair and not gameable; anything that would bias it (winner's curse, 3 seeds, common random numbers, dropped queries, freezing at m)?
+3. Metrics: false recall, NTR, seed-level inference: errors?
+4. Any one change you would make before running (no new method families; the owner asked to stop adding methods). Give at most 6 required changes, each with the exact replacement text, and say which are optional.
+````
+
+### Answer
+
+**Verdict — proceed after tightening the evaluation protocol.** The proposed methods are reasonable. The biggest risk is declaring negative transfer solved through averaging, selection noise, or inconsistent denominators.
+
+##### 1. Formulas
+
+- **pmix — sound as a loss-based update.** \(N_sL_j\) restores the batch SSE, so the scaling matches the fuser. Apply \(\alpha_s\) exactly once. Evaluating the simulator at the predictive mean theta is intentionally different from averaging simulator outputs. This is a plug-in score, not predictive evidence. Retrieval uses the same observations subsequently scored, so the diagnostic is in-sample with respect to selection.
+- **sgate — sound.** The exact maximum is \(0.5504527\). The stated 0.55 is rounded. Consequently, `lam > 0.5` measures relatively strong agreement with history under this particular gate. The different exponents for gating and within-history weighting are coherent design choices.
+- **H1 — essentially correct, with an important correction.** The original prior already contains 2% uniform mass. Thus `mix:log:0` corresponds to **`wflat:0.51`**, absent from the proposed grid. Identical tempered likelihood potentials and common Markov transitions preserve the equivalence exactly in ideal filtering. Finite-particle resampling introduces approximation error. Fixed share and `logpt` generally break the equivalence.
+
+##### 2. Experimental fairness
+
+The validation/fresh split is appropriate. The regret subtraction is constant across rules, so it produces exactly the same ranking as normalized MAE. Equal family weighting is defensible.
+
+Three weaknesses matter:
+
+- The validation winner is optimistically selected. Fresh evaluation addresses this only if exactly one challenger and one fixed comparator are frozen.
+- Averaging allows improvements in easy settings to conceal serious negative transfer elsewhere. The revisit criterion is also undefined when original has no gain. This already occurred on 20-row replay in v4.5 (0.508 versus 0.466).
+- Both existing screens skip segments without eligible history ([1-D](calib/recall/quick_theta_screen.py#L1251), [PlantSim](calib/recall/dim_screen.py#L1013)). This matters especially for first-visit reporting.
+
+Common random numbers are appropriate. Freezing retrieval at \(m\) is fair across rules provided the filters continue from their actual states at \(m\).
+
+##### 3. Required changes — exact replacement text
+
+**1. H1 and fixed grid**
+
+> Conditional on the selected history law H, rec = 0.98 H + 0.02 U. With common transition kernels and identical possibly tempered likelihood potentials, unshared whole-batch log-score mixing is equivalent under exact filtering to wflat:W with W = 1 − 0.98 lambda_0. At lambda_0 = 0.5, W = 0.51. Include 0.51 in the fixed grid. The identity does not generally extend to fixed share or logpt.
+
+**2. pmix update**
+
+> log u_j = −C alpha_s N_s L_j / (2 s_s²). For alpha_s = 0 both log utilities are zero. Accumulate log odds directly and apply the logistic transform for reporting and estimation.
+
+The existing [`lambda_update`](calib/recall/borrow_rules.py#L153) makes rounded endpoints absorbing, a real concern with large batch scores.
+
+**3. Query population and implementation**
+
+> Evaluate every rule on identical queries, including non-firing queries with their exact local estimate. Report history-eligible results and all-segment MAE separately, using local fallback when no history exists. Preserve query-level common random numbers. Include the flat weight and actual history indices in prior-cache keys. After m continue particles, weights, adaptive log odds and RNG state from m.
+
+The current memoization keys omit the flat weight in [both](calib/recall/quick_theta_screen.py#L1056) [screens](calib/recall/dim_borrow.py#L288).
+
+**4. Choice and success — my highest-priority change**
+
+> On validation seeds 1020–1022 select one fixed W and one adaptive challenger by the stated score. Eligible challengers are the two shared mixes, pmix and sgate:8. Resolve ties by listed order. Freeze both choices before evaluating seeds 1030–1032. Only the frozen challenger may claim success. Require (a) early first-visit MAE ≤ 1.02 times flat in each setting, (b) in each recurring setting, MAE_flat − MAE_rule ≥ (2/3) max(0, MAE_flat − MAE_original) on early revisits, and (c) a strictly smaller aggregate score than the frozen W. Report each condition separately.
+
+I deliberately recommend stricter, setting-wise safeguards here.
+
+**5. False recall and NTR**
+
+> Define false recall as P(fired | nosim) on history-eligible queries. Report first-visit firing separately. Report prior history mass and posterior expert weight separately. NTRδ = mean 1{err_rule − err_flat > δ} over all eligible queries, including ties and non-firings. Report δ = 0 and 0.02 in each screen’s stated theta units, plus mean max(Delta, 0).
+
+The proposed `lam` conflates different quantities. PlantSim errors are in minutes. First visits can have truly similar history.
+
+**6. Inference**
+
+> Pool phases within seed. Compute paired differences per seed before summarizing across seeds. Report individual differences, descriptive t intervals and two-sided sign-flip p-values under sign symmetry. With three nonzero pairs the minimum p is 0.25. Fixed plant1 results are descriptive only. Replay inference concerns randomized orders of the same observations. All fresh-seed conclusions are screening evidence.
+
+##### Optional
+
+- Increase fresh seeds to at least 10 if affordable. Three cannot establish convincing superiority.
+- Replace `oracle-cand`’s “bound for which” with “truth-informed candidate benchmark, without a guaranteed error bound.”
+- Report pmix sign agreement only on fired queries, with ties counted separately.
+
+**No additional method families are needed.** I would prioritize change 4 over expanding the experiment further. No files were edited.
+**Action.** All 6 required changes adopted in docs/notes/v52_spec.md before any run; the optional >= 10 fresh seeds not adopted (owner: 3 seeds).
+
+## 2. v5.2 code review (2026-12-20)
+
+### Question
+
+````
+Code review, read only (do not edit files; do not open results in figs/recall/s02/v5.2 and do not print any result of seeds 1020-1022 or 1030-1032). Review the v5.2 change on branch recall-v5.2 against tag recall-v5.1 (git diff recall-v5.1..HEAD -- calib figs/recall/logs docs/notes). Binding specification: docs/notes/v52_spec.md. Files: calib/recall/borrow_rules.py, borrow_v52.py, quick_theta_screen.py, dim_borrow.py, dim_screen.py and their tests, the job launchers. Look for: formula errors, truth or future-data leakage into non-oracle rules, index and cache-key errors, unequal random numbers between rules, errors in the continuation after n = 6, errors in forecast error / no-history handling, changed behaviour of old runs, and anything that would make the comparison between rules unfair. Verify each suspicion by reading the code paths fully. Report only findings you are confident in, ranked by severity, with file:line, the concrete failure and the fix. If there are none, say so.
+````
+
+### Answer
+
+1. **Medium — `calib/recall/borrow_v52.py:256`, `quick_theta_screen.py:1201`, `dim_borrow.py:594` — `mix:log:0` can become permanently saturated.** Both screens use `lambda_path`, which makes a rounded weight of 1 absorbing. I reproduced this with synthetic seed 902, two particles, and `--kappa 0`. At \(n=17\), the reported weight was 1 despite accumulated log odds implying approximately \(1.6\times10^{-17}\). This introduces numerical error beyond particle approximation. Use `logit_path` for unshared mixing in v5.2, including continuation, while preserving legacy runs.
+
+2. **Medium — `figs/recall/logs/s02_v52.jobs:2`, `s02_v44_run.sh:40–44` — Failed 1-D jobs can be reported as complete.** The reused launcher logs the Python failure, removes the partial JSON, and returns success through its final `echo`. Consequently, `tools/mac/job.sh:415–417` can mark an incomplete experiment done and disable automatic resumption. Add a v5.2 completion check for every expected condition–seed JSON and return nonzero if any are missing.
+
+3. **Medium — `calib/recall/borrow_v52.py:377–395` — The displayed negative-transfer and false-recall rates use the wrong population.** Both `NTR_0` and `fired nosim` exclude every query after \(n=3\), whereas the specification defines these rates over history-eligible queries. Use the complete eligible population for these columns, retaining the early subset for explicitly early metrics.
+
+4. **Low — `calib/recall/dim_screen.py:103–104`, `dim_borrow.py:730` — The documented PlantSim summary rejects valid v5.2 records.** `dim_borrow_summarize.py:56–57` requires `"v4.5 borrow"`. I verified that an otherwise matching v5.2 record fails this check, causing the summary to mark the stream incomplete and suppress replay intervals. Dispatch version validation according to the requested rules, or document a v5.2-compatible summary command.
+
+5. **Low — `calib/recall/borrow_v52.py:379–399`, `quick_theta_screen.py:1685` — Oracle-gated runs are incompletely labelled.** `--v44 --borrow v52 --kappa alpha-oracle` is accepted. Changing the truth changes even the flat estimate, yet the new table marks only the two explicit oracle rules. Propagate `config.oracle_gate` to the table header and every affected row, or reject this combination for v5.2. The supplied job lists do not use this gate.
+**Action.** All 5 findings fixed (commit 32fa4ed), re-reviewed internally.
+
+## 3. diagnosis of the two open v5.2 problems (2026-12-20)
+
+### Question
+
+````
+You are asked for a diagnosis and concrete next steps on two open problems of the BRPC recall v5.2 round. Read-only: change no file, start no long run (short python reads of the JSONs with .venv/Scripts/python are fine). Check the claims below against the code and the raw data instead of trusting them, and say where they are wrong.
+
+Read first: docs/notes/v52_spec.md (rules, metrics, success conditions); docs/notes/recall_versions.md (last two sections: second review of v4.5, v5.2 results); figs/recall/s02/v5.2/fresh/tables.md and choice/tables.md; code calib/recall/borrow_rules.py, borrow_v52.py, dim_borrow.py, dim_screen.py, summarize_v52.py. Raw JSONs: figs/recall/s02/v5.2/borrow (1-D), real (PlantSim), real_M8192 (8192 query particles); seeds 1020-1022 validation, 1030-1032 fresh (now used).
+
+Context: a changing calibration parameter theta, filter restarted at each segment; recall builds the prior of the new segment from smoothed theta laws of matched past segments plus a flat component. "flat" never borrows. Early = first 3 batches.
+
+Problem 1. No adaptive trust rule beats the best fixed flat weight. Score (smaller better, fresh): wflat:0.1 0.7820, sgate:8 (soft gate with local as a candidate) 0.7876, wflat:0.25 0.7888, original 0.7953, pmix:4 0.7970, oracle-switch 0.7102. sgate:8 removes the first-visit loss (12/12 settings within 1.02 x flat) but costs about 0.01 at 1-D revisits on every seed; its lambda is capped at 0.5505 (beta 1, eps 0.45). pmix moves lambda to about 1 on PlantSim and equals original there. mix:log:0 is equivalent to wflat:0.51.
+Problem 2. plant1-replay at 20 rows per batch: at revisits every borrowing rule is worse than flat (flat 0.467, original 0.509, sgate:8 0.489 min). Our reading from validation seeds: nearly all of the excess is one level, theta* = 5 min (flat 0.382, recall 0.675), where theta is weakly identified and the history's entrance batch is an outlier (smoothed mean about 1.25 min too low); the other levels are about level with flat. Replay seeds only reorder the same rows.
+
+Constraints from the owner: stop inventing new methods, focus on negative transfer and credibility; an adaptive rule must beat the best tuned fixed weight to be worth keeping; 3 seeds per round, seed is the unit of inference.
+
+Answer:
+A. Problem 1: why does adaptivity not pay? Separate (i) a limit of the information in n <= 3 batches, (ii) a design fault of these rules (cap, calibration, what lambda is computed from), (iii) a property of the score or settings. How much of the gap to oracle-switch is reachable at all (the oracle uses the realised error of each query)? Give numbers computed from the raw data where you can.
+B. Problem 2: is our diagnosis right? Is it the history law being overconfident, emulator bias, the matching, or something else? Is it a real failure or an effect of one batch of one data set, and what would tell them apart?
+C. Is condition (b) at 20 rows a sensible test, given that original itself has no gain there? Do not recommend loosening a criterion after the fact as a way to claim success.
+D. Next steps, ranked, at most 4, each with: what exactly to run or change, the expected outcome under each explanation, the decision it settles, the rough cost. State whether adaptivity should be dropped in favour of a fixed weight, and which weight, with the evidence.
+E. What may be claimed now in a paper, and what may not.
+Be concrete and brief (about 900 words), and mark what you computed versus what you infer.
+````
+
+### Answer
+
+**Recommendation: drop adaptive trust as the main method and retain `wflat:0.1` as the score-selected baseline.** Keep `wflat:0.25` as the more conservative sensitivity comparison. Neither solves both problems.
+
+I checked the [specification](docs/notes/v52_spec.md), implementation, tables and raw JSONs. I also independently reconstructed the PlantSim likelihood and smoothed entrance law by numerical quadrature using the stored emulator and physical rows. All calculations were read-only.
+
+##### A. Why adaptivity does not pay
+
+**Computed.** I reproduced the reported scores. The fresh `sgate:8` minus `wflat:0.1` score differences by seed are −0.0042, +0.0161 and +0.0060. The descriptive paired 95% interval is [−0.0193, +0.0313], sign-flip \(p=0.50\). There is no demonstrated adaptive advantage, and insufficient evidence to establish general inferiority.
+
+**(i) Information limitation.** The reported pmix diagnostic measures the wrong target for deciding whether borrowing helped. `de` compares **pre-assimilation** estimates, whereas the score uses post-assimilation errors.
+
+I recomputed Spearman correlations on fired early queries, averaging within-seed correlations.
+
+| Setting | dL vs pre-update error difference | dL vs actual post-update difference |
+|---|---:|---:|
+| H, full batches | 0.94 | 0.18 |
+| H, partial batches | 0.76 | 0.47 |
+| P | 0.79 | 0.36 |
+| Replay 4 | 0.71 | 0.18 |
+| Replay 20 | 0.78 | 0.04 |
+
+The signal exists, but predicting which updated estimate wins is substantially harder. At H/P revisits, original already wins approximately 71%/74% of fired queries.
+
+**(ii) Rule design.** [borrow_rules.py](calib/recall/borrow_rules.py) confirms the gate cap. More importantly, fresh H/P revisit history masses average 0.532/0.533, with SD approximately 0.014. At H, the means when original helps versus hurts are 0.5323 versus 0.5331. The gate provides almost constant dilution, with virtually no discrimination. It also changes candidate selection, so the cap alone cannot explain everything. Its H/P revisit penalties against W=0.1 are 0.0096/0.0116.
+
+Pmix compares projected point predictions, initially including the flat prior's midpoint of 15.5 minutes. At the five-minute replay revisit, its first `pmix:4` log odds exceed **2,500** on every fresh seed. Subsequent batches barely matter. Retrieval itself uses the current prefix before refiltering it, further limiting the interpretation as independent predictive evidence.
+
+Two corrections:
+
+- Pmix does **not** equal original everywhere on PlantSim. Four-row plant1 has mean fired λ=0.778 and MAE 0.5730 versus 0.5705.
+- `mix:log:0` equals W=0.51 under exact filtering conditional on the selected history and common potentials. Finite-particle estimates differ by over 0.02 minutes on 22% of fired early four-row replay queries.
+
+**(iii) Score composition.** Sgate loses 0.0234 in the 1-D family and gains 0.0122 in PlantSim. The two stairs settings alone contribute +0.0141 to its overall deficit of +0.0056. Excluding stairs descriptively reverses the ranking, 0.8153 versus 0.8246. Smooth drift rewards strong borrowing despite being labelled first visits. The specified score remains binding.
+
+**Oracle headroom.** The W-to-switch gap is 0.07184, of which 57% occurs at batch one. Choosing original or flat separately per setting using validation results gives fresh 0.7741, recovering 11% of that gap. Even hindsight selection by setting × visit × n gives 0.7611, recovering 29%. These are diagnostic comparisons. The remaining fraction's attainability is unknown. Oracle-switch observes realised errors and bounds only binary endpoint selection.
+
+##### B. What actually fails at 20 rows
+
+**Computed from JSONs.**
+
+| Early revisit MAE, minutes | Flat | Original | Sgate |
+|---|---:|---:|---:|
+| Validation, 5 min | 0.382 | 0.675 | 0.573 |
+| Fresh, 5 min | 0.389 | 0.685 | 0.556 |
+| Fresh, other five levels | 0.483 | 0.474 | 0.475 |
+
+The five-minute level explains **117% of original's net excess**. Other levels offset some damage. Its original match is exclusively correct on all nine fresh queries. Oracle-cand gives 0.5099 overall against original's 0.5094. Increasing query particles to 8192 leaves validation excess at +0.0418 minutes, although history particles remain 1024.
+
+**Independent quadrature diagnostic.** Reconstructing [dim_screen.py](calib/recall/dim_screen.py)'s transition and likelihood gives:
+
+- First historical batch's flat posterior mean 2.557 minutes.
+- Smoothed entrance mean 3.739, SD 0.556, central 95% interval [2.49, 4.69]. Approximately 99.6% of its mass lies below truth.
+- Five-minute revisit excess +0.295. Masking only the first historical likelihood reduces it to +0.060. Recentring the same law at truth while preserving spread gives −0.094, an oracle diagnostic.
+- Rotating the six historical batches produces excesses ranging from −0.068 to +0.295.
+
+**Inference.** The dominant mechanism is a badly centred, concentrated entrance law under weak identification. Emulator mismatch contributes. The SSE-minimising θ over all 200 five-minute rows is approximately 4.46. One missed interval cannot establish systematic overconfidence.
+
+The failure is genuine for this split but highly entrance-sensitive. Replay changes chunk order, available alternatives and particle randomness. It never redraws the historical batches. Four-row replay actually improves at five minutes, 0.662→0.584, and changes history availability as well as batch size.
+
+##### C. Is condition (b) sensible?
+
+Yes, as a **no-harm stress test**. When original has negative gain, the required gain is zero. It cannot measure gain retention there. Sgate misses by 0.0216 minutes. Keep the failure recorded. Incidentally, `mix:logpt:0.1` is marginally better than sgate there, 0.48848 versus 0.48869. Every genuine non-oracle borrower still loses to flat in the main fresh screen.
+
+##### D. Ranked next steps
+
+1. **Reblock history and revisit separately.** Three paired seeds each, preserving disjoint 120/80 rows per level. Hold revisit fixed while reshuffling history, then reverse. Entrance-driven damage should vary mainly with history. Persistent losses implicate shared bias or the borrowing design. About 3–5 CPU minutes.
+
+2. **Audit calibration on existing levels.** Log entrance mean, SD, truth percentile, likelihood profile and local simulator sensitivity. Repeat with emulator-generated responses at truth plus controlled noise. Disappearing bias implicates emulator mismatch. Persistent undercoverage implicates the likelihood or smoother. Minutes for quadrature.
+
+3. **Obtain independent PlantSim rows.** Three independent datasets, same frozen comparisons and original criteria. Recurring five-minute damage supports a structural failure. Variable or disappearing damage supports split sensitivity. Approximately five CPU minutes for the PlantSim screens, plus data generation.
+
+W=0.1 wins both rounds. W=0.25 meets (a) 12/12 in both, costs 0.0068 fresh score, and still fails (b). Prefer it prospectively if first-visit protection takes priority.
+
+##### E. Paper claims
+
+Claim early synthetic revisit gains, reduced aggregate first-visit damage, the conditional mixing identity, and a documented negative-transfer counterexample despite correct retrieval.
+
+Do not claim adaptive superiority, elimination of negative transfer, established posterior calibration, independent real-data replication, or full BRPC forecast improvement. Three seeds permit minimum two-sided sign-flip \(p=0.25\). Both rounds are now consumed screening evidence.
+**Action.** Key numbers re-computed (match). Steps 1-2 run as v5.3 (docs/notes/v53_spec.md); step 3 needs new PlantSim output.
+
+## 4. v5.3 code review (2026-12-20)
+
+### Question
+
+````
+Code review, read-only. Change no file; start no long run (one or two short dim_screen runs on seed 999 and a split id of at least 910 into your own temp space are fine if the sandbox allows). Do NOT open figs/recall/s03/v5.3: evaluation runs are being written there and the verdict must not be seen before the review ends.
+
+Review the v5.3 change of BRPC recall: `git diff 942ba24..HEAD`. Specification with amendments: docs/notes/v53_spec.md. Code: calib/recall/dim_real.py (row redraws, emulator responses), dim_screen.py (flags), dim_borrow.py (calibration record), summarize_v53.py (fixed readings), test_v53.py, launcher figs/recall/logs/s03_v53_run.sh. Background: your earlier diagnosis suggested reblocking history and revisit separately and auditing calibration.
+
+Find errors that would make a conclusion wrong: wrong rows permuted or reused, theta* or level misaligned, emu noise or units wrong, estimates or random draws changed against v5.2, wrong particles / weights / time index in the calibration numbers, wrong weighted quantile or PIT, wrong grouping by seed and split, wrong sign or branch in the readings, missing runs hidden. Also judge the design itself: does each fixed reading (Q1 structural and source, Q2, Q3, Q4) mean what it says, what confounds it (emu noise sd 0.10 against the real residual sd per level; overlapping redraws of one data set; unequal 120/80 rows), and how should results be worded so nothing is overclaimed?
+Output: findings ranked by severity with file:line and a concrete failure scenario; for each, whether it changes the data produced or only the summary. Say plainly if there is none that blocks. At most 700 words.
+````
+
+### Answer
+
+**No blocker for the evaluation runs.** I found two reproducible summary defects and one validation gap. None changes the generated estimates or calibration records. The causal interpretations of Q2 and Q3 need qualification.
+
+###### Findings, ranked by severity
+
+1. **High — Q2/Q3 overstate causal identification. Interpretation only.** `calib/recall/summarize_v53.py:210–220,289–296`, `dim_screen.py:699–702,755–764`.
+
+   A4 simultaneously removes systematic emulator error and replaces the residual distribution with independent Gaussian noise. Its SD is 0.10 against real residual SDs of 0.123, 0.193, 0.039, 0.025, 0.023 and 0.024. Even at 5 min, the variance decreases by 34%. I independently measured a correlation of −0.49 between the real residual and R there.
+
+   Moreover, the fuser estimates batch variance subject to a floor and assumes particle motion and jumps despite constant within-segment truth. A4 has an exact observation simulator, but the complete inference model remains approximate. Disappearing excess or improved coverage cannot uniquely establish emulator mismatch as the cause.
+
+2. **Medium — floating-point comparisons can select the wrong fixed reading. Summary only.** `calib/recall/summarize_v53.py:166–171,199–206,217–220`.
+
+   I reproduced A4 entrance coverage of exactly 135/150, with seed totals 41, 46 and 48. Nested averaging produced `0.8999999999999999`. With A3 coverage 0.80, Q3 returns “undecided” despite meeting the 0.90 threshold. The table prints 0.9000.
+
+   Likewise, repeated seed values E0 = 0.30, A1 = 0.10, A2 = 0.20 return “both / undecided” instead of “history driven.” Use a small numerical tolerance at inclusive decision boundaries and test through aggregation.
+
+3. **Medium — incomplete entrance records can inflate coverage silently. Summary only.** `calib/recall/summarize_v53.py:102–110,134–142,166–171`.
+
+   Entrance arrays escape the finiteness checks applied to posterior arrays. I replaced one uncovered entrance with JSON `null`. Coverage rose from 0.80 to 1.00 while the reported count remained five. Validate entrance arrays, binary coverage and expected query/entrance counts before aggregation.
+
+4. **Low — resumed runs can mix settings. Summary/input validation only.** `figs/recall/logs/s03_v53_run.sh:55–60`, `calib/recall/summarize_v53.py:81–90`.
+
+   Any nonempty JSON is skipped. A synthetic record with altered transition parameters `q=1`, `h=0.98` and `n_eval=8` passed validation. A stale run could contaminate an arm. Entirely missing JSONs are correctly rejected.
+
+###### How to report the fixed readings
+
+- **Q1 structural** (`summarize_v53.py:191–196`). Report persistence of positive *mean* excess across these seed-specific redraws. A negative overall mean can conceal persistent harm at 5 min. Three seeds, overlapping redraws of one dataset and minimum sign-flip p of 0.25 support descriptive screening.
+- **Q1 source** (`dim_real.py:257–258`, `summarize_v53.py:199–206`). Say which reblocking reduces excess more. History changes 120 rows and potentially every competing candidate. Revisit changes 80 rows, including which 60 enter early scoring. A3 additionally reallocates rows between chunks. These comparisons cannot isolate an exclusive cause. The source criterion was informed by the development example.
+- **Q2/Q3.** Report whether excess and undercoverage persist under synthetic responses. Distinguish bias from excessive concentration. Mean PIT near 0.5 alone cannot establish calibration. Excluding 30 min is appropriate.
+- **Q4** (`summarize_v53.py:223–233`). The five conditions, gain signs and tie preference are correct. Report a screening preference by condition count. Neither superiority nor reversal of v5.2 follows.
+
+**Verification.** Row assignments, noise indexing, units, weighted quantiles, PIT, posterior timing and seed grouping checked out. Two short in-memory BRPC runs on seed 999, split 910 matched v5.2 across 896 captured particle draws/moves and all non-timing, non-calibration outputs. No files changed. Evaluation outputs remained unopened.
+**Action.** No blocker; 3 summary fixes and the wording made as spec amendments 10-11 before any result was read.
+
+## 5. next step: discrepancy term or alternatives (2026-12-21)
+
+### Question
+
+````
+Advice, read-only: change no file; short python reads of existing JSONs with .venv/Scripts/python and small quadrature checks are fine; no long runs.
+
+Context: BRPC recall work. Read docs/notes/recall_versions.md (last three sections: second review of v4.5, v5.2, v5.3), docs/notes/v53_spec.md, figs/recall/s03/v5.3/tables.md (summary.json beside it, raw JSONs in figs/recall/s03/v5.3/A*.json), and the code of the theta filter in the PlantSim screen: calib/recall/dim_screen.py (ThetaPF, s2_value, MeanCurves), calib/recall/dim_real.py (PlantSim emulator, sigma 0.10 floor), calib/recall/dim_borrow.py, borrow_rules.py. Also look at how the full BRPC method (not the screen) treats model discrepancy, e.g. calib/ (run_plantSim_v3_std.py, the BRPC fuser / restart code, any GP discrepancy or "delta" term), so the advice fits the actual method.
+
+Finding to act on (v5.3, PlantSim, redraws of one physical data set, 3 seeds x 10 splits): 95 % intervals of the theta posterior cover the truth 0.78 (recall original), 0.85 (flat), entrance laws 0.87 at theta* < 30 min, with real responses; with emulator-generated responses (y = y_sim(x, theta*) + N(0, 0.10^2)) coverage is 0.97 for all. With real responses the entrance means are biased low by 0.14-0.70 min at 5-25 min; the residual y_s - y_sim(x, theta*) has mean +0.011 ... +0.040 and sd 0.023-0.193 by level; correlation -0.49 between residual and R at 5 min. The fuser's likelihood uses s2 = max(0.10^2, min SSE / N), no discrepancy. Theta moves between batches by a random-walk/jump kernel. Recall borrows smoothed laws of past segments with a fixed flat weight (now preferring 0.25).
+
+Owner's goals: negative transfer and credibility, no proliferation of methods; 3 seeds per round; any method change needs his approval.
+
+Questions:
+1. Is a discrepancy term in the theta filter the right next step to fix the coverage? Compare concretely with alternatives: (a) a constant / x-linear bias term delta(x) estimated jointly or per segment (identifiability with theta!), (b) a GP discrepancy as in KOH / BRPC, (c) inflating the likelihood variance (estimated s2 without the floor, a tempered / power likelihood, or a sandwich-type correction), (d) recalibrating the emulator offline on held-out simulator rows, (e) anything better. For each: what it fixes (bias vs over-concentration), what it risks (confounding with theta, loss of the revisit gain, more tuning), cost, and whether it is a "new method" or a correction within BRPC.
+2. Using the existing JSONs: how much of the undercoverage is bias vs too-narrow spread (e.g. the PIT distribution, |bias|/sd)? Would variance inflation alone reach 0.95, and at what cost in MAE? Compute what you can and mark computed vs inferred.
+3. Does the emulator mismatch also explain the first-visit loss and the 20-row revisit loss, i.e. would fixing it reduce negative transfer, or are these separate problems?
+4. Recommend ONE next experiment (3 seeds, existing PlantSim rows plus the synthetic-response control), with fixed readings stated before running, its cost, and what result would make you drop the idea. Also say what new PlantSim output (how many rows, which levels, which design) would make an independent check worth it.
+Be concrete, at most about 900 words.
+````
+
+### Answer
+
+**Recommendation: test an offline emulator correction before introducing discrepancy into the θ filter.** The evidence suggests systematic bias accounts for most of the coverage deficit, with a separate uncertainty problem at 10 minutes. Neither fully explains negative transfer.
+
+##### 1. Which correction fits BRPC?
+
+The distinction in the implementation matters. `run_plantSim_v3_std.py` sets `use_discrepancy=False` and `bocpd_use_discrepancy=True`. The hybrid restart code uses discrepancy for predictive scoring and updates it after the PF step. Likewise, `theta_fuse_pf.py` carries borrowed discrepancy for forecasting while weighting θ without it. The screen’s `MeanCurves` GP serves retrieval.
+
+Putting an estimated discrepancy into θ weights would therefore change the method.
+
+| Option | Benefit | Risk, cost and status |
+|---|---|---|
+| Constant or linear \(\delta(x)\) | Can remove systematic response bias and explain the R association. | A segment intercept can absorb θ almost completely where the response is flat in x. Five slopes are ambitious with four rows. Cheap with Gaussian marginalization, but requires shrinkage and changes the PF method. |
+| KOH-style GP | Models nonlinear residual structure and propagates its uncertainty. | Stronger confounding, kernel and prior sensitivity, potentially much weaker revisit information. Dense GP costs \(O(N^3)\) per fit. A substantial new weighting method. |
+| Variance or power likelihood | Reduces concentration. \(L^\alpha\) corresponds to \(s^2/\alpha\). | Leaves the likelihood optimum biased and gives a wrong historical prior more influence. Cheap, compatible with existing tempering machinery. Removing the floor actually **sharpens** most batches. |
+| Sandwich correction | Adjusts uncertainty for misspecified or heterogeneous errors. | Targets uncertainty around the fitted projection, which can differ from physical θ. Unstable with few batches. Moderate cost, an interval correction if kept outside filtering. |
+| Offline emulator recalibration | Can correct bias while retaining BRPC’s separation of θ and discrepancy. | Limited simulator validation data and possible extrapolation. Cheap for a frozen intercept or ridge regression. An emulator correction within BRPC. |
+
+One particularly useful diagnostic is the local projection bias \(b_\theta\approx g^\top r/(g^\top g)\), with \(g=\partial y_{\rm sim}/\partial\theta\). It explains why response residual means alone are insufficient. The saved table actually gives **−0.026 at 10 minutes**, despite the low θ estimates. An orthogonal GP would also leave the component parallel to \(g\) unresolved.
+
+##### 2. How much is bias?
+
+**Computed from the raw A3 JSONs**, using v5.3’s split-then-seed averaging, all eligible queries with \(\theta^*<30\).
+
+| Law | Coverage | Mean PIT | Bias (min) | Coverage after recentering | Width multiplier for 95% |
+|---|---:|---:|---:|---:|---:|
+| Entrance | .873 | .822 | −.397 | .920 | 1.24 |
+| Flat | .848 | .786 | −.382 | .919 | 1.38 |
+| Original | .781 | .806 | −.385 | .911 | 1.58 |
+| wflat:0.25 | .815 | .800 | −.381 | .924 | 1.36 |
+
+Recentering translates each interval by the negative mean error of that law at that level, estimated from the other two seeds. This is an **oracle diagnostic** using overlapping physical data. It closes approximately 77% of original’s nominal coverage gap and 81% of wflat:0.25’s.
+
+Further evidence:
+
+- Original’s PIT exceeds .975 in 20.3% of queries and falls below .025 in only 1.6%.
+- At 25 min, original’s bias is −.702 against mean posterior SD .362. Coverage rises from .402 to .983 after recentering.
+- At 10 min, bias is −.109 against SD .148, but the empirical SD of estimation errors is .259. Recentered coverage remains .716.
+
+The width multipliers stretch saved quantiles about the posterior mean. They achieve approximately .95 marginal coverage **at exactly zero MAE cost**, but original’s average interval grows from 1.22 to 1.93 minutes. Its synthetic coverage becomes .994.
+
+Actual likelihood tempering changes estimates, histories and smoothing. Its MAE cost cannot be recovered from these JSONs. The median A3 unfloored batch variance is about .00085 versus the .01 floor.
+
+##### 3. Negative transfer is partly separate
+
+**First visits:** four-row replay original/flat MAE ratios are 1.096 real and **1.363 synthetic**. For wflat:0.25 they are 1.018 and 1.102. Perfect emulator specification does not eliminate harmful borrowing. On monotone plant1, 30 minutes alone accounts for 84% of original’s excess and 73% of wflat:0.25’s. The prior boundary deserves separate reporting.
+
+**Twenty-row revisits:** original’s excess moves from +.042 on the original split to −.035 on redraws and −.050 synthetic. The anomalous 5-minute history entrance explains much of the original failure. Correcting shared bias should improve absolute MAE, but there is no established structural revisit loss to cure.
+
+##### 4. One next experiment
+
+**Subject to approval, test one frozen simulator-derived intercept.** The 24 held-out simulator rows inside the physical design box already give mean residual +.0224 and RMS .103. Add .0224 to the emulator in both history and query likelihoods, recomputing minimum SSE consistently. Freeze retrieval, motion, floor and borrowing. No physical truth enters estimation.
+
+Reuse seeds 1040–1042 and their ten splits, A3–A7, comparing flat, original and wflat:0.25. For synthetic responses, estimate the same intercept from 24 independent synthetic calibration errors per split, testing the cost of correcting nonexistent bias.
+
+**Proposed readings fixed beforehand**, with wflat:0.25 primary:
+
+- A3 coverage ≥.90, absolute mean PIT deviation halved, MAE reduced ≥10%.
+- Synthetic coverage ≥.93 and MAE deterioration ≤.02 min.
+- Real revisit gain ≥.078 min at four rows and nonnegative at twenty. First-visit ratios must not worsen by more than .02.
+
+Drop the intercept if any condition fails. Report 5, 10 and 25 minutes separately. Estimated cost is 150 additional runs, roughly 8–10 minutes with five workers.
+
+For an independent check, request **3,600 fresh rows minimum**, three independent 200-row panels per level at 5–30 minutes, randomized across the physical five-input box with balanced R coverage and disjoint 120/80 history/revisit partitions. For meaningful level-specific coverage assessment, prefer 36,000 rows, giving 30 independent twenty-row history entrances per level.
+
+No files changed or models run.
+**Action.** Coverage 0.781 and bias -0.385 min (original, A3) re-computed: match. Recommendation adopted as v5.4 (frozen emulator intercept; docs/notes/v54_spec.md), under the owner's instruction of 2026-12-21 to let these consultations settle decisions.
