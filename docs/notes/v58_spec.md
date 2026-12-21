@@ -28,3 +28,8 @@ Screening evidence (reused PlantSim rows).
 
 Amendment 1 (2026-12-21, before any run): sgate:8 and pmix:1 (the v5.2 soft gate and projected mixture) are added to every run's rule list as descriptive
 comparison rows (no role in the readings), with the history-weight distribution at early queries by visit, to show whether the veto behaves differently from them.
+
+Amendment 2 (2026-12-21, before any run; wording, no change to the rule): mix:log:0's recorded lambda is Z(R)/(Z(R)+Z(U)) (lambda_0 = 1/2), not the posterior history
+mass h; under exact filtering h = 1 - W Z(U)/Z(R) = (5 lambda - 1)/(4 lambda) at W = 1/4, so h > 1/2 <=> lambda > 2W/(1+2W) = 1/3, the threshold above (verified in
+calib/recall/test_v58.py). 1-D queries with n > 6 use the segment's n = 6 choice. Coverage rows exist for the veto, original, flat and sgate:8 (pmix:1 and wflat:0.02
+record no posterior intervals).
