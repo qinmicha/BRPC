@@ -52,6 +52,12 @@ Stops, naming the run, if one is missing or
                 a lam of mix:log:0 or pmix:1 outside [0, 1] or not 0 where original does not fire; the estimate of mix:log:0 or
                 pmix:1 is not (1 - lam) flat + lam original (1e-9: lam belongs to original's filter); (1-D) mix's est_rec is not
                 original's estimate; (PlantSim) original's saved posterior where it does not fire is not flat's;
+  errors        an error of a rule is not |its estimate - theta*|: (1-D) every rule and the local estimate against the record's
+                theta_star, within TOL; (PlantSim) in minutes within ERR_TOL = 2e-6, where the record keeps the estimates in
+                the screen's standardised unit without the map to minutes: estimate in minutes = zero + scale x estimate on the
+                least-squares line through flat's (estimate, saved posterior mean) pairs of the run, and every saved posterior
+                mean (original, flat, sgate:8) must lie on it (the saved means and thetas are rounded to 6 decimals, 5e-7);
+                so a substituted error (flat's in place of original's where original fires, say) stops;
   repeats       another run of its arm (setting) has flat's errors.
 Prints and writes <out>/tables.md; <out>/summary.json has every number, also per seed.
 
@@ -85,7 +91,15 @@ is >= x - TOL, "<" is < x - TOL; nan fails).  Keep the veto for PlantSim only if
   4  coverage (theta* < 30, all visits, n <= 6) >= that of (0.45, 0.25) - 0.02 in R4 and R20.
 The emu arms, sgate:8, pmix:1 and mix:log:0 cannot rescue a failure.  General adoption additionally (counts only with a PlantSim
 keep): reading 1 in each of the eight 1-D settings, reading 2 in the applicable ones (those with revisits: H, P; checked), and a
-mean over the eight settings of the early MAE ratio (all visits) below (<) that of (0.45, 0.25).
+mean over the eight settings of the early MAE ratio (all visits) below (<) that of (0.45, 0.25).  summary.json: one_d_met (these
+1-D conditions, whatever PlantSim's verdict) and adopt_generally = keep and one_d_met.
+Reading 3 by level (diagnostic beside reading 3, no role: the frozen all-level reading 3 decides).  Its improvement, the mean over
+R4 and P4 of [first ratio of (0.45, 0.25) - first ratio of the veto], is a sum over the levels: per run, the sum over its early
+first-visit queries of the level of [err (0.45, 0.25) - err veto] (not 0 only where the veto blocks: original's error - flat's),
+over the run's number of early first-visit queries; seed means, over the seeds, over flat's first MAE of the arm (as in the
+ratio); the mean over R4 and P4; share = that / the improvement.  Also 30 min's first batch (n = 1 at 30 min), and reading 3's
+margin with 30 min left out: mean over R4 and P4 of the first ratio of (0.45, 0.25) minus the veto's, every first MAE (flat's
+included) over theta* < 30, with its per seed values and the seeds where the veto's is lower (<).
 Screening evidence: fresh redraws of reused rows (PlantSim), fresh seeds of one generator (1-D).
 """
 from __future__ import annotations
@@ -138,6 +152,7 @@ LEVELS, HORIZON, EARLY, EDGE = S6.LEVELS, S6.HORIZON, S6.EARLY, S6.EDGE
 V = S6.V
 LIMITS = dict(first=1.02, gain=2.0 / 3.0, margin=0.01, seeds=2, cov=0.02)
 TOL = Z.TOL
+ERR_TOL = 2e-6                                   # PlantSim errors and saved means against the estimates, minutes (module text)
 VIS = S6.VIS
 SCOPES = S6.SCOPES
 KEEP = "keep the veto for PlantSim"
@@ -323,6 +338,31 @@ def calib_identity(rec: dict) -> list:
         else ["original's posterior where it does not fire is not flat's"]
 
 
+def minutes_line(rec: dict) -> tuple:
+    """(zero, scale): the least-squares line from flat's estimates (the screen's unit) to its saved posterior means (minutes)."""
+    e = np.array([v[0] for v in rec["borrow"]["res"][V]["flat"]["est"]], float)
+    m = np.array(rec["borrow"]["calib"]["res"][V]["flat"]["mean"], float)
+    zero, scale = np.linalg.lstsq(np.c_[np.ones(len(e)), e], m, rcond=None)[0]
+    return float(zero), float(scale)
+
+
+def errors_plant(rec: dict) -> list:
+    """Every rule's error is |its estimate - theta*| and every saved posterior mean (original, flat, sgate:8) is its rule's
+    estimate, in minutes within ERR_TOL: estimate in minutes = zero + scale x estimate on minutes_line, the least-squares line
+    through flat's (estimate, saved posterior mean) pairs of the run (module text, "errors")."""
+    R, C = rec["borrow"]["res"][V], rec["borrow"]["calib"]
+    th = np.array(C["theta"], float)
+    est = {r: np.array([v[0] for v in R[r]["est"]], float) for r in RULES}
+    mean = {r: np.array(C["res"][V][r]["mean"], float) for r in CALIB}
+    if not np.ptp(est["flat"]) > 0.0:
+        return ["flat's estimates do not vary (no line to minutes)"]
+    zero, scale = minutes_line(rec)
+    bad = [f"saved posterior means of {r} are not its estimates" for r in CALIB
+           if not np.all(np.abs(mean[r] - (zero + scale * est[r])) <= ERR_TOL)]
+    return bad + [f"errors of {r} are not |estimate - theta*|" for r in RULES
+                  if not np.all(np.abs(np.array(R[r]["mae"], float) - np.abs(zero + scale * est[r] - th)) <= ERR_TOL)]
+
+
 def read_plant(rec: dict) -> SimpleNamespace:
     """The arrays of a checked record (history-eligible queries) with the veto composed: n, rev, lev, seg; err, fired per cell;
     lam (mix:log:0, pmix:1), sgate (sgate:8's lambda); cal per calibration cell {CALIB_KEYS: array}."""
@@ -359,14 +399,16 @@ def check_1d(js: dict, setting: str, seed: int) -> list:
 
 
 def queries_1d(js: dict) -> SimpleNamespace:
-    """Every borrow record of both phases, in the file's order: the query fields, then err, fired, hmass, est per rule, lam of
-    mix:log:0 and pmix:1, est_rec of mix:log:0 (nan where it does not fire)."""
+    """Every borrow record of both phases, in the file's order: the query fields (th: theta_star; loc, est_loc: the local
+    error and estimate), then err, fired, hmass, est per rule, lam of mix:log:0 and pmix:1, est_rec of mix:log:0 (nan where it
+    does not fire)."""
     recs = [r for st in js["streams"] for r in st["borrow"]]
     arr = lambda f: np.array([np.nan if f(r) is None else f(r) for r in recs], float)
     return SimpleNamespace(
         n=arr(lambda r: r["n"]), t=arr(lambda r: r["t"]), elig=np.array([not r["no_hist"] for r in recs], bool),
         rev=np.array([r["visit"] == "rev" for r in recs], bool), visit_ok=all(r["visit"] in ("rev", "first") for r in recs),
-        loc=arr(lambda r: r["err_local"]), dtrue=arr(lambda r: r["dtrue_all"]),
+        th=arr(lambda r: r.get("theta_star")), loc=arr(lambda r: r["err_local"]), est_loc=arr(lambda r: r.get("est_local")),
+        dtrue=arr(lambda r: r["dtrue_all"]),
         seg=[(st["phase"], r["seg"]) for st in js["streams"] for r in st["borrow"]],
         err={r: arr(lambda x, r=r: x[r]["err"]) for r in RULES}, fired={r: np.array([x[r]["fired"] for x in recs], bool)
                                                                        for r in RULES},
@@ -380,8 +422,9 @@ def contents_1d(x: SimpleNamespace) -> list:
         bad.append("visits other than rev and first")
     if not x.elig.any() or not np.isfinite(x.dtrue[x.elig]).all():
         bad.append("no history-eligible query, or one without dtrue_all")
-    if not all(np.isfinite(v).all() and len(v) == len(x.n) for v in list(x.err.values()) + list(x.est.values()) + [x.loc]):
-        bad.append("missing or non-finite errors or estimates")
+    if not all(np.isfinite(v).all() and len(v) == len(x.n)
+               for v in list(x.err.values()) + list(x.est.values()) + [x.loc, x.est_loc, x.th]):
+        bad.append("missing or non-finite errors, estimates or theta_star")
     elif (x.err["flat"] != x.loc).any():
         bad.append("flat is not the local estimate")
     if any(f[~x.elig].any() for f in x.fired.values()):
@@ -392,6 +435,13 @@ def contents_1d(x: SimpleNamespace) -> list:
     elif not (np.all(x.est_rec[f] == x.est["original"][f]) and np.all(np.isnan(x.est_rec[~f]))):
         bad.append("mix:log:0's est_rec is not original's estimate where it fires")
     return bad
+
+
+def errors_1d(x: SimpleNamespace) -> list:
+    """Every rule's error, and the local one, is |its estimate - theta*| within TOL (every record of both phases)."""
+    off = lambda err, est: not np.all(np.abs(err - np.abs(est - x.th)) <= TOL)
+    return [f"errors of {r} are not |estimate - theta*|" for r in RULES if off(x.err[r], x.est[r])] + (
+        ["the local error is not |estimate - theta*|"] if off(x.loc, x.est_loc) else [])
 
 
 def read_1d(x: SimpleNamespace) -> SimpleNamespace:
@@ -425,7 +475,7 @@ def load(d: str, seeds: Sequence[int] = SEEDS, ids=None) -> Dict[str, Dict[tuple
             bad = check_plant(js, p, s, k) or contents_plant(js, p, s)
             if not bad:
                 a = _plant_arrays(js)
-                bad = identities(*a) or calib_identity(js)
+                bad = identities(*a) or calib_identity(js) or errors_plant(js)
                 key = a[0]["flat"].tobytes()
         else:
             bad = check_1d(js, p, s) or S6.layout_1d(js)
@@ -433,7 +483,7 @@ def load(d: str, seeds: Sequence[int] = SEEDS, ids=None) -> Dict[str, Dict[tuple
                 x = queries_1d(js)
                 e = x.elig
                 bad = contents_1d(x) or identities(*({r: v[e] for r, v in y.items()} for y in (x.err, x.fired, x.hmass,
-                                                                                               x.lam, x.est)))
+                                                                                               x.lam, x.est))) or errors_1d(x)
                 key = x.err["flat"].tobytes()
         if bad:
             _fail(f"{n}.json is not that run: " + "; ".join(bad))
@@ -587,13 +637,51 @@ def readings(MP: dict, M1: dict) -> dict:
     port = (first_ratio_cond(M1, "1-D 1", SET1) + gain_cond(M1, "1-D 2", RECUR1)
             + [dict(cond("1-D 3", "eight settings", "mean early MAE ratio (all visits) of the veto against that of (0.45, 0.25)",
                          r8[VETO], "<", r8[REF]), ref=r8[REF])])
-    general = all(c["met"] for c in port)
-    statement = (("the veto may be adopted generally (PlantSim and the 1-D settings)" if general else
+    one_d_met = all(c["met"] for c in port)          # the 1-D conditions, whatever PlantSim's verdict
+    statement = (("the veto may be adopted generally (PlantSim and the 1-D settings)" if one_d_met else
                   "the veto for PlantSim only; elsewhere eps 0.45, W 0.25 without the veto stays") if keep else
                  "eps 0.45, W 0.25 without the veto stays (PlantSim dropped the veto; the 1-D readings have no role)")
     failed = list(dict.fromkeys(f"{c['reading']} {c['setting']}" for c in plant if not c["met"]))      # reading 3 named once
-    return dict(plant=plant, verdict=KEEP if keep else DROP, failed=failed, adoption=port, general=general,
-                statement=statement)
+    return dict(plant=plant, verdict=KEEP if keep else DROP, failed=failed, adoption=port, one_d_met=one_d_met,
+                adopt_generally=keep and one_d_met, statement=statement)
+
+
+def first_mae(X: Dict[tuple, SimpleNamespace], cell: str, m=None) -> Dict[int, float]:
+    """{seed: early first-visit MAE of a cell, mean over the seed's runs} on the queries m(q) (None: all)."""
+    return per_seed({k: _mean(q.err[cell][(q.n <= EARLY) & ~q.rev & (True if m is None else m(q))]) for k, q in X.items()})
+
+
+def reading3_levels(XP: Dict[str, Dict[tuple, SimpleNamespace]]) -> dict:
+    """Reading 3 by level beside reading 3 (diagnostic, no role; module text): the improvement and its parts by level and of 30
+    min's first batch (value: mean over R4 and P4, arms, share of the improvement); reading 3 with 30 min left out."""
+    def part(m) -> dict:
+        arms = {}
+        for a in FOUR:
+            v = {}
+            for k, q in XP[a].items():
+                e = (q.n <= EARLY) & ~q.rev
+                v[k] = float(np.sum((q.err[REF] - q.err[VETO])[e & m(q)]) / e.sum()) if e.any() else NAN
+            arms[a] = over(per_seed(v)) / over(first_mae(XP[a], "flat"))
+        return dict(value=float(np.mean(list(arms.values()))), arms=arms)
+    total = part(lambda q: np.ones(len(q.n), bool))
+    rows = {f"{lv} min": part(lambda q, lv=lv: q.lev == lv) for lv in LEVELS}
+    rows[f"{EDGE} min, n = 1"] = part(lambda q: (q.lev == EDGE) & (q.n == 1))
+    for x in list(rows.values()) + [total]:
+        x["share"] = x["value"] / total["value"] if total["value"] else NAN
+    ratio, rs = {c: {} for c in (VETO, REF)}, {c: {} for c in (VETO, REF)}
+    for a in FOUR:
+        f = first_mae(XP[a], "flat", lambda q: q.lev != EDGE)
+        for c in (VETO, REF):
+            x = first_mae(XP[a], c, lambda q: q.lev != EDGE)
+            ratio[c][a] = over(x) / over(f) if over(f) else NAN
+            rs[c][a] = {s: x[s] / f[s] if f[s] else NAN for s in x}
+    m = {c: float(np.mean(list(ratio[c].values()))) for c in (VETO, REF)}
+    ss = sorted(rs[VETO][FOUR[0]])
+    ms = {c: {s: float(np.mean([rs[c][a][s] for a in FOUR])) for s in ss} for c in (VETO, REF)}
+    return dict(role="diagnostic, no role: the frozen all-level reading 3 decides", improvement=total, levels=rows,
+                without_30=dict(ratio=ratio, mean=m, margin=m[REF] - m[VETO], seeds=ms,
+                                margin_seeds={s: ms[REF][s] - ms[VETO][s] for s in ss},
+                                lower=int(sum(Z.lt(ms[VETO][s], ms[REF][s]) for s in ss))))
 
 
 # ------------------------------------------------------------------------------------------------------------ output
@@ -615,7 +703,32 @@ def quart(x: dict) -> str:
     return f"{f4(x['q25'])} / {f4(x['median'])} / {f4(x['q75'])}" if x["queries"] else "-"
 
 
-def tables(MP: dict, M1: dict, R: dict, dev: str, nruns: int, seeds: Sequence[int]) -> str:
+def pct(v) -> str:
+    return "-" if v is None or not math.isfinite(v) else f"{100.0 * v:.1f}%"
+
+
+def reading3_md(L3: dict) -> list:
+    """The lines of reading 3 by level (reading3_levels)."""
+    d6 = lambda v: "-" if v is None or not math.isfinite(v) else f"{v:+.6f}"
+    w, t = L3["without_30"], L3["improvement"]
+    md = ["### Reading 3 by level (diagnostic, no role: the frozen all-level reading 3 decides)", "",
+          f"The improvement of reading 3, mean over R4 and P4 of [first ratio of (0.45, 0.25) - first ratio of the veto] = "
+          f"{d6(t['value'])}, as a sum over the levels: per run, the sum over the level's early first-visit queries of "
+          "[err (0.45, 0.25) - err veto] (not 0 only where the veto blocks a match: original's error - flat's), over the run's "
+          "number of early first-visit queries; seed means, over the seeds, over the arm's flat first MAE; the mean over R4 and "
+          f"P4. {EDGE} min, n = 1: the queries after the first batch of the {EDGE} min segments (part of the {EDGE} min row)."]
+    md += table(["level"] + list(FOUR) + ["mean", "share of the improvement"],
+                [[k] + [d6(x["arms"][a]) for a in FOUR] + [d6(x["value"]), pct(x["share"])]
+                 for k, x in list(L3["levels"].items()) + [("all levels", t)]])
+    md += [f"With {EDGE} min left out (theta* < {EDGE}: every first MAE, flat's included): mean first ratio over R4 and P4 veto "
+           f"{f4(w['mean'][VETO])}, (0.45, 0.25) {f4(w['mean'][REF])}; margin {d6(w['margin'])} (reading 3 asks at least "
+           f"{LIMITS['margin']:g}; here no role); per seed margins " + ", ".join(d6(v) for v in w["margin_seeds"].values())
+           + f"; the veto's lower in {w['lower']} of {len(w['margin_seeds'])} seeds. Per arm (veto / (0.45, 0.25)): "
+           + "; ".join(f"{a} {f4(w['ratio'][VETO][a])} / {f4(w['ratio'][REF][a])}" for a in FOUR) + ".", ""]
+    return md
+
+
+def tables(MP: dict, M1: dict, R: dict, L3: dict, dev: str, nruns: int, seeds: Sequence[int]) -> str:
     yn = {True: "yes", False: "no"}
     md = ["# v5.8: the predictive-evidence veto on borrowing", "",
           (f"**{dev}** " if dev else "") + f"{nruns} runs, stream seeds {', '.join(map(str, seeds))}. Specification "
@@ -635,9 +748,11 @@ def tables(MP: dict, M1: dict, R: dict, dev: str, nruns: int, seeds: Sequence[in
                  for c in R["plant"]])
     x = next(c["seeds"] for c in R["plant"] if "seeds" in c)
     md += ["Reading 3 per seed (mean first ratio over R4 and P4): veto " + ", ".join(f4(v) for v in x[VETO].values())
-           + "; (0.45, 0.25) " + ", ".join(f4(v) for v in x[REF].values()) + ".", "",
-           "## General adoption (1-D readings; they count only with a PlantSim keep)", "",
-           f"Conditions met: **{yn[R['general']]}**. Statement: **{R['statement']}**."]
+           + "; (0.45, 0.25) " + ", ".join(f4(v) for v in x[REF].values()) + ".", ""]
+    md += reading3_md(L3)
+    md += ["## General adoption (1-D readings; they count only with a PlantSim keep)", "",
+           f"1-D conditions met: **{yn[R['one_d_met']]}**. Adopt generally (PlantSim keeps the veto and the 1-D conditions are "
+           f"met): **{yn[R['adopt_generally']]}**. Statement: **{R['statement']}**."]
     md += table(["reading", "setting", "what", "value", "limit", "met"],
                 [[c["reading"], c["setting"], c["what"], f4(c["value"]), f"{c['op']} {f4(c['limit'])}", yn[c["met"]]]
                  for c in R["adoption"]])
@@ -734,11 +849,11 @@ def main(argv=None) -> int:
     X = load(a.dir, seeds, a.ids)
     MP = {k: measures(X[k], True) for k in ARMS}
     M1 = {k: measures(X[k], False) for k in SET1}
-    R = readings(MP, M1)
-    md, out = tables(MP, M1, R, dev, len(runs(seeds, a.ids)), seeds), Path(a.out or a.dir)
+    R, L3 = readings(MP, M1), reading3_levels({k: X[k] for k in FOUR})
+    md, out = tables(MP, M1, R, L3, dev, len(runs(seeds, a.ids)), seeds), Path(a.out or a.dir)
     D.write_json_atomic(str(out / "summary.json"), dict(version=VERSION, development=dev or None, seeds=list(seeds),
                                                         cells=dict(CELLS), lam_cut=LAM_CUT, limits=LIMITS, readings=R,
-                                                        plantsim=MP, one_d=M1))
+                                                        reading3_levels=L3, plantsim=MP, one_d=M1))
     tmp = out / f"tables.md.tmp{os.getpid()}"
     tmp.write_text(md, encoding="utf-8")
     os.replace(tmp, out / "tables.md")

@@ -353,6 +353,24 @@ def t_crn():
        and all(abs(p["pmix:1"]["hmass"] - 0.375) < 1e-12 and abs(q["pmix:1"]["hmass"] - 0.49) < 1e-12
                for p, q in zip(ry, rz) if p["pmix:1"]["fired"])
        and all(abs(e["pmix:1"]["est"] - mixed(e, "pmix:1")) <= 1e-9 for e in ry + rz) and any(p["pmix:1"]["fired"] for p in ry))
+    emu, (z0, s0) = R.emulator(), S.minutes_line(b)
+    bb, yy = copy.deepcopy(b), copy.deepcopy(y)
+    rb_, fo = bb["borrow"]["res"][V], [i for i, h in enumerate(b["borrow"]["res"][V]["original"]["fired"]) if h]
+    i = max(fo, key=lambda i: abs(rb_["original"]["mae"][i] - rb_["flat"]["mae"][i]))
+    gap = abs(rb_["original"]["mae"][i] - rb_["flat"]["mae"][i])
+    rb_["original"]["mae"][i] = rb_["flat"]["mae"][i]
+    e1 = max((e for st in yy["streams"] for e in st["borrow"] if e["original"]["fired"]),
+             key=lambda e: abs(e["original"]["err"] - e["flat"]["err"]))
+    e1["original"]["err"] = e1["flat"]["err"]
+    ok("the summary's error checks on the screens' own records: PlantSim every rule's error = |estimate - theta*| in minutes "
+       "and every saved mean on minutes_line (flat's estimates to its saved means: the emulator's theta_mu + theta_sd x theta) "
+       "within 2e-6; 1-D every rule's and the local error within 1e-9; flat's error in place of original's where it fires stops "
+       "both", S.errors_plant(b) == [] and S.errors_1d(S.queries_1d(y)) == []
+       and abs(z0 - emu.theta_mu) < 1e-5 and abs(s0 - emu.theta_sd) < 1e-5
+       and S.errors_plant(bb) == ["errors of original are not |estimate - theta*|"]
+       and S.errors_1d(S.queries_1d(yy)) == ["errors of original are not |estimate - theta*|"],
+       f"line {z0:.7f} + {s0:.7f} theta; emulator {emu.theta_mu:.7f} + {emu.theta_sd:.7f} theta; replaced error off by "
+       f"{gap:.4f} min")
 
 
 # ------------------------------------------------------------------------------------------------ precheck
@@ -491,67 +509,71 @@ def stream_of(arm: str, s: int, k: int) -> tuple:
     return _ST[arm, s, k]
 
 
-def law(rng, theta) -> dict:
+ZERO, SCALE = 15.5875, 8.39            # made-up PlantSim records: theta in minutes = ZERO + SCALE x the screen's theta
+
+
+def law(rng, theta, mean=None) -> dict:
+    """A made-up saved posterior against the truths theta (minutes) with the given means (the estimates in minutes; None: made
+    up), rounded to 6 decimals as dim_borrow.law_stats rounds."""
     n = len(theta)
-    mean = np.asarray(theta) + rng.normal(0, 2.0, n)
-    sd = 0.5 + 2.0 * rng.random(n)
-    lo, hi = mean - 1.96 * sd, mean + 1.96 * sd
-    pit = rng.random(n) ** 2
+    mean = np.round(np.asarray(theta) + rng.normal(0, 2.0, n) if mean is None else np.asarray(mean, float), 6)
+    sd = np.round(0.5 + 2.0 * rng.random(n), 6)
+    lo, hi = np.round(mean - 1.96 * sd, 6), np.round(mean + 1.96 * sd, 6)
+    pit = np.round(rng.random(n) ** 2, 6)
     return dict(mean=mean.tolist(), sd=sd.tolist(), q025=lo.tolist(), q975=hi.tolist(), pit=pit.tolist(),
                 cov=[int(a <= t <= b) for a, t, b in zip(lo, theta, hi)])
 
 
-def entries(rng, n: int, H: np.ndarray, flat: np.ndarray, ef: np.ndarray, edge: bool = True) -> dict:
-    """Made-up errors, firing, history masses, lam and estimates of the rules at n queries (H: original fires), with the
-    identities of the summary: a rule that does not fire has flat's error; mix:log:0 and pmix:1 = (1 - lam) flat + lam
-    original; lam of mix:log:0 on both sides of 1/3 (some exactly 1/3, which blocks); original's error sometimes flat's (a tie)."""
-    eo = np.where(H, rng.random(n) * 3.0, ef)
+def entries(rng, n: int, H: np.ndarray, th: np.ndarray, ef: np.ndarray, unit: float, edge: bool = True) -> dict:
+    """Made-up estimates, firing, history masses and lam of the rules at n queries (H: original fires; th: the truth, ef: flat's
+    estimates, both in the screen's unit; error = unit x |estimate - truth|), with the identities of the summary: a rule that
+    does not fire has flat's estimate (so its error); mix:log:0 and pmix:1 = (1 - lam) flat + lam original; lam of mix:log:0 on
+    both sides of 1/3 (some exactly 1/3, which blocks); original's estimate sometimes flat's (a tie)."""
+    eo = np.where(H, th + rng.normal(0.0, 0.3, n), ef)
+    tie = H & (rng.random(n) < 0.1)
+    eo[tie] = ef[tie]
     lam = np.where(H, rng.random(n), 0.0)
     lam[np.flatnonzero(H)[:int(edge)]] = 1.0 / 3.0
     lp = np.where(H, rng.random(n), 0.0)
-    err = {"flat": flat, "original": np.where(H, flat * (0.4 + 1.2 * rng.random(n)), flat)}
-    tie = H & (rng.random(n) < 0.1)
-    err["original"][tie] = flat[tie]
-    out = {"flat": dict(err=flat, fired=np.zeros(n, bool), hmass=np.zeros(n), est=ef),
-           "original": dict(err=err["original"], fired=H, hmass=np.where(H, 0.75, 0.0), est=eo),
-           "wflat:0.02": dict(err=np.where(H, flat * (0.5 + rng.random(n)), flat), fired=H, hmass=np.where(H, 0.98, 0.0),
-                              est=np.where(H, rng.random(n) * 3.0, ef)),
-           "mix:log:0": dict(err=np.where(H, flat * (0.5 + rng.random(n)), flat), fired=H, hmass=np.where(H, 0.375, 0.0),
-                             est=(1.0 - lam) * ef + lam * eo, lam=lam),
-           "pmix:1": dict(err=np.where(H, flat * (0.5 + rng.random(n)), flat), fired=H, hmass=np.where(H, 0.375, 0.0),
-                          est=(1.0 - lp) * ef + lp * eo, lam=lp)}
+    est = {"flat": ef, "original": eo, "wflat:0.02": np.where(H, th + rng.normal(0.0, 0.3, n), ef),
+           "mix:log:0": (1.0 - lam) * ef + lam * eo, "pmix:1": (1.0 - lp) * ef + lp * eo}
+    hm = {"flat": 0.0, "original": 0.75, "wflat:0.02": 0.98, "mix:log:0": 0.375, "pmix:1": 0.375}
+    out = {r: dict(err=unit * np.abs(e - th), fired=H if r != "flat" else np.zeros(n, bool),
+                   hmass=np.where(H, hm[r], 0.0), est=e) for r, e in est.items()}
+    out["mix:log:0"]["lam"], out["pmix:1"]["lam"] = lam, lp
     return out
 
 
 def fake_plant(arm: str, s: int, k: int) -> dict:
     """A record with the fields the summary reads: the stream's info, the queries and laws of the design, the rules' numbers
-    made up (entries), sgate:8 firing everywhere with its lambda, posteriors of original = flat's where it does not fire."""
+    made up (entries; estimates in the screen's unit, errors and saved posteriors in minutes), sgate:8 firing everywhere with
+    its lambda, posteriors of original = flat's where it does not fire."""
     label, info, T, _ = stream_of(arm, s, k)
     w = S6.design(arm, s)
     rng = np.random.default_rng([list(S.ARMS).index(arm), s, k, 58])
     nq = len(w.queries)
     th = [float(LEV[w.labels[g]]) for g, _, _ in w.queries]
     laws = dict(zip(("seg", "reg", "pos"), map(list, zip(*w.laws))), theta=[float(LEV[r]) for _, r, _ in w.laws])
-    flat, ef = 0.3 + 2.0 * rng.random(nq), rng.random(nq) * 3.0
+    ti = (np.array(th) - ZERO) / SCALE
     H = rng.random(nq) < 0.6
-    E = entries(rng, nq, H, flat, ef)
-    E["sgate:8"] = dict(err=flat * (0.5 + rng.random(nq)), fired=np.ones(nq, bool), hmass=0.05 + (CAP - 0.05) * rng.random(nq),
-                        est=rng.random(nq) * 3.0)
+    E = entries(rng, nq, H, ti, ti + rng.normal(0.0, 0.3, nq), SCALE)
+    es = ti + rng.normal(0.0, 0.3, nq)
+    E["sgate:8"] = dict(err=SCALE * np.abs(es - ti), fired=np.ones(nq, bool), hmass=0.05 + (CAP - 0.05) * rng.random(nq), est=es)
     res = {}
     for r in S.RULES:
         e = E[r]
         res[r] = dict(mae=e["err"].tolist(), fired=e["fired"].tolist(), hmass=e["hmass"].tolist(), est=[[v] for v in e["est"]],
                       lam=(e["lam"].tolist() if "lam" in e else [None] * nq), k=(e["fired"] * 3).astype(int).tolist(),
                       wtrue=[0.5 if f else None for f in e["fired"]])
-    fl, og = law(rng, th), law(rng, th)
+    fl, og = (law(rng, th, ZERO + SCALE * E[r]["est"]) for r in ("flat", "original"))
     cal = {"flat": fl, "original": {x: [a if h else b for a, b, h in zip(og[x], fl[x], H)] for x in B.CALIB_KEYS},
-           "sgate:8": law(rng, th)}
+           "sgate:8": law(rng, th, ZERO + SCALE * es)}
     return dict(version="v4.4 dim screen", label=label, seed=s, sid=7 * s + k, T=T, horizon=6, M=1024, M_query=1024,
                 kappa=4.0, eval="sobol", n_eval=64, case=dict(problem=S.ARMS[arm][0], batch=S.ARMS[arm][1]),
                 mc_scale=dict(mode="auto"), sources=["flat"], settings=S6.settings_of(S.CFG),
                 variants=[dict(name=V, s2="floor", cov="none", kappa=4.0)], real_info=info,
                 queries=dict(seg=[g for g, _, _ in w.queries], n=[n for _, n, _ in w.queries], visit=[x for _, _, x in w.queries]),
-                res={V: {"flat": dict(mae=flat.tolist())}},
+                res={V: {"flat": dict(mae=E["flat"]["err"].tolist())}},
                 borrow=dict(version="v5.2 borrow", rules=list(S.RULES), dsim=0.45, lam0=0.5, res={V: res},
                             truth=dict(dtrue_all=rng.random(nq).tolist()), N_next=[4.0] * nq,
                             no_hist=dict(queries=dict(n=[1, 2]), res={V: dict(mae=[0.1, 0.2])}),
@@ -576,10 +598,11 @@ def fake_1d(setting: str, s: int) -> dict:
             for n in range(1, L + 1):
                 Hq = (not nh) and (rng.random() < 0.6 if n <= 6 else h6)
                 h6 = Hq if n == 6 else h6
-                loc = float(0.02 + 0.5 * rng.random())
-                E = entries(rng, 1, np.array([Hq]), np.array([loc]), np.array([loc + 1.0]), edge=bool(rng.random() < 0.05))
-                r = dict(seg=g, visit=visit, n=n, len=L, tau=t - n + 1, t=t, theta_star=float(1 + rng.random()), no_hist=nh,
-                         frozen=n > 6, err_local=loc, dtrue_all=None if nh else float(rng.random()))
+                th = float(1 + rng.random())
+                el = float(th + rng.normal(0.0, 0.3))
+                E = entries(rng, 1, np.array([Hq]), np.array([th]), np.array([el]), 1.0, edge=bool(rng.random() < 0.05))
+                r = dict(seg=g, visit=visit, n=n, len=L, tau=t - n + 1, t=t, theta_star=th, no_hist=nh, frozen=n > 6,
+                         est_local=el, err_local=abs(el - th), dtrue_all=None if nh else float(rng.random()))
                 for rl in E:
                     e = E[rl]
                     r[rl] = dict(err=float(e["err"][0]), est=float(e["est"][0]), fired=bool(e["fired"][0]),
@@ -588,7 +611,8 @@ def fake_1d(setting: str, s: int) -> dict:
                         r[rl]["lam"] = float(e["lam"][0])
                 if Hq:
                     r[S.LAM]["est_rec"] = r["original"]["est"]
-                r["sgate:8"] = dict(err=float(loc * (0.5 + rng.random())) if not nh else loc, est=loc + 1.0, fired=not nh,
+                es = el if nh else float(th + rng.normal(0.0, 0.3))
+                r["sgate:8"] = dict(err=abs(es - th), est=es, fired=not nh,
                                     hmass=float(0.05 + (CAP - 0.05) * rng.random()) if not nh else 0.0, k=0 if nh else 8)
                 recs.append(r)
                 t += 1
@@ -673,11 +697,12 @@ def ids_of(p):
 
 
 def by_loop(J: dict, p: str, what: str, cell: str, vis: str = "all", lev=None, n=None, sc=None):
-    """{seed: [value of each run]} of a measure (module text of summarize_v58), by loops."""
+    """{seed: [value of each run]} of a measure (module text of summarize_v58), by loops; lev: a level or a test of the level."""
     out = {}
     for s in DEV_SEEDS:
         for k in ids_of(p):
-            q = [x for x in queries(J, p, s, k) if vis in ("all", x[1]) and (lev is None or x[2] == lev)]
+            q = [x for x in queries(J, p, s, k) if vis in ("all", x[1]) and (lev is None or (lev(x[2]) if callable(lev)
+                                                                                             else x[2] == lev))]
             early = [x for x in q if x[0] <= 3]
             if what == "mae":
                 v = mean([x[3][cell][0] for x in early])
@@ -922,8 +947,61 @@ def t_summary():
         st = (("the veto may be adopted generally (PlantSim and the 1-D settings)" if all(pc) else
                "the veto for PlantSim only; elsewhere eps 0.45, W 0.25 without the veto stays") if all(conds) else
               "eps 0.45, W 0.25 without the veto stays (PlantSim dropped the veto; the 1-D readings have no role)")
-        ok("1-D readings of general adoption by hand: eleven conditions and the statement", [c["met"] for c in RR["adoption"]] == pc
-           and RR["general"] == all(pc) and RR["statement"] == st, f"{pc} {RR['statement']}")
+        ok("1-D readings of general adoption by hand: eleven conditions, one_d_met, adopt_generally = keep and one_d_met, the "
+           "statement", [c["met"] for c in RR["adoption"]] == pc and RR["one_d_met"] == all(pc) and "general" not in RR
+           and RR["adopt_generally"] == (all(conds) and all(pc)) and RR["statement"] == st, f"{pc} {RR['statement']}")
+        # reading 3 by level (diagnostic), by loops
+        L3, bad = X["reading3_levels"], []
+
+        def part(p, keep):               # an arm's part of the improvement: early first-visit queries keep(x)
+            per = {}
+            for s in DEV_SEEDS:
+                for k in DEV_IDS:
+                    q = [x for x in queries(J, p, s, k) if x[1] == "first" and x[0] <= 3]
+                    per.setdefault(s, []).append(sum(x[3][S.REF][0] - x[3][S.VETO][0] for x in q if keep(x)) / len(q)
+                                                 if q else math.nan)
+            return mean(list(seedmean(per).values())) / mean(list(seedmean(by_loop(J, p, "mae", "flat", "first")).values()))
+        want = {f"{lv} min": (lambda x, lv=lv: x[2] == lv) for lv in LEV}
+        want["30 min, n = 1"] = lambda x: x[2] == 30 and x[0] == 1
+        tot = {p: part(p, lambda x: True) for p in S.FOUR}
+        T3_ = mean(list(tot.values()))
+        close("reading 3: improvement = mean ratio (0.45, 0.25) - mean ratio veto", L3["improvement"]["value"], m[S.REF] - m[S.VETO])
+        close("reading 3: improvement by loops", L3["improvement"]["value"], T3_)
+        for key, keep in want.items():
+            arms = {p: part(p, keep) for p in S.FOUR}
+            x = L3["levels"][key]
+            for p in S.FOUR:
+                close(f"reading 3 part {key} {p}", x["arms"][p], arms[p])
+            close(f"reading 3 part {key}", x["value"], mean(list(arms.values())))
+            close(f"reading 3 share {key}", x["share"], mean(list(arms.values())) / T3_)
+        close("reading 3: the levels sum to the improvement", sum(L3["levels"][f"{lv} min"]["value"] for lv in LEV),
+              L3["improvement"]["value"], 1e-12)
+        r30 = {c: {p: (seedmean(by_loop(J, p, "mae", c, "first", lev=lambda L: L != 30)),
+                       seedmean(by_loop(J, p, "mae", "flat", "first", lev=lambda L: L != 30))) for p in S.FOUR}
+               for c in (S.VETO, S.REF)}
+        rat = {c: {p: mean(list(a.values())) / mean(list(f.values())) for p, (a, f) in r30[c].items()} for c in r30}
+        rs = {c: {s: mean([r30[c][p][0][s] / r30[c][p][1][s] for p in S.FOUR]) for s in DEV_SEEDS} for c in r30}
+        w30 = L3["without_30"]
+        for c in r30:
+            for p in S.FOUR:
+                close(f"without 30: ratio {c} {p}", w30["ratio"][c][p], rat[c][p])
+            close(f"without 30: mean ratio {c}", w30["mean"][c], mean(list(rat[c].values())))
+        close("without 30: margin", w30["margin"], mean(list(rat[S.REF].values())) - mean(list(rat[S.VETO].values())))
+        for s in DEV_SEEDS:
+            close(f"without 30: margin seed {s}", w30["margin_seeds"][str(s)], rs[S.REF][s] - rs[S.VETO][s])
+        if w30["lower"] != sum(rs[S.VETO][s] < rs[S.REF][s] - 1e-9 for s in DEV_SEEDS):
+            bad.append(f"without 30: lower in {w30['lower']} seeds")
+        sec = md.split("### Reading 3 by level")[1].split("\n## ")[0]
+        rows = [ln.strip(" |").split(" | ") for ln in sec.splitlines() if ln.startswith("| ") and not ln.startswith("| level")]
+        fmt = r"(-|[+-]\d\.\d{6})"
+        ok("reading 3 by level by loops (diagnostic, no role): each level's and 30 min n = 1's part of the improvement per arm, "
+           "mean and share; the levels sum to the improvement = mean ratio of (0.45, 0.25) - the veto's; without 30 min: ratios, "
+           "margin, per seed margins, seeds lower; the table beside reading 3 and the 1-D adoption flags in tables.md",
+           not bad and [r[0] for r in rows] == [f"{lv} min" for lv in LEV] + ["30 min, n = 1", "all levels"]
+           and all(re.fullmatch(fmt, z) for r in rows for z in r[1:4]) and all(re.fullmatch(r"(-|-?\d+\.\d%)", r[4]) for r in rows)
+           and "With 30 min left out" in sec and md.index("### Reading 3 by level") < md.index("## General adoption")
+           and re.search(r"1-D conditions met: \*\*(yes|no)\*\*\. Adopt generally .*: \*\*(yes|no)\*\*", md) is not None,
+           "; ".join(bad[:4]) or f"{len(rows)} rows")
         # the composite's frozen choice after n = 6
         n = [1, 2, 6, 7, 8, 1, 6, 7]
         seg = [("a", 0)] * 5 + [("a", 1)] * 3
@@ -954,6 +1032,8 @@ def t_summary():
         res = lambda r, rl: r["borrow"]["res"][V][rl]
         nf = lambda r, rl: next(i for i, f in enumerate(res(r, rl)["fired"]) if not f)
         fi_ = lambda r, rl: next(i for i, f in enumerate(res(r, rl)["fired"]) if f)
+        far = lambda r: max((i for i, f in enumerate(res(r, "original")["fired"]) if f),        # original's estimate far from flat's
+                            key=lambda i: abs(res(r, "original")["est"][i][0] - res(r, "flat")["est"][i][0]))
 
         def at(r, rl, key, i, v):
             res(r, rl)[key][i] = v
@@ -970,8 +1050,8 @@ def t_summary():
             (("P4", 997, 951), lambda r: at(r, "mix:log:0", "fired", nf(r, "original"), True), "mix:log:0 fires elsewhere"),
             (("E4", 998, 950), lambda r: at(r, "pmix:1", "lam", fi_(r, "pmix:1"), 1.2), "impossible values"),
             (("E4", 999, 951), lambda r: at(r, "mix:log:0", "lam", nf(r, "original"), 0.5), "not 0 where original does not fire"),
-            (("R20", 999, 950), lambda r: at(r, "mix:log:0", "lam", fi_(r, "mix:log:0"),
-                                             min(1.0, res(r, "mix:log:0")["lam"][fi_(r, "mix:log:0")] + 0.01)),
+            (("R20", 999, 950), lambda r: at(r, "mix:log:0", "lam", far(r), (lambda v: v + 0.01 if v < 0.5 else v - 0.01)(
+                res(r, "mix:log:0")["lam"][far(r)])),
              "mix:log:0: estimate not (1 - lam) flat + lam original"),
             (("P20", 999, 951), lambda r: at(r, "sgate:8", "hmass", 0, 0.6), "sgate:8: history mass"),
             (("R4", 998, 951), lambda r: r["borrow"]["calib"]["res"][V]["original"]["pit"].__setitem__(nf(r, "original"), 0.123),
@@ -985,6 +1065,33 @@ def t_summary():
            "particles, a query missing, a non-firing rule not flat's, history masses, mix firing elsewhere than original, lam "
            "outside [0, 1] or not 0 without H, lam not mixing original's estimate, sgate's lambda above its cap, original's "
            "posterior not flat's where it does not fire, an impossible coverage, flat firing", not bad, "; ".join(bad[:3]))
+
+        def sub_err(r, rl):              # flat's error in place of rl's where original fires (at the largest difference)
+            x, f = res(r, rl), res(r, "flat")
+            i = max((i for i, h in enumerate(res(r, "original")["fired"]) if h), key=lambda i: abs(x["mae"][i] - f["mae"][i]))
+            x["mae"][i] = f["mae"][i]
+
+        def shift(r, rl, key, d):        # a saved posterior mean (key "mean") or an estimate (key "est") of rl moved by d
+            i = fi_(r, "original")
+            if key == "mean":
+                r["borrow"]["calib"]["res"][V][rl]["mean"][i] += d
+            else:
+                res(r, rl)["est"][i][0] += d
+        cases = [
+            (("P4", 998, 950), lambda r: sub_err(r, "original"), "errors of original are not |estimate - theta*|"),
+            (("R20", 997, 951), lambda r: sub_err(r, "wflat:0.02"), "errors of wflat:0.02 are not"),
+            (("E4", 997, 950), lambda r: sub_err(r, "pmix:1"), "errors of pmix:1 are not"),
+            (("R4", 999, 950), lambda r: shift(r, "original", "mean", 0.01), "saved posterior means of original are not"),
+            (("E20", 999, 951), lambda r: shift(r, "sgate:8", "est", 0.05), "saved posterior means of sgate:8 are not"),
+            (("E20", 999, 951), lambda r: shift(r, "sgate:8", "est", 0.05), "errors of sgate:8 are not"),
+        ]
+        bad = [f"{key} {words}" for key, f, words in cases if not tamper(key, f, names[key], words)]
+        dt = lambda d: lambda r: at(r, "original", "mae", fi_(r, "original"), res(r, "original")["mae"][fi_(r, "original")] + d)
+        ok("stops (PlantSim) where an error is not |estimate - theta*| in minutes: flat's error in place of original's, "
+           "wflat:0.02's or pmix:1's where original fires; a saved posterior mean that is not its rule's estimate; an estimate "
+           "moved (its saved mean and error then disagree); an error off by 1e-5 minutes stops, by 1e-7 (within the rounding "
+           "allowance 2e-6) passes", not bad and tamper(("P20", 997, 951), dt(1e-5), "errors of original are not")
+           and not tamper(("P20", 997, 951), dt(1e-7)) and S.ERR_TOL == 2e-6, "; ".join(bad[:3]))
 
         def same(r):
             o = json.loads((d / f"{names['R4', 997, 950]}.json").read_text(encoding="utf-8"))
@@ -1010,6 +1117,27 @@ def t_summary():
         ok("stops (1-D), naming the run: another setting, the W of another tuned file, lambda_0, a truncated phase, mix's est_rec "
            "not original's estimate, a record without lam, a non-firing rule not flat's, firing without history", not bad,
            "; ".join(bad[:3]))
+
+        def sub1(r):                     # flat's error in place of original's where it fires (at the largest difference)
+            x = max((x for x in rb(r, "reset") if x["original"]["fired"]), key=lambda x: abs(x["original"]["err"] - x["flat"]["err"]))
+            x["original"]["err"] = x["flat"]["err"]
+
+        def add(key, d):                 # a field of the fourth record of phase random moved by d
+            return lambda r: rb(r, "random")[3].__setitem__(key, rb(r, "random")[3][key] + d)
+
+        def de(d):                       # original's error moved by d where it fires
+            return lambda r: (lambda x: x["original"].__setitem__("err", x["original"]["err"] + d))(fr1(r, "original", True))
+        cases = [
+            (("P", 999, None), sub1, "errors of original are not |estimate - theta*|"),
+            (("H_nr10", 999, None), add("est_local", 0.1), "the local error is not"),
+            (("P_nr10", 998, None), add("theta_star", 0.05), "errors of flat are not"),
+            (("H_nr18w", 998, None), lambda r: rb(r, "reset")[2].pop("theta_star"), "theta_star"),
+        ]
+        bad = [f"{key} {words}" for key, f, words in cases if not tamper(key, f, names[key], words)]
+        ok("stops (1-D) where an error is not |estimate - theta*|: flat's error in place of original's where it fires, the local "
+           "estimate moved, theta* moved, theta* missing; an error off by 1e-8 stops, by 1e-10 (within TOL) passes", not bad
+           and tamper(("P_stairs80", 999, None), de(1e-8), "errors of original are not")
+           and not tamper(("P_stairs80", 999, None), de(1e-10)), "; ".join(bad[:3]))
 
         def revisit(r):
             for st in r["streams"]:
@@ -1050,14 +1178,15 @@ def comfortable() -> tuple:
 def t_readings():
     MP, M1 = comfortable()
     r = S.readings(MP, M1)
-    ok("comfortable numbers: keep, general adoption", r["verdict"] == S.KEEP and r["general"]
-       and r["statement"].startswith("the veto may be adopted generally") and len(r["plant"]) == 10 and len(r["adoption"]) == 11)
+    ok("comfortable numbers: keep, the 1-D conditions met, adopt generally", r["verdict"] == S.KEEP and r["one_d_met"]
+       and r["adopt_generally"] and "general" not in r and r["statement"].startswith("the veto may be adopted generally")
+       and len(r["plant"]) == 10 and len(r["adoption"]) == 11)
 
     def run(edit, port=False):
         mp, m1 = copy.deepcopy(MP), copy.deepcopy(M1)
         edit(mp, m1)
         x = S.readings(mp, m1)
-        return x["general"] if port else x["verdict"] == S.KEEP, x
+        return x["one_d_met"] if port else x["verdict"] == S.KEEP, x
 
     def cellset(F, k, c, path, v):
         x = F[k]["cells"][c]
@@ -1126,11 +1255,17 @@ def t_readings():
     ok("general adoption, reading 3: strictly lower eight-setting mean ratio (0.85 - 2e-9 met; equal, or lower by 1e-10, not)",
        res == [True, False, False])
     x = run(lambda mp, m1: cellset(m1, "H", S.VETO, ["first", "ratio"], 1.5))[1]
-    ok("keep, not general: the veto for PlantSim only", x["verdict"] == S.KEEP and not x["general"]
+    ok("keep, 1-D not met: the veto for PlantSim only (one_d_met and adopt_generally false)", x["verdict"] == S.KEEP
+       and not x["one_d_met"] and not x["adopt_generally"]
        and x["statement"] == "the veto for PlantSim only; elsewhere eps 0.45, W 0.25 without the veto stays")
     x = run(lambda mp, m1: cellset(mp, "P20", S.VETO, ["first", "ratio"], 1.5))[1]
-    ok("drop (P20 named), 1-D met: the veto dropped, the 1-D readings have no role", x["verdict"] == S.DROP and x["general"]
+    ok("drop (P20 named), 1-D met: the veto dropped, the 1-D readings have no role (one_d_met true, adopt_generally false)",
+       x["verdict"] == S.DROP and x["one_d_met"] is True and x["adopt_generally"] is False and "general" not in x
        and x["failed"] == ["1 P20"] and x["statement"].startswith("eps 0.45, W 0.25 without the veto stays"))
+    x = run(lambda mp, m1: (cellset(mp, "P20", S.VETO, ["first", "ratio"], 1.5), cellset(m1, "H", S.VETO, ["first", "ratio"], 1.5)))[1]
+    ok("drop, 1-D not met: one_d_met and adopt_generally false, the same statement", x["verdict"] == S.DROP
+       and x["one_d_met"] is False and x["adopt_generally"] is False
+       and x["statement"].startswith("eps 0.45, W 0.25 without the veto stays"))
     x = run(lambda mp, m1: [cellset(mp, k, S.VETO, ["first", "ratio_seeds"], dict(zip(S.SEEDS, (1.2, 1.2, 1.2))))
                             or cellset(mp, k, S.REF, ["first", "ratio"], 1.0) or cellset(mp, k, S.VETO, ["first", "ratio"], 1.01)
                             for k in S.FOUR])[1]
