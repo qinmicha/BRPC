@@ -956,3 +956,12 @@ Primary (0.20, 0.25): **drop** (reading 1 fails on P4, reading 2 fails on R20). 
 - R20 revisit gain 0.023 against the original's 0.041 (needed 0.027): at 20 rows 0.20 rejects much same-level history, as consultation 8 warned.
 - 1-D: 0.20 loses much of the gain (eight-setting mean early ratio 0.754 against 0.553 for (0.45, 0.25)); e.g. stairs80 first ratio 0.29 -> 0.58.
 Reading: a single constant eps cannot serve 4-row and 20-row PlantSim batches and the 1-D settings at once; the threshold should depend on the evidence in the batch.
+
+## v5.7 (2026-12-21): rising theta-dependent correction, noise-based shrinkage - dropped by its readings (K6 only)
+Spec docs/notes/v57_spec.md (consultation 11), code ecde298 (reviews: independent, consultation 13), 900 runs, seeds 1070-1072, figs/recall/s07/v5.7/{tables.md, summary.json}.
+Verdict **drop; defer the data request**: K1-K5 and K7 pass, K6 fails (B5 first-ratio change +0.033, B7 +0.021, limit 0.02). Per the spec this closes the correction
+programme on the existing PlantSim rows.
+- B3 coverage 0.841 -> 0.906; |mean PIT - 0.5| 0.289 -> 0.110 (limit 0.144, pass, unlike v5.5); early MAE 0.505 -> 0.282 min (-44 %); 25 min early MAE 0.698 -> 0.147.
+- Per-level cancellation (mean over 5-25 min of |level PIT - 0.5|) 0.300 -> 0.151; 20 min now over-corrected (PIT 0.83 -> 0.38).
+- K6: B7's ratio change is 78 % the shrinking flat denominator (flat first MAE 0.581 -> 0.389); B5's is mostly a real rise of the first-visit excess of wflat:0.25 over
+  flat (+0.010 -> +0.022 min): with the bias removed, wrong borrowing at first visits costs relatively more. That is the retrieval problem v5.8 addresses.
