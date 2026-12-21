@@ -55,6 +55,25 @@ factory_aggregated.npz; the transforms of calib/run_plantSim_v3_std.py, init_pip
     synthetic responses y = y_sim(x, theta) + 0.10 e, e from default_rng([55, split_id]), c = the mean of their 24 errors
     (sd about 0.02: the cost of correcting a bias that does not exist).  PlantProblem.intercept = c: dim_screen.lik_sim adds
     it in every likelihood and in min SSE, not in the mean curves; info["emu_intercept"] records c, its rows and source.
+  Cross-fitting rows (v5.5, docs/notes/v55_spec.md; --row_split v55 --split_id K, stream seed s; plant1-replay at 20 or 4 rows,
+    plant1 at 4 rows).  Row id = t - 1 of mode 1 (level index l = 0..5 for 5..30 min, ids 200 l .. 200 l + 199).  The 5-min rows
+    t = 47 and t = 180 are exact duplicates: t = 180 (id 179) is discarded, 199 rows left.  Each level's eligible ids permuted by
+    default_rng([56, s, l]); at 15, 20, 25, 30 min block j = K mod 10 (positions 20 j .. 20 j + 19; the study's K = 100 +
+    10 (s - 1050) + j) is the calibration block, the other 180 rows are screened; at 5 and 10 min the first 180 of the
+    permutation are screened (no calibration rows).  Screening order: the level's screening ids sorted, then permuted by
+    default_rng([53, K, l]) (every arm and version of K).  Calibration and screening ids disjoint (asserted, also against the
+    rows the batches use).  Chunks (positions in the screening order; V55_CHUNKS): plant1-replay at 20 rows 0-119 and 120-179
+    (6 + 3 batches; replay_order(seed) with 2 chunks), at 4 rows the first 44 rows of 0-44, 45-89, 90-134, 135-179 (11 batches
+    each; replay_order(seed) with 4 chunks), plant1 at 4 rows all 180 (45 batches per level, levels in order).  Responses as
+    v5.3 (emu: indexed by the row id, default_rng([54, K])).  info["v55"]: the block j, the discarded id, per level the
+    calibration ids (sorted) and the screening ids (in screening order), the row ids of the batches in stream order.
+  Emulator correction (v5.5; dim_screen --emu_corr VERSION, needs --row_split v55; default off): d(theta) = a clip((theta -
+    12) / 3, 0, 1), theta in minutes, at each particle's theta (PlantProblem.corr; never the truth): y_sim(x, theta) + d(theta)
+    in every place where --emu_intercept added c (dim_screen.lik_sim), not in retrieval, the true-curve distances, motion
+    or floor.  a = sign(rbar) max(|rbar| - 0.10 / sqrt(N), 0), rbar = mean of y_s - y_sim(x, theta*) over the calibration rows
+    of the levels of the version (EMU_CORR: V0 none = no correction; V15, V20, V25, V30 the other three upper levels; Vall all
+    four), N = their number (60 or 80), y_s the run's responses (real, or emu of K).  info["emu_corr"]: version, a, rbar, N,
+    the threshold, levels and rows (ids, sorted).
   Noise sd sigma = 0.10 in the mean curve AND as the floor of s_t^2 (variant "floor"): the emulator's held-out error,
   RMS of y_s - y_sim(x, theta) over the npz TEST rows (the split above) inside the physical x box = 0.103 (24 rows;
   heldout_rms(); all 400 test rows: 0.189, most of them outside the box).  Not the misfit at the true theta of the
@@ -74,6 +93,7 @@ RCAM wind jump (rcam_stream_windjump.csv): NOT used.  y = Va + theta exactly (cl
 from __future__ import annotations
 
 import io
+import math
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -93,6 +113,18 @@ SIGMA_PLANT = 0.10                                       # held-out emulator err
 EMU_CAL_TAG = 55                                         # v5.4: default_rng([55, K]) of the synthetic calibration errors
 ROW_SPLITS = {"orig": (0, 0), "hist": (0, 120), "rev": (120, 200), "both": (0, 200)}       # positions of a level permuted
 RESPONSES = ("real", "emu")
+V55 = "v55"                                              # --row_split v55: the v5.5 cross-fitting rows (module text)
+V55_CHUNKS = {("plant1-replay", 20): [(0, 120), (120, 60)],            # (first position, rows) of each chunk of a level
+              ("plant1-replay", 4): [(45 * c, 44) for c in range(4)],
+              ("plant1", 4): [(0, 180)]}
+V55_DROP, V55_TWIN = 179, 46                             # row ids (t - 1) of t = 180 (discarded) and its duplicate t = 47
+V55_UPPER = (2, 3, 4, 5)                                 # level indices with calibration rows (15, 20, 25, 30 min)
+V55_BLOCK, V55_SCREEN = 20, 180                          # calibration rows of an upper level and split; screened rows a level
+V55_CAL_TAG, V55_ORDER_TAG = 56, 53                      # default_rng([56, s, l]) rows, default_rng([53, K, l]) order
+EMU_CORR = {"V0": (), "V15": (20, 25, 30), "V20": (15, 25, 30), "V25": (15, 20, 30), "V30": (15, 20, 25),
+            "Vall": (15, 20, 25, 30)}                    # the levels (minutes) whose calibration rows fit d
+CORR_KNOT, CORR_WIDTH = 12.0, 3.0                        # d(theta) = a clip((theta - 12) / 3, 0, 1), minutes
+CORR_SHAPE = "d(theta) = a clip((theta - 12) / 3, 0, 1), theta in minutes, at each particle's theta"
 RCAM_REASON = ("RCAM wind jump is not suitable for the recall screen: y = Va + theta exactly (closed form, no "
                "discrepancy), so theta = y - x on every row; no theta level is revisited (closest pair 2.5 m/s apart); "
                "rows 3000-5999 hold theta = 0 (an artifact of the generator).")
@@ -174,6 +206,7 @@ class PlantProblem:
     kind = "plant"
     unit = "min"
     intercept = 0.0                                  # v5.4 emulator intercept c (make_real_stream(..., intercept=True))
+    corr_a = 0.0                                     # v5.5 amplitude a of d(theta) (make_real_stream(..., corr=VERSION))
 
     def __init__(self, prior_min=(3.0, 21.0), box=None):
         self.emu = emulator()
@@ -190,6 +223,12 @@ class PlantProblem:
 
     def ysim(self, X, TH):
         return self.emu.y_sim(X, np.asarray(TH, float).reshape(-1, 1)[:, 0])
+
+    def corr(self, TH) -> np.ndarray:
+        """v5.5: d(theta) [M] at the standardised thetas TH (one per particle): a clip((theta - 12) / 3, 0, 1), theta in
+        minutes; dim_screen.lik_sim adds it to y_sim of every observation of the particle."""
+        th = self.err_zero + self.err_scale * np.asarray(TH, float).reshape(-1, 1)[:, 0]
+        return self.corr_a * np.clip((th - CORR_KNOT) / CORR_WIDTH, 0.0, 1.0)
 
     def to_unit(self, X):
         return (np.asarray(X, float).reshape(-1, 5) - self.box_lo) / (self.box_hi - self.box_lo)
@@ -304,11 +343,13 @@ REPLAY_CHUNKS = {4: [(50 * c, 48) for c in range(4)],      # (first row in the l
 def check_arm(name: str, B: int, row_split: str, split_id, response: str) -> None:
     """Refuses the combinations of --row_split, --split_id and --response that mean nothing (module text)."""
     arm = row_split != "orig" or response != "real"
-    bad = (f"--row_split {row_split!r}: one of {', '.join(ROW_SPLITS)}" if row_split not in ROW_SPLITS else
-           f"--response {response!r}: one of {', '.join(RESPONSES)}" if response not in RESPONSES else
+    bad = (f"--row_split {row_split!r}: one of {', '.join(ROW_SPLITS)}, {V55}" if row_split not in ROW_SPLITS and row_split != V55
+           else f"--response {response!r}: one of {', '.join(RESPONSES)}" if response not in RESPONSES else
            f"--row_split and --response are for plant1 and plant1-replay, not {name}" if arm and name == "plant0" else
            f"--row_split {row_split} permutes one chunk of plant1-replay at 20 rows per batch, not {name} at {B}"
            if row_split in ("hist", "rev") and (name, B) != ("plant1-replay", 20) else
+           f"--row_split {V55} is for plant1-replay at 20 or 4 rows per batch and plant1 at 4 (the arms of v5.5), not {name} at {B}"
+           if row_split == V55 and (name, B) not in V55_CHUNKS else
            f"--row_split {row_split} --response {response} needs --split_id K" if arm and split_id is None else
            "--split_id without --row_split hist | rev | both or --response emu changes nothing" if not arm and split_id is not None
            else f"--split_id {split_id}: must be >= 0" if arm and int(split_id) < 0 else None)
@@ -332,16 +373,104 @@ def emu_response(split_id: int, X_s, TH_s) -> np.ndarray:
     return f + SIGMA_PLANT * np.random.default_rng([54, int(split_id)]).standard_normal(len(X_s))
 
 
+def v55_block(split_id) -> int:
+    """v5.5: the calibration block j of the split id K, K mod 10 (the study's K = 100 + 10 (s - 1050) + j)."""
+    return int(split_id) % 10
+
+
+def v55_rows(seed: int, split_id) -> dict:
+    """v5.5 (module text): {level index l: (calibration ids, sorted; screening ids, in screening order)} of mode 1 for stream
+    seed s and split id K.  Asserts the disjointness of the two, 180 screened ids per level and the discarded duplicate."""
+    j, out = v55_block(split_id), {}
+    for l in range(6):
+        ids = np.arange(200 * l, 200 * l + 200)
+        ids = ids[ids != V55_DROP]
+        perm = np.random.default_rng([V55_CAL_TAG, int(seed), l]).permutation(ids)
+        if l in V55_UPPER:
+            blk = np.arange(V55_BLOCK * j, V55_BLOCK * (j + 1))
+            cal, scr = perm[blk], np.delete(perm, blk)
+        else:
+            cal, scr = perm[:0], perm[:V55_SCREEN]
+        order = np.random.default_rng([V55_ORDER_TAG, int(split_id), l]).permutation(np.sort(scr))
+        if (len(order) != V55_SCREEN or len(set(order.tolist())) != V55_SCREEN or np.intersect1d(cal, order).size
+                or V55_DROP in cal or V55_DROP in order):
+            raise AssertionError(f"v5.5 rows of level {l}: calibration and screening ids not disjoint, or the duplicate kept")
+        out[l] = (np.sort(cal), order)
+    return out
+
+
+def v55_check_frame(d) -> None:
+    """The duplicate of the v5.5 rule is there: mode 1 rows t = 47 and t = 180 equal in every column but t (5 min)."""
+    cols = [c for c in d.columns if c != "t"]
+    a, b = d.iloc[V55_TWIN], d.iloc[V55_DROP]
+    if (int(a["t"]), int(b["t"])) != (V55_TWIN + 1, V55_DROP + 1) or not (a[cols] == b[cols]).all() or b["CustomerLbd_min"] != 5.0:
+        raise AssertionError("v5.5: physical_data.csv mode 1 rows t = 47 and t = 180 are not the duplicate pair of the rule")
+
+
+_RES: dict = {}
+
+
+def cal_residuals(response: str = "real", split_id=None) -> np.ndarray:
+    """v5.5: y_s - y_sim(x, theta*) of every row of mode 1 (index = row id), standardised: the real responses, or (emu) the
+    synthetic ones of split K (emu_response); y_sim of all rows at their own theta in one evaluation, as emu_response."""
+    if response not in RESPONSES:
+        raise SystemExit(f"--response {response!r}: one of {', '.join(RESPONSES)}")
+    if response == "emu" and split_id is None:
+        raise SystemExit("--response emu needs --split_id K")
+    key = (response, None if response == "real" else int(split_id))
+    if key not in _RES:
+        emu, d = emulator(), plant_frame(1)
+        X_s = emu.x_s(d[list(X_COLS)].to_numpy(float))
+        TH_s = emu.theta_s(d["CustomerLbd_min"].to_numpy(float))
+        th, lev = np.unique(TH_s, return_inverse=True)
+        f = emu.y_sim(X_s, th)[lev, np.arange(len(X_s))]
+        y = emu.y_s(d["NetRevenue"].to_numpy(float)) if response == "real" else emu_response(split_id, X_s, TH_s)
+        _RES[key] = y - f
+    return _RES[key].copy()
+
+
+def emu_corr(version: str, seed: int, split_id, response: str = "real") -> tuple:
+    """v5.5: (a, record) of the correction d(theta) of a run (module text): the calibration rows of the levels of the version
+    (v55_rows of seed and split id), their residuals under the run's responses, a = sign(rbar) max(|rbar| - 0.10 / sqrt(N), 0).
+    V0: no rows, a = 0 (no correction)."""
+    if version not in EMU_CORR:
+        raise SystemExit(f"--emu_corr {version!r}: one of {', '.join(EMU_CORR)}")
+    if response not in RESPONSES:
+        raise SystemExit(f"--response {response!r}: one of {', '.join(RESPONSES)}")
+    if split_id is None:
+        raise SystemExit("--emu_corr needs --split_id K (the calibration block)")
+    levels = EMU_CORR[version]
+    rec = dict(version=version, shape=CORR_SHAPE, response=response, levels=list(levels), cal_block=v55_block(split_id))
+    if response == "emu":
+        rec["rng"] = [54, int(split_id)]
+    if not levels:
+        return 0.0, dict(rec, a=0.0, rbar=None, N=0, thr=None, rows=[])
+    cal = v55_rows(seed, split_id)
+    rows = np.sort(np.concatenate([cal[lv // 5 - 1][0] for lv in levels]))
+    rbar = float(cal_residuals(response, split_id)[rows].mean())
+    thr = SIGMA_PLANT / math.sqrt(len(rows))
+    m = max(abs(rbar) - thr, 0.0)
+    a = math.copysign(m, rbar) if m > 0.0 else 0.0
+    return a, dict(rec, a=a, rbar=rbar, N=int(len(rows)), thr=thr, rows=[int(r) for r in rows])
+
+
 def make_real_stream(name: str, seed: int, batch: int = 4, row_split: str = "orig", split_id=None, response: str = "real",
-                     intercept: bool = False):
+                     intercept: bool = False, corr=None):
     """A dim_screen stream: batches (x, y, th, seg, reg, N), segments (tau, len, reg, revisit), fam = the problem.
-    row_split, split_id, response: the v5.3 redraws; intercept: the v5.4 emulator intercept on fam (module text)."""
+    row_split, split_id, response: the v5.3 redraws (row_split v55: the v5.5 cross-fitting rows); intercept: the v5.4
+    emulator intercept on fam; corr: the version of the v5.5 correction d(theta) on fam, None = off (module text)."""
     if name == "rcam":
         raise SystemExit(RCAM_REASON)
     if name not in REAL:
         raise SystemExit(f"--real {name!r}: one of {', '.join(REAL)} (rcam: refused)")
     B = int(batch)
     check_arm(name, B, row_split, split_id, response)
+    if corr is not None and row_split != V55:
+        raise SystemExit(f"--emu_corr needs --row_split {V55} (its calibration rows), not {row_split}")
+    if corr is not None and intercept:
+        raise SystemExit("--emu_corr with --emu_intercept: v5.5 keeps the intercept off")
+    if corr is not None and corr not in EMU_CORR:
+        raise SystemExit(f"--emu_corr {corr!r}: one of {', '.join(EMU_CORR)}")
     emu = emulator()
     box = _box()
     if name == "plant0":
@@ -357,9 +486,19 @@ def make_real_stream(name: str, seed: int, batch: int = 4, row_split: str = "ori
     t_col = d["t"].to_numpy(int)
     if response == "emu":
         Y_s = emu_response(split_id, X_s, TH_s)
-    order = row_order(row_split, split_id, len(d))
     plan = []                        # (rows, regime label)
-    if name == "plant0":
+    if row_split == V55:             # the row ids themselves (screening order of v55_rows): no positional permutation
+        v55_check_frame(d)
+        order, v55 = np.arange(len(d)), v55_rows(seed, split_id)
+        chunks = V55_CHUNKS[(name, B)]
+        for lev, ch in ([(l, 0) for l in range(6)] if name == "plant1" else replay_order(seed, n_chunks=len(chunks))):
+            p0, n = chunks[ch]
+            plan.append((v55[lev][1][p0:p0 + n], lev))
+    else:
+        order = row_order(row_split, split_id, len(d))
+    if row_split == V55:
+        pass                         # planned above
+    elif name == "plant0":
         for q0 in range(0, len(d), 100):
             rows = np.arange(q0, min(q0 + 100, len(d)))
             plan.append((rows, int(((t_col[rows[0]] - 1) // 100) % 4)))
@@ -380,6 +519,10 @@ def make_real_stream(name: str, seed: int, batch: int = 4, row_split: str = "ori
         batches.extend(bs)
     used = [r for b in batches for r in b["rows"]]
     assert len(used) == len(set(used)), "a row is used twice"
+    if row_split == V55:
+        cal = np.concatenate([c for c, _ in v55.values()])
+        if np.intersect1d(np.asarray(used, int), cal).size or V55_DROP in used:
+            raise AssertionError("v5.5: a calibration row or the discarded duplicate is in a batch")
     sd_y = float(np.std(Y_s))
     info = dict(name=name, role=ROLE[name], semi_synthetic=(name == "plant1-replay"), rows=len(used), batch=B,
                 n_batches=len(batches), n_segments=len(segments), labels=[s["reg"] for s in segments],
@@ -389,8 +532,14 @@ def make_real_stream(name: str, seed: int, batch: int = 4, row_split: str = "ori
                               "level changes at the segment boundaries"))
     if (row_split, response) != ("orig", "real"):
         info.update(row_split=row_split, split_id=int(split_id), response=response, synthetic_response=response == "emu")
+    if row_split == V55:
+        info["v55"] = dict(cal_block=v55_block(split_id), dropped=[V55_DROP], chunks=[list(c) for c in chunks],
+                           levels={str(5 * (l + 1)): dict(cal=c.tolist(), screen=s.tolist()) for l, (c, s) in v55.items()},
+                           rows=[int(r) for r in used])
     if intercept:
         prob.intercept, info["emu_intercept"] = emu_intercept(response, split_id)
+    if corr is not None:
+        prob.corr_a, info["emu_corr"] = emu_corr(corr, seed, split_id, response)
     return SimpleNamespace(seed=int(seed), fam=prob, batches=batches, segments=segments,
                            label=name + ("[SEMI-SYNTHETIC]" if name == "plant1-replay" else "") + (f"[B{B}]" if B != 4 else ""),
                            semi_synthetic=(name == "plant1-replay"), info=info, th_info={})

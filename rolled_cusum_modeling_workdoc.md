@@ -7819,3 +7819,70 @@ hold, else drop it; original, flat, wflat:0.1 and sgate:8 are given beside witho
 lik_sim in min SSE, loglik and the borrow filters by loops; a simulator with a known offset corrected by c = the unbiased run to
 1e-9 in every borrow path, flat and carry, and biased without c; retrieval unchanged by c; the summary's numbers by loops; every
 K branch, the limits through the aggregation; the launcher with a stand-in for python.
+
+### v5.5 cross-fitted theta-dependent emulator correction (PlantSim) (2026-12-20)
+
+Fixed before any run: `docs/notes/v55_spec.md` (binding; design in consultation 7 of the consultation log in `docs/notes`). Code:
+`calib/recall/dim_real.py` (`v55_rows`, `v55_check_frame`, `cal_residuals`, `emu_corr`, `PlantProblem.corr`,
+`make_real_stream(..., row_split="v55", corr=)`), `dim_screen.py` (`lik_sim`, flags `--row_split v55`, `--emu_corr`),
+`dim_borrow.py` (text only: its likelihood paths already go through `lik_sim`), `summarize_v55.py` and `test_v55.py` (new),
+`figs/recall/logs/s05_v55_run.sh` (new, gitignored: `git add -f`). Opt-in: without the two flags every batch, record and printed
+line is that of v5.4 (checked bit for bit against commit 040827c).
+
+**Rows (`--row_split v55 --split_id K`, stream seed s).** Row id = t - 1 of mode 1 (level index l = 0..5 for 5..30 min). The 5-min
+rows t = 47 and t = 180 are the only exact duplicates in mode 1: id 179 is discarded (checked against the frame at every stream).
+Each level's eligible ids permuted by `default_rng([56, s, l])`; at 15-30 min block j = K mod 10 (positions 20 j .. 20 j + 19) is
+the calibration block and the other 180 rows are screened; at 5 and 10 min the first 180 are screened. Screening order: the
+sorted screening ids permuted by `default_rng([53, K, l])`. Calibration and screened ids disjoint (asserted, also against the
+batches' rows). Chunks (`V55_CHUNKS`): plant1-replay at 20 rows 120 + 60 (6 + 3 batches), at 4 rows the first 44 of each 45
+(11 batches), plant1 at 4 rows all 180 (45 batches, levels in order); level order `replay_order(seed)` with 2 or 4 chunks.
+Responses as v5.3 (emu: `default_rng([54, K])` by row id). `real_info['v55']`: block, dropped id, per level the calibration ids
+and the screening order, the row ids of the batches. Accepted only for plant1-replay at 20 or 4 rows and plant1 at 4 rows.
+
+**Correction (`--emu_corr VERSION`, needs `--row_split v55`).** d(theta) = a clip((theta - 12) / 3, 0, 1), theta in minutes at each
+particle (`PlantProblem.corr`, one value per row of TH, added to every observation of that particle in `lik_sim`); a = sign(rbar)
+max(|rbar| - 0.10 / sqrt(N), 0), rbar = mean of y_s - y_sim(x, theta*) over the calibration rows of the version's levels (y_sim
+of all mode-1 rows in one evaluation, as the emu responses), N = 60 or 80. Versions: V0 (none, a = 0; the run without the flag
+number for number), V15 / V20 / V25 / V30 (the other three upper levels), Vall (all four). d acts where v5.4's c acted (fuser
+log likelihood, history, smoother, carry, min SSE and s_t^2, every borrow likelihood or projection: filters, pred, pmix, mix,
+fc_se); not in retrieval (mean curves, their scale, GP, ugate's draws, accum-pool), the true-curve distances, motion or floor.
+Label, stream number and random numbers are those of the run without it. `real_info['emu_corr']`: version, a, rbar, N, the
+threshold, levels, rows (and the generator for emu); the header names the block and a. Refused without `--real`, with
+`--emu_intercept`, with `--retrieval_only`, without `--row_split v55`, for an unknown version; min SSE refuses d for a 2-D theta.
+
+**Commands.** 900 runs: arms B3 (replay 20 rows, real), B4 (same, emu), B5 (replay 4 rows, real), B6 (same, emu), B7 (plant1 4 rows,
+real), seeds 1050-1052 with K = 100 + 10 (seed - 1050) + j, j = 0..9, versions V0 V15 V20 V25 V30 Vall; settings of v5.3
+(BRPC_V55_WORKERS default 5, BRPC_V55_ARMS default "B3 B4 B5 B6 B7", BRPC_V55_VERSIONS default all six). Then the summary, which
+needs all 900:
+
+    bash tools/mac/job.sh start v55 -- bash figs/recall/logs/s05_v55_run.sh
+    .venv/Scripts/python -m calib.recall.summarize_v55     # --dir figs/recall/s05/v5.5 --out <dir>
+
+One run (process 8-19 s at M = 1024 on one thread: B7 8, B3 / B4 14, B5 / B6 19; the six versions alike; 900 runs on 5 workers
+about 45 min):
+
+    .venv/Scripts/python -m calib.recall.dim_screen --real plant1-replay --real_batch 20 --row_split v55 --response real \
+        --split_id 950 --seeds 999 --emu_corr V25 --s2 floor --particles 1024 --M_query 1024 --mc_scale auto --horizon 6 \
+        --sources flat --borrow original flat wflat:0.1 wflat:0.25 wflat:0.5 sgate:8 oracle-switch --calib --json out.json
+
+Output `figs/recall/s05/v5.5/<arm>_s<seed>_k<K>_<version>.json` and `.txt`, `tables.md`, `summary.json`; log
+`figs/recall/logs/s05_v55_run.log` (START with the counts, DONE rc=, MISSING, ALLDONE; exit code 1 if a JSON is missing).
+A development set: `summarize_v55 --dir <runs> --seeds 999 --ids 950 951` (every seed with every id; marked in the tables).
+
+**Summary.** Validation: settings, the design's queries and laws, the rows (recomputed from the specification), a recomputed from
+the rows (tolerance 1e-9), disjointness, the versions of a stream equal where d cannot act (V0 numbers where a = 0), a equal
+across arms of the same responses, no stream twice. Assembly: corrected (primary, leave one level out) = V15 ... V30 at their
+level, Vall at 5 and 10 min; baseline V0; secondary = Vall at every level (descriptive). Measures as v5.4 per level and overall
+(early MAE all / revisit / first visit, gain, first ratio, coverage, PIT, bias, sd of posteriors and entrance laws, paired
+Delta), a per run and version, predicted (local projection, b = g'r / g'g with r - d(theta*)) and realised bias change per
+level. Readings K1-K7 on wflat:0.25 (`summarize_v55.LIMITS`, tolerance 1e-9); verdict keep (and ask for data) if all hold, ask
+for data if K1 alone fails while B3 coverage rises by >= 0.04, else drop and defer the data request; other rules and the
+secondary assembly beside without a role.
+
+**Checks.** `python -m calib.recall.test_v55 [test ...]`: defaults against commit 040827c bit for bit (v5.3 arms, v5.4 intercept,
+plant1, the 2-D family); rows, chunks, responses and the duplicate by loops; a by loops for every version and both responses;
+lik_sim, min SSE and the likelihoods with d at the particle theta by loops; a simulator with a known theta-dependent offset
+corrected by d = the unbiased run to 1e-9 in every borrow path (true-curve distances those of the simulator, no d), biased
+without d; retrieval unchanged; V0 = the run without the flag; the summary's checks on runs of each arm; the summary by loops;
+every K branch and the ask limit through the aggregation, each verdict; the launcher with a stand-in for python.
+Smoke (seed 999, ids 950-951, 60 runs, 4 workers): all ran, the summary validates them (development set).

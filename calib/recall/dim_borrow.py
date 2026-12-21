@@ -121,6 +121,9 @@ Emulator intercept (v5.4, dim_screen --emu_intercept; dim_screen.lik_sim): y_sim
 simulator against data: the filters' likelihoods (_ll, hence the predictive values of mix), pred's densities (the
 candidates' smoothed laws and the flat reference), pmix's projected errors and fc_se.  Not in the mean curves, their GP
 (gp_fit, ugate's draws, accum-pool's pooled curves) and the true-curve distances (evaluation): retrieval sees no c.
+Emulator correction (v5.5, dim_screen --emu_corr; dim_screen.lik_sim): y_sim + d(theta) in the same places as c, d at the
+theta of every particle (filters, candidates' smoothed laws), of the flat reference's theta set (pred), of the projected
+estimate (pmix) and of the estimate (fc_se); nowhere in retrieval or in the true-curve distances.
 """
 from __future__ import annotations
 

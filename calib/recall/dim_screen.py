@@ -107,7 +107,13 @@ simulator rows only): y_sim + c wherever the simulator enters a likelihood (lik_
 smoothers, queries and the carry filter; min SSE and so s_t^2; the borrow rules' filters, predictive values, projections and
 forecasts), never in the mean curves of retrieval (MeanCurves, response_S); c in real_info and the header.  The label, and so
 every random number, is that of the run without it.  Off (default): nothing changes.
-Checks: python -m calib.recall.test_dim_screen, test_dim_borrow, test_dim_borrow_v52, test_v53, test_v54.  Summary: python -m
+v5.5 (docs/notes/v55_spec.md; PlantSim only): --row_split v55 (the cross-fitting rows: calibration blocks, screening order and
+chunks of dim_real.py) and --emu_corr VERSION (needs v55): d(theta) = a clip((theta - 12) / 3, 0, 1) at each particle's theta in
+minutes, a frozen from the calibration rows of the version's levels (dim_real.emu_corr); lik_sim adds d(TH) [M, 1] to y_sim
+[M, N] wherever c of v5.4 acts (the same paths), never in retrieval, the true-curve distances, the transition or the floor.
+Refused with --emu_intercept (kept off) and --retrieval_only.  The label, and so every random number, is that of the run
+without it; V0 (a = 0) is that run number for number.  real_info: v55 (rows) and emu_corr (a, rbar, N, rows).
+Checks: python -m calib.recall.test_dim_screen, test_dim_borrow, test_dim_borrow_v52, test_v53, test_v54, test_v55.  Summary: python -m
 calib.recall.dim_summarize --dir <folder>; borrow rules: python -m calib.recall.dim_borrow_summarize --dir <folder>.
 """
 from __future__ import annotations
@@ -671,14 +677,21 @@ def systematic_pos(w: np.ndarray, v: np.ndarray) -> np.ndarray:
 
 
 def lik_sim(prob, X, TH, f32: bool = False) -> np.ndarray:
-    """The simulator of every likelihood and of min SSE: y_sim(X, TH) + c [M, N], c = prob.intercept (v5.4
-    --emu_intercept; absent or 0: y_sim itself, number for number).  f32: prob.ysim32 (dtheta > 1).  The mean curves of
-    retrieval call prob.ysim, without c."""
+    """The simulator of every likelihood and of min SSE: y_sim(X, TH) + c + d(TH) [M, N], c = prob.intercept (v5.4
+    --emu_intercept), d = prob.corr(TH) where prob.corr_a is not 0 (v5.5 --emu_corr: one value per row of TH, i.e. per
+    particle, added to all N observations); both absent or 0: y_sim itself, number for number.  f32: prob.ysim32 (dtheta >
+    1).  The mean curves of retrieval call prob.ysim, without c and d."""
     ys = prob.ysim32(X, TH) if f32 else prob.ysim(X, TH)
     c = float(getattr(prob, "intercept", 0.0))
-    if not c:
+    a = float(getattr(prob, "corr_a", 0.0))
+    if not c and not a:
         return ys
-    return ys + (np.float32(c) if f32 else c)
+    if c:
+        ys = ys + (np.float32(c) if f32 else c)
+    if a:
+        d = np.asarray(prob.corr(TH), float).reshape(-1, 1)          # [M, 1]: broadcast over the observations
+        ys = ys + (d.astype(np.float32) if f32 else d)
+    return ys
 
 
 def min_sse(prob, X, y, G: int = 1201, n_start: int = 512, n_best: int = 4) -> float:
@@ -691,6 +704,8 @@ def min_sse(prob, X, y, G: int = 1201, n_start: int = 512, n_best: int = 4) -> f
     if prob.dth == 1:
         ys = lik_sim(prob, X, grid[:, None])
         return float(((y[None, :] - ys) ** 2).sum(1).min())
+    if float(getattr(prob, "corr_a", 0.0)):
+        raise ValueError("the theta-dependent correction d(theta) (v5.5) is for a 1-D theta with its own min_sse")
     P, trend = prob.parts(X, grid)
     c = float(getattr(prob, "intercept", 0.0))
     if c:
@@ -1235,10 +1250,14 @@ def brief(rec: dict) -> str:
     k = np.array(Q["k"])
     mcs = rec.get("mc_scale", {})
     arm = rec.get("real_info") or {}
-    ei = arm.get("emu_intercept")
+    ei, ec, v5 = arm.get("emu_intercept"), arm.get("emu_corr"), arm.get("v55")
     arm = ((f" row split {arm['row_split']}, id {arm['split_id']}, response {arm['response']}"
             + " [SYNTHETIC RESPONSE]" * arm["synthetic_response"]) if "row_split" in arm else "") + (
-        f", emulator intercept c {ei['c']:+.6f} ({ei['source']})" if ei else "")
+        f", emulator intercept c {ei['c']:+.6f} ({ei['source']})" if ei else "") + (
+        f", calibration block {v5['cal_block']}" if v5 else "") + (
+        (f", emulator correction {ec['version']}: " + (
+            f"a {ec['a']:+.6f} (rbar {ec['rbar']:+.6f}, N {ec['N']}, levels {' '.join(map(str, ec['levels']))} min; "
+            f"{ec['shape']})" if ec["N"] else "none (a = 0)")) if ec else "")
     lines = [f"{rec['label']} seed {rec['seed']} {rec['phase']}{arm}: T={rec['T']} segments={rec['n_segments']} queries={len(vis)} "
              f"(rev {int((vis == 'rev').sum())}); M history {rec['M']}, M query {rec.get('M_query', rec['M'])}; mean-curve "
              f"scale c {mcs.get('c', 1.0):.4f} (S {mcs.get('S_problem', float('nan')):.4f}, S_1D {mcs.get('S_1D', float('nan')):.4f}); "
@@ -1301,7 +1320,8 @@ def main(argv=None) -> int:
     ap.add_argument("--real", default=None, help="dim_real stream: plant0, plant1, plant1-replay (rcam: refused)")
     ap.add_argument("--real_batch", type=int, default=4, help="PlantSim rows per batch (the runner's default 4)")
     ap.add_argument("--row_split", default="orig", help="v5.3, plant1 and plant1-replay: the batches from permuted rows of "
-                    "each level: orig (off), hist, rev (plant1-replay at 20 rows), both; needs --split_id")
+                    "each level: orig (off), hist, rev (plant1-replay at 20 rows), both; v5.5: v55 = the cross-fitting rows "
+                    "(calibration block K mod 10, screening order of K, chunks of the v5.5 arms); needs --split_id")
     ap.add_argument("--split_id", type=int, default=None, metavar="K", help="number of the row permutation / synthetic noise")
     ap.add_argument("--response", default="real", help="v5.3: real, or emu = y_sim at the true theta + 0.10 N(0, 1) "
                     "[SYNTHETIC RESPONSE]; needs --split_id")
@@ -1310,6 +1330,11 @@ def main(argv=None) -> int:
     ap.add_argument("--emu_intercept", action="store_true", help="v5.4, PlantSim (--real) only: y_sim + c in every "
                     "likelihood and in min SSE, c frozen from the npz test rows inside the physical x box (--response emu: "
                     "from synthetic calibration errors of those rows, default_rng([55, K])); not in the mean curves")
+    ap.add_argument("--emu_corr", default=None, metavar="VERSION",
+                    help="v5.5, PlantSim with --row_split v55 only: y_sim + d(theta), d = a clip((theta - 12) / 3, 0, 1) "
+                         "at each particle's theta (minutes), a from the calibration rows of the version's levels: V0 (none, "
+                         "a = 0), V15, V20, V25, V30 (the other three upper levels), Vall (all four); every likelihood and min "
+                         "SSE, not the mean curves; default off")
     ap.add_argument("--tuned", default=TUNED)
     ap.add_argument("--json", default=None, help="write the record(s) here (atomic; one seed and phase per file)")
     ap.add_argument("--check_theta", action="store_true", help="theta* identifiability check only")
@@ -1331,6 +1356,15 @@ def main(argv=None) -> int:
         raise SystemExit("--emu_intercept is for the PlantSim streams only (--real plant0 | plant1 | plant1-replay)")
     if a.emu_intercept and a.retrieval_only:
         raise SystemExit("--emu_intercept acts on the fuser's likelihoods only: not with --retrieval_only")
+    if a.emu_corr is not None:
+        if not a.real:
+            raise SystemExit("--emu_corr is for the PlantSim streams only (--real plant1 | plant1-replay --row_split v55)")
+        if a.row_split != "v55":
+            raise SystemExit(f"--emu_corr needs --row_split v55 (its calibration rows), not {a.row_split}")
+        if a.emu_intercept:
+            raise SystemExit("--emu_corr with --emu_intercept: v5.5 keeps the intercept off")
+        if a.retrieval_only:
+            raise SystemExit("--emu_corr acts on the fuser's likelihoods only: not with --retrieval_only")
     S = load_settings(a.tuned)
     if a.retrieval_only:
         a.s2 = []
@@ -1355,7 +1389,7 @@ def main(argv=None) -> int:
         cov = a.cov or ["none"]
         for seed in a.seeds:
             st = dim_real.make_real_stream(a.real, seed, batch=a.real_batch, row_split=a.row_split, split_id=a.split_id,
-                                           response=a.response, intercept=a.emu_intercept)
+                                           response=a.response, intercept=a.emu_intercept, corr=a.emu_corr)
             rec = screen_stream(st, S, M=a.particles, horizon=a.horizon, s2_modes=a.s2, cov_modes=cov, kappa=a.kappa,
                                 eval_kind="sobol", n_eval=a.n_eval, seed=seed, phase="real", sources=a.sources,
                                 M_query=m_query(st.fam.dth), mc_scale=a.mc_scale, borrow=borrow())
