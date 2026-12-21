@@ -1284,3 +1284,38 @@ Report all arms, including failures, and retain v5.9’s calibration and usefuln
 No files changed or studies launched.
 
 **Action.** Adopted as v5.10, an explanatory audit (docs/notes/v510_spec.md).
+
+
+## 19. code review of v5.10 (2026-12-21)
+
+### Question
+
+````
+Code review, read-only (no file changes; you may run `OMP_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/claude-501/s/202570774666/scratchpad/mpl .venv/Scripts/python -m calib.recall.test_v510`
+and read the smoke; never seeds 1110-1112).
+
+HEAD on recall-v5.2 implements docs/notes/v510_spec.md, the explanatory audit from your consultation 18: figs/recall/logs/s10_v510_run.sh (120 jobs), calib/recall/summarize_v510.py,
+calib/recall/test_v510.py. Smoke (seed 999): /private/tmp/claude-501/s/202570774666/scratchpad/v510_smoke. An independent review found nothing serious and noted:
+lam changes the stream number (no common particle draws across lam; data, inputs, noise and theta* are common; measured effect on reading 2 sd ~0.003-0.011, not cheap to
+avoid without screen changes); the two-seed rule is per condition not joint; reading 2's full-window n = 1 condition rests on the four H settings (one H_nr10 query moves a
+seed by 0.025; smoke 0.053 vs limit 0.03); reading 3 near-vacuous at lam 1 (floor rarely binds), binds on >half the batches at lam 0; "partial-side" pools [0, 0.5]
+(projection shift median -1.43 at lam 1) with [0.5, 1] (-0.02).
+Find anything that would make the audit wrong or misleading relative to your design; say whether any of the noted points should change the frozen design before the run
+(e.g. split partial-side, joint seed rule, report the floor at lam 0), or be handled in interpretation only. Ranked list with file:line, or say ready to run. At most 400 words.
+````
+
+### Answer
+
+**Ready to run.** Keep the 120 jobs, five arms, thresholds and per-condition seed rule frozen. I found no error affecting the numerical decisions, but four reporting issues deserve attention.
+
+1. **Reading 2 needs a narrower interpretation** — `calib/recall/summarize_v510.py:389–397`, `calib/recall/multiregime.py:578–633`. The λ intervention changes both projection bias and residual dispersion. It cannot identify their separate contributions. Moreover, H and H_stairs80 share input and noise draws. In the smoke, their full-window coverage reductions were 0.100 and 0.1125, while both shorter settings contributed zero. Report all four contributions and treat a borderline aggregate cautiously. Keep the existing particle streams.
+
+2. **Split partial-side descriptively** — `calib/recall/summarize_v510.py:215–226`. I independently reconstructed the smoke windows. At λ=1, K=0, n=1, equally weighted flat coverage was **0.309 left versus 0.888 right**, with signed imbalances +0.198 versus −0.112. Pooling conceals substantial heterogeneity. Add left-only, right-only and mixed-side diagnostics without changing any reading.
+
+3. **Correct the Markdown and statistical labels** — `calib/recall/summarize_v510.py:351–372,400–402,444–454`. Unescaped absolute-value pipes break all twelve reading-3 table rows. Reading 1’s paired width statistic is relative despite the caption promising A−B (smoke 0.7942 versus 1.3769). Also clarify that two seeds need positive reductions per condition, even if different seeds qualify. Keep that rule and optionally report joint counts.
+
+4. **Scope the floor conclusion** — `calib/recall/summarize_v510.py:398–405`, `calib/recall/quick_theta_screen.py:545–558`. Reading 3 legitimately tests the original configuration. Report floor activity at both λ values descriptively. Every λ=0 smoke stream had median scale ratio 1, versus 3.62–9.18 at λ=1. The saved `below` statistic uses 0.25, so it cannot measure floor activation directly. No additional arm needed.
+
+I independently reproduced all 400 all-visit smoke aggregates and ten aggregate conditions. The test module was blocked by Matplotlib’s writable-cache requirement. No files changed or study seeds run.
+
+**Action.** Study launched from 26c2b4b unchanged; the four reporting points fixed in the summary only (no reading changes).
