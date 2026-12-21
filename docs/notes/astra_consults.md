@@ -1820,3 +1820,45 @@ Verify hand-calculated event traces, inventory and customer conservation, reprod
 No files changed or studies launched.
 
 **Action.** FactoryDES-1 accepted as a separate testbed, queued after v5.13 / v5.14; the PlantSim request stays first and v5.12 stays frozen.
+
+
+## 27. review of the PlantSim generation kit (2026-12-21)
+
+### Question
+
+````
+Code review, read-only (no file changes; you may run `.venv/Scripts/python tools/plantsim_generate/test_generate.py`).
+
+tools/plantsim_generate/ (HEAD) is a self-contained folder a colleague will run on Windows with Plant Simulation 24.4 and DBCsystem_v3.spp to produce the 3,600 rows of
+docs/notes/plantsim_data_request.md for the frozen v5.12 (loader calib/recall/panels_v512.py). It mirrors the COM calls of calib/project2_plantsim.py. An independent
+review recomputed the design (correct) and its findings are fixed: settings recorded before a failed verification, simulation-time check never silently off, a run that never
+starts cannot write the previous value, UNC paths, locked files, README. It has never run against the real software.
+Find anything that could (1) yield wrong, stale or partial responses without a visible failure, (2) break the frozen v5.12's assumptions (levels, panels, isolation, t), or
+(3) waste the colleague's time. In particular: random-number handling. physical_data.csv mode 1 has one duplicated input pair with identical revenue (deterministic per input),
+so the script demands exact reproduction of 12 old rows. Is a fixed random stream across all 3,600 runs acceptable for the study (common random numbers across rows: the
+'noise' is then a deterministic function of the input), and should the request keep that convention? Ranked list with file:line, or say ready to send. At most 350 words.
+````
+
+### Answer
+
+**Keep the randomness convention, but fix the runner before sending.**
+
+A fixed stream reset for every row is appropriate **if that reproduces mode 1** (`docs/notes/plantsim_data_request.md:11–12`, `calib/recall/dim_real.py:17–19`). The three panels replicate input designs. Performance, including any learned correction, remains conditional on one realization of simulator randomness. No inference across independent simulator seeds is justified. The historical duplicate supports determinism without establishing it. Keep the 12 reference checks and avoid introducing fresh seeds or averaging.
+
+###### Ranked findings
+
+All runner references below are to `tools/plantsim_generate/run_plantsim.py`.
+
+1. **High — Randomness verification is advisory** (`490–495,598–616`). Two repeats differing by 0.8 can both pass the ±0.5 tolerance. `repeatable=False` still permits production. Settings are sampled only after verification, then that simulator is discarded. Require identical repeats, confirm the [variant and reset policy](https://www.utwente.nl/en/bms/iems/staff/mes/plantsimulation/tutorialplantsimulation2404-v20250502.pdf#page=47) during the trial, and check consistency across production restarts.
+
+2. **High — Incomplete runs can pass** (`205–234,493–495`). A constant zero or empty `SimTime` passes verification if running was observed. Subsequent early stops can then pass too. Require a valid horizon strictly beyond reset time. Read back all six inputs before starting to catch silently ineffective assignments.
+
+3. **Medium — Resume silently accepts altered revenue** (`307–312,375–382,561–569`). Any finite replacement passes, and completion overwrites the previous checksum. Verify the previously recorded CSV prefix before accepting resumed data.
+
+4. **Medium — Wrong process termination** (`129–139,149–176,190–195`). A failed process listing counts as empty. An unrelated visible instance could subsequently be identified as owned and forcibly terminated. Require positive ownership evidence.
+
+5. **Medium — Lost provenance** (`363–372,567–570,626–633`). Locked metadata can lose an entire session’s verification history. Relaunch restores counts and hashes only.
+
+**Verified:** All 3,600 inputs, balance, isolation, panel-local `t`, historical references and hashes agree. The sandbox blocked temporary files, and approval for the test rerun failed. Real COM remains untested. No files changed.
+
+**Action.** Randomness convention kept; all five runner findings fixed before the kit is sent.
