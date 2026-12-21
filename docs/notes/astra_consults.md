@@ -920,3 +920,34 @@ Report veto counts by \(n\), level and visit, lost beneficial matches, NTR, posi
 No files changed or studies launched.
 
 **Action.** v5.7 unchanged; v5.8 specified as above (docs/notes/v58_spec.md).
+
+
+## 13. code review of v5.7 (2026-12-21)
+
+### Question
+
+````
+Code review, read-only (no file changes; you may run `OMP_NUM_THREADS=1 .venv/Scripts/python -m calib.recall.test_v57` and small runs with seed 999 / split ids >= 950 only; never seeds 1070-1072).
+
+Commit ecde298 on branch recall-v5.2 (diff against c2e7700) implements docs/notes/v57_spec.md, the v5.7 design you froze in consultation 11 (docs/notes/astra_consults.md):
+calib/recall/dim_real.py (h57, v57_estimate, emu_corr_v57, corr_form), dim_screen.py (--emu_corr_form v57), calib/recall/summarize_v57.py (reuses summarize_v55's validation,
+assembly, measures and K1-K7 verdict; adds the estimator recomputation and per-level PIT / mean |level PIT - 0.5|), calib/recall/test_v57.py, figs/recall/logs/s07_v57_run.sh
+(900 runs, seeds 1070-1072, K = 300 + 10(s-1070) + j). An independent review found nothing serious (it recomputed rows, b, tau, a and lik_sim = y_sim + a h(theta) to 1e-16).
+Smoke: /private/tmp/claude-501/s/202570774666/scratchpad/v57_smoke. Retrieval eps 0.45, primary rule wflat:0.25 (v5.6 dropped eps 0.20).
+
+Find anything that would make the study wrong or the verdict misleading relative to your design. Ranked list with file:line and fix, or say ready to run. At most 500 words.
+````
+
+### Answer
+
+**Ready to run.** No blocking defect in `ecde298` against the frozen v5.7 design. Two low-severity findings remain.
+
+1. **K2 rounding can still flip a borderline verdict** — `calib/recall/dim_borrow.py:236`, `summarize_v57.py:249–253,409`. The inherited six-decimal PIT rounding permits a K2 margin error of \(7.5\times10^{-7}\). The Markdown warns about this, but the JSON still issues an unconditional verdict. I reproduced a hypothetical drop-to-ask flip with baseline PIT 0.720000 and corrected PIT 0.6100003. **Fix:** retain full-precision PIT or automatically flag borderline verdicts for recomputation. The smoke K2 margin is comfortably clear at 0.057631.
+
+2. **K6 denominator diagnostic missing** — `calib/recall/summarize_v57.py:275–281,435–445`. The reported positive excess averages \(\max(\Delta,0)\). Consultation 12 additionally recommended reporting first-visit MAE(rule) − MAE(flat) in minutes alongside K6. In the B7 smoke, this excess rises from 0.01504 to 0.01743 while flat MAE falls from 0.59790 to 0.40020. The shrinking denominator alone explains 0.01242 of the 0.01839 ratio increase. **Fix:** display both flat MAEs and signed excesses alongside K6. Preserve the frozen decision rule.
+
+**Verified:** estimator, likelihood hooks, unchanged retrieval (\(\varepsilon=.45,W=.25\)), paired randomness, row exclusions, launcher arithmetic, both assemblies, PIT cancellation diagnostic, thresholds and decision logic. Independent reconstruction from all 60 smoke JSONs matched the reported measures to \(6.7\times10^{-16}\). The primary assembly correctly yields ask, while the secondary yields drop.
+
+Targeted BRPC shape, likelihood-path and verdict tests passed. No files changed by me. No evaluation seeds run.
+
+**Action.** Study launched from 656ab37 (v5.7 code = ecde298; the two dirty files are the untracked v5.8 summary and test, not imported by runs). Both findings are reporting-only and are fixed in summarize_v57 (no change to the decision rule).
