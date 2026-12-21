@@ -951,3 +951,41 @@ Find anything that would make the study wrong or the verdict misleading relative
 Targeted BRPC shape, likelihood-path and verdict tests passed. No files changed by me. No evaluation seeds run.
 
 **Action.** Study launched from 656ab37 (v5.7 code = ecde298; the two dirty files are the untracked v5.8 summary and test, not imported by runs). Both findings are reporting-only and are fixed in summarize_v57 (no change to the decision rule).
+
+
+## 14. code review of v5.8 (2026-12-21)
+
+### Question
+
+````
+Code review, read-only (no file changes; a v5.7 study is running from this tree; you may run `OMP_NUM_THREADS=1 .venv/Scripts/python -m calib.recall.test_v58`, one process, and read smoke output; never seeds 1080-1082).
+
+Commit 4c463f1 on recall-v5.2 implements docs/notes/v58_spec.md (with amendments 1-2), the v5.8 veto you froze in consultation 12 (docs/notes/astra_consults.md):
+calib/recall/summarize_v58.py, calib/recall/test_v58.py, figs/recall/logs/s08_v58_run.sh (204 jobs). The veto is composed per query from existing rules under the w25 tuned file:
+original iff fired and mix:log:0's lambda > 1/3, else flat. The implementer and an independent review verified in the code that the recorded lambda is Z(R_n)/(Z(R_n)+Z(U))
+with lambda_0 = 1/2, refreshed per n <= 6 in PlantSim and 1-D, so that lambda > 1/3 <=> posterior history mass h = 1 - W Z(U)/Z(R) > 1/2 at W = 1/4 (your text called lambda
+the history mass; amendment 2 corrects the wording). Comparison rows sgate:8 and pmix:1 (pmix:1 on original's W = 0.25 filter, not v5.2's W = 0.02). Smoke (seed 999, two splits):
+/private/tmp/claude-501/s/202570774666/scratchpad/v58_smoke and the re-summary /private/tmp/claude-501/s/202570774666/scratchpad/v58_dev/smoke_summary2; the veto never borrowed at
+PlantSim first visits (lambda ~0.20 = W/(1+W)) and always at revisits; 1-D eight-setting condition narrowly failed on the smoke.
+
+Find anything that would make the study wrong or the verdict misleading relative to your design; also say whether the smoke behaviour (reading 1 trivially met, reading 3
+decided by the (0.45, 0.25) reference) is what you intended. Ranked list with file:line and fix, or say ready to run. At most 500 words.
+````
+
+### Answer
+
+**Ready to run.** No blocking defect in `4c463f1` against the frozen v5.8 design. Three findings, ranked by consequence.
+
+1. **Medium — Reading 3 is dominated by the upper boundary in the smoke.** `calib/recall/summarize_v58.py:560–570,705–709`. Of the 0.013691 improvement over (0.45, 0.25), **96.7% comes from θ*=30**, and 87.9% from that level’s first batch alone. R4 and P4 also share those first-batch rows within each split (`dim_real.py:376–382,588–606`). Excluding 30 diagnostically reduces the improvement to 0.000790. **Fix:** report the boundary contribution alongside reading 3. Preserve the frozen all-level decision.
+
+2. **Low — Ambiguous general-adoption flag.** `calib/recall/summarize_v58.py:590–596`, `test_v58.py:1131–1133`. JSON `general` can be true when PlantSim drops the veto. The prose verdict correctly requires both passes. **Fix:** expose `one_d_met` and `adopt_generally = keep and one_d_met` separately.
+
+3. **Low — Fired-query errors lack a consistency check.** `calib/recall/summarize_v58.py:258–276,287–308`. A hypothetical substitution of flat’s MAE for original’s at `P4_s999_k951`, query index 24, evades these checks and reduces the reference mean to 1.009807, reversing reading 3’s margin condition. **Fix:** validate absolute errors against estimates and truth, allowing for rounded posterior means. The supplied records are consistent.
+
+**Smoke behaviour — yes, intended.** The veto should reject strongly incompatible history while preserving useful revisits. Across real PlantSim early queries it borrowed on 0/120 first visits and 144/144 revisits. It blocked 49 matches, sacrificing 17 beneficial ones. First-visit λ ranged from 0.1963 to 0.2070, comfortably below the cutoff. The 25 estimates below 0.20 are consistent with particle approximation error.
+
+With this separation, reading 1 is automatic and reading 3 tests whether the reference incurs enough avoidable harm. The smoke clears the numerical margin at 1.013691 but cannot satisfy the two-seed requirement. The 1-D failure is genuine, 0.576321 versus 0.573949, with eight beneficial matches lost among eleven early vetoes. Keep every threshold unchanged.
+
+**Verified independently:** all 21 reading conditions from the 20 raw smoke JSONs, coverage from saved intervals, veto counts, aggregation, launcher arithmetic and evidence mapping. I inspected the existing passing test log without rerunning it. No files changed or evaluation seeds run.
+
+**Action.** All three fixed in the summary before the run (per-level contributions to reading 3 and a 30-min-excluded diagnostic, no role; separate one_d_met / adopt_generally; error-versus-estimate consistency check). Thresholds unchanged.
