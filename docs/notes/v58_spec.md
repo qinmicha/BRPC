@@ -25,3 +25,6 @@ Output figs/recall/s08/v5.8/.
 Keep for PlantSim iff all pass. General adoption additionally: readings 1-2 in the applicable 1-D settings and a strictly lower eight-setting mean early ratio than
 (0.45, 0.25). No rescue variants. Report veto counts by n, level and visit, lost beneficial matches, NTR, positive excess, PIT, width, paired seed differences.
 Screening evidence (reused PlantSim rows).
+
+Amendment 1 (2026-12-21, before any run): sgate:8 and pmix:1 (the v5.2 soft gate and projected mixture) are added to every run's rule list as descriptive
+comparison rows (no role in the readings), with the history-weight distribution at early queries by visit, to show whether the veto behaves differently from them.
