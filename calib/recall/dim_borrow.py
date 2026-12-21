@@ -110,8 +110,9 @@ record, evaluation only: it reads particles the filters have already used and ch
 A law = weighted particles; against the true theta: mean, sd, q025 and q975 (weighted quantiles: the smallest particle
 whose cumulative weight reaches the level), pit = P(theta <= theta*) with ties counted half, cov = 1 if
 q025 <= theta* <= q975.  Minutes.
-  res            per variant and rule of CALIB_RULES in the run: its posterior after batch t, per query of the record
-                 (theta: the truth per query); no_hist: the local posterior at the queries without history.
+  res            per variant and rule of CALIB_RECORD in the run (CALIB_RULES and, v5.6, strict:0.20): its posterior after
+                 batch t, per query of the record (theta: the truth per query); no_hist: the local posterior at the queries
+                 without history.
   entrance       per variant: the smoothed law s_a of every eligible entrance batch a of a closed segment against theta*_a
                  (laws: seg, reg = the level, pos = a - the segment's first batch, theta).
 The equal-tailed interval cannot hold a truth at the edge of the box (PlantSim: theta* = 30 min), whatever the law: the
@@ -147,6 +148,10 @@ CHI_KEYS = ("S0", "S_min", "n_below", "n_acc", "thr_pt", "z2_top", "z2_min", "s2
 T_UGATE = 715            # tag of a batch's generator of the posterior mean-curve draws (ugate)
 TIE = 1e-12              # oracle-cand: squared distances of theta this close are a tie (rounding must not decide it)
 CALIB_RULES = ("flat", "original", "wflat:0.1", "wflat:0.25", "sgate:8")     # the rules of the calibration record
+# v5.6 (docs/notes/v56_spec.md): strict:0.20 is recorded too, for reporting only.  Kept out of CALIB_RULES, which the v5.3-v5.5
+# summaries compare with the record of each of their runs; a run without strict:0.20 (or without --calib) writes what it wrote.
+CALIB_V56 = ("strict:0.20",)
+CALIB_RECORD = CALIB_RULES + CALIB_V56       # the rules whose posteriors the calibration record holds (those in the run)
 CALIB_KEYS = ("mean", "sd", "q025", "q975", "pit", "cov")
 UTILS = BR.MIX_UTILS     # ("log", "logpt", "sq"): index of a filter step's predictive values
 
@@ -310,7 +315,7 @@ class Borrow:
                            res={nm: {k: [] for k in ("est", "mae", "rmse", "fc_se")} for nm in self.names})
         if self.calib and self.prob.dth != 1:
             raise ValueError("--calib: a 1-D theta only")
-        self.cal = {nm: dict(res={r: {k: [] for k in CALIB_KEYS} for r in self.rules if r in CALIB_RULES},
+        self.cal = {nm: dict(res={r: {k: [] for k in CALIB_KEYS} for r in self.rules if r in CALIB_RECORD},
                              **{w: {k: [] for k in CALIB_KEYS} for w in ("no_hist", "entrance")}) for nm in self.names}
         self.laws = {k: [] for k in ("seg", "reg", "pos", "theta")}
         self._gp: Dict[int, dict] = {}
@@ -654,7 +659,7 @@ class Borrow:
                     if mixed:
                         est = BR.mix_estimate(loc["est"], rec["est"], lam)
                 self._record(name, rl, sel, est, lam, ess_end, sm, th_star_t)
-                if self.calib and rl in CALIB_RULES:
+                if self.calib and rl in CALIB_RECORD:
                     self._calib(self.cal[name]["res"][rl], (rec if sel else loc)["law"], t)
                 if self.v52:
                     R = self.res[name][rl]

@@ -7886,3 +7886,74 @@ corrected by d = the unbiased run to 1e-9 in every borrow path (true-curve dista
 without d; retrieval unchanged; V0 = the run without the flag; the summary's checks on runs of each arm; the summary by loops;
 every K branch and the ask limit through the aggregation, each verdict; the launcher with a stand-in for python.
 Smoke (seed 999, ids 950-951, 60 runs, 4 workers): all ran, the summary validates them (development set).
+
+### v5.6 retrieval threshold eps 0.20 (PlantSim and 1-D) (2026-12-20)
+
+Fixed before any run: `docs/notes/v56_spec.md` (binding; design in consultation 8 of the consultation log in `docs/notes`). Code:
+`calib/recall/summarize_v56.py` and `test_v56.py` (new), `figs/recall/logs/s06_v56_run.sh` and
+`figs/recall/s06/tuned_v56_wflat0.25.json` (new, gitignored: `git add -f`), `dim_borrow.py` (`CALIB_V56 = ("strict:0.20",)`,
+`CALIB_RECORD = CALIB_RULES + CALIB_V56`: the calibration record of `--calib` now also holds strict:0.20 when it is in the run;
+`CALIB_RULES` itself unchanged, because the v5.3-v5.5 summaries compare it with each of their records). A run without
+strict:0.20, or without `--calib`, writes what commit cdcdf97 wrote (checked bit for bit, JSON and text); with both, the same
+plus strict:0.20's posteriors. The launcher refuses to start until `dim_borrow.CALIB_RECORD` holds strict:0.20 and the W = 0.25
+tuned file passes `summarize_v56.check_tuned`.
+
+**Cells.** eps (retrieval threshold, scaled mean-curve distance) x W (flat weight of the prior). strict:E and wflat:W are separate
+rules, so every stream runs in two configurations that differ only in tf.wflat of the tuned file: w02 (the method's
+`figs/recall/s02/v4o/tuned_v4o.json`, `--borrow flat original strict:0.20`) and w25 (`--tuned
+figs/recall/s06/tuned_v56_wflat0.25.json`, the same JSON with tf.wflat 0.25 only, `--borrow flat original strict:0.20
+strict:0.15 strict:0.25`). flat = flat of w02; (0.45, 0.02) = original of w02; (0.20, 0.02) = strict:0.20 of w02; (0.45, 0.25) =
+original of w25; (0.20, 0.25) = strict:0.20 of w25 (primary); (0.15, 0.25), (0.25, 0.25) sensitivities. Identities (test_v56):
+original of w25 = wflat:0.25 of w02 number for number (PlantSim errors, firing, history mass, posteriors; 1-D records apart from
+original's own acc_bins), so (0.45, 0.25) is v5.3's preferred; strict:0.45 of w25 = its original; the two configurations agree
+where W cannot act (queries, truth, flat, retrieval: fired and k of original and strict:0.20, entrance laws). (0.20, 0.25) has no
+single-run equivalent without new code: hence the two configurations.
+
+**Commands.** 408 runs: PlantSim arms R4 R20 (plant1-replay 4 / 20 rows, real), P4 P20 (plant1, real), E4 E20 (plant1-replay,
+`--response emu`, diagnostic), `--row_split both --split_id K`, K = 200 + 10 (seed - 1060) + j, j = 0..9, settings of v5.3
+(`--s2 floor --particles 1024 --M_query 1024 --mc_scale auto --horizon 6 --sources flat --calib`); 1-D: the eight v5.2 settings
+(options of `figs/recall/logs/s02_v52.jobs` and `s02_v44_run.sh`, cov-len:4, both phases, `--borrow_horizon 6 --borrow_full`);
+stream seeds 1060-1062; each in w02 and w25. BRPC_V56_WORKERS default 5, BRPC_V56_PARTS default all fourteen parts; development
+only: BRPC_V56_SEEDS, BRPC_V56_IDS, BRPC_V56_OUT (marked DEVELOPMENT in the START line). Then the summary, which needs all 408:
+
+    bash tools/mac/job.sh start v56 -- bash figs/recall/logs/s06_v56_run.sh
+    .venv/Scripts/python -m calib.recall.summarize_v56     # --dir figs/recall/s06/v5.6 --out <dir>
+
+One run (seconds per run at M = 1024 on one thread, measured with 7 of 8 cores busy; w02 and w25 alike): PlantSim R4 12-14,
+R20 9-10, P4 6-7, P20 7-8, E4 12-17, E20 9-10 (about 14 s wall with start-up); 1-D H 42, P 41, H_nr10 10, P_nr10 9, H_nr18w 14,
+P_nr18w 14, H_stairs80 44, P_stairs80 43. Total about 6300 run-seconds: about 21 min on 5 workers (the 1-D runs go first).
+
+    .venv/Scripts/python -m calib.recall.dim_screen --real plant1-replay --real_batch 4 --row_split both --split_id 950 \
+        --response real --seeds 999 --s2 floor --particles 1024 --M_query 1024 --mc_scale auto --horizon 6 --sources flat \
+        --calib --tuned figs/recall/s06/tuned_v56_wflat0.25.json --borrow flat original strict:0.20 strict:0.15 strict:0.25 \
+        --json out.json
+
+Output `figs/recall/s06/v5.6/<arm>_s<seed>_k<K>_<w02|w25>.json`, `<setting>_s<seed>_<w02|w25>.json` and `.txt`, `tables.md`,
+`summary.json`; log `figs/recall/logs/s06_v56_run.log` (START with commit and counts, DONE rc=, MISSING, ALLDONE; exit code 1 if
+a JSON is missing). A development set: `summarize_v56 --dir <runs> --seeds 999 --ids 950 951`.
+
+**Summary.** Validation (stops, naming the run): settings of each run (stream, rows, response, split, K, seed, label, rules,
+calibration record, particles, horizon, variant, sources, the settings block of its configuration; 1-D setting options,
+cov-len:4, s2 floor, phases, horizon 6, full; no emulator intercept or correction), the design's queries, entrance laws and
+values (PlantSim), flat never fires, non-firing = flat, history mass 1 - W where fired, the two configurations equal where W
+cannot act, no stream twice. Measures (early n <= 3, history-eligible queries; runs averaged within a seed, then seeds, then
+ratios): early MAE first / rev / all, first ratio (also per seed), gain; paired differences of (0.20, 0.25) minus flat, minus
+(0.45, 0.02) and minus (0.45, 0.25) (t interval, sign-flip p); NTR_0, NTR_0.02, positive excess; firing by n and visit;
+per-level harm (PlantSim); coverage, mean PIT, PIT tails, width and sd of the posteriors (PlantSim, n <= 6, theta* < 30 and all
+levels; flat, original and strict:0.20 of both configurations). Readings 1-4 as the specification (`summarize_v56.LIMITS`,
+tolerance 1e-9, nan fails): 1 first ratio <= 1.02 in R4 R20 P4 P20; 2 gain >= (2/3) max(0, gain of (0.45, 0.02)) in R4 R20;
+3 mean first ratio over R4 and P4 <= that of (0.45, 0.25) - 0.01, and lower (by more than 1e-9) in at least two seeds, a seed's
+value being the mean of its two ratios; 4 coverage (theta* < 30, all visits) >= that of (0.45, 0.25) - 0.02 in R4 and R20.
+Keep (0.20, 0.25) for PlantSim if all hold, else drop. 1-D portability: reading 1 in all eight settings, reading 2 in the
+recurring ones (H, P, as v5.2), and the eight-setting mean early MAE ratio (all visits) below that of (0.45, 0.25); it counts
+only with a PlantSim keep (statement: replace 0.45 generally / PlantSim only / 0.45 stays).
+
+**Checks.** `python -m calib.recall.test_v56 [test ...]` (about 40 s): the tuned pair (`check_tuned`, also its refusals);
+defaults against commit cdcdf97 bit for bit (runs without strict:0.20 under `--calib`, v5.5 rows, plant1 without `--calib`)
+and with strict:0.20 the old record plus its posteriors; the identities above on PlantSim and 1-D runs; the launcher with a
+stand-in for python (the 408 command lines written out from the specification and the v5.2 jobs, parts, skip, MISSING / exit 1,
+development options, refusals); the summary by loops on made-up records (every measure, the readings by hand, each stop);
+every reading at its limit (at, within, beyond the tolerance; nan; the seed count; negative original gain; sensitivities and
+emu without a role; each statement). test_v53 and test_v55 pass with the change. Smoke (seed 999, ids 950-951, 40 runs, 2
+workers, 1024 particles): all ran, the summary validates them (development set; one seed, so reading 3's seed count fails by
+construction there).

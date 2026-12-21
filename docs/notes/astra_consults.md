@@ -683,3 +683,41 @@ I independently reconstructed the measures and decisions from all 60 supplied sm
 No files changed. No evaluation seeds were run.
 
 **Action.** Study launched from 9e15121. Finding 2 fixed (each rule's own K2 limit shown); finding 1: the tables now flag that a K2 margin within 7.5e-7 must be recomputed. K7 at 5/10 min kept.
+
+
+## 10. code review of v5.6 (2026-12-20)
+
+### Question
+
+````
+Code review, read-only (no file changes, no patch applied in the main tree: a study is running from it). You may read files and the smoke JSONs; do not run seeds 1060-1062.
+
+v5.6 implements docs/notes/v56_spec.md, the eps confirmation round you designed in consultation 8 (docs/notes/astra_consults.md). Uncommitted on recall-v5.2 (HEAD cdcdf97):
+new calib/recall/summarize_v56.py, calib/recall/test_v56.py, figs/recall/logs/s06_v56_run.sh, figs/recall/s06/tuned_v56_wflat0.25.json, a workdoc section; and the patch
+/private/tmp/claude-501/s/202570774666/scratchpad/v56_patch.diff (CALIB_RECORD = CALIB_RULES + ("strict:0.20",) in calib/recall/dim_borrow.py, used where the calib record is written).
+Choices: two tuned configurations w02 (default) and w25 (tf.wflat 0.25 only); cells flat / (0.45,0.02) = original w02 / (0.20,0.02) = strict:0.20 w02 /
+(0.45,0.25) = original w25 / (0.20,0.25) = strict:0.20 w25 (primary) / sensitivities strict:0.15, strict:0.25 in w25. Reading 3 per seed = mean of R4 and P4
+first ratios, strictly lower by 1e-9; reading 4 over all visits, theta* < 30, n <= 6; 1-D portability = reading 1 in all eight settings, reading 2 in H and P only
+(the others have no revisits), eight-setting mean early ratio strictly lower. An independent review found nothing serious (it verified original w25 = wflat:0.25 w02
+number for number, and that strict:E reads wflat from the tuned file); launcher development-override guards and precheck stderr were then fixed.
+Observation from the smoke: (0.20, 0.25) never fired on early first visits, so its first ratio was exactly 1 and reading 3 then hinges on (0.45, 0.25) >= 1.01.
+Smoke: /private/tmp/claude-501/s/202570774666/scratchpad/v56_smoke; review notes /private/tmp/claude-501/s/202570774666/scratchpad/rev56.
+
+Find anything that would make the study wrong or the verdict misleading relative to your design. Ranked list with file:line and fix, or say ready to run. At most 500 words.
+````
+
+### Answer
+
+**Ready to run once the supplied patch is applied.** I found no blocking defect in the 408-run design or the keep/drop logic. Three findings remain, ranked by consequence.
+
+1. **Medium — `calib/recall/summarize_v56.py:284–343` — Incomplete 1-D records can change a portability reading silently.** Validation checks phase metadata and agreement between configurations, but never checks that each phase contains its full sequence of borrow records. In memory, I retained only the first four segments of both phases in both H configurations. Validation passed, while reading 2 changed from passing (gain 0.07264 against 0.06565) to failing (0.04487 against 0.11803). Require each phase’s borrow records to cover `t = 0..T−1` exactly once, with consistent segment and within-segment indices. The supplied smoke records are complete.
+
+2. **Low — `calib/recall/summarize_v56.py:608–615` — Rounding hides rare negative transfer.** One or two firings among 450 early first visits display as `0.00`. Consultation 8 specifically identified this problem for ε = 0.15. Print firing and NTR to four decimals, preferably with event counts and denominators. This affects interpretation only.
+
+3. **Low — `calib/recall/test_v56.py:229–232`, `figs/recall/logs/s06_v56_run.sh:41–45` — Stale launcher test.** The `99x` test supplies only the seed override. The new three-variable guard rejects it before numeric validation, so stderr no longer contains `99x`. I confirmed this with the guard alone. Supply all three development overrides for that test and test incomplete overrides separately.
+
+**Verified independently.** All 40 smoke JSONs reproduced the summary’s measures and 21 reading conditions. PlantSim firing agreed with the recorded distance minima, and posterior coverage agreed with the saved intervals. The primary fired on 0/120 early real first visits. Reading 3’s reference mean was 1.013691, clearing the margin but necessarily failing the two-seed requirement in this one-seed smoke. R20 coverage was exactly 0.79 versus 0.81, correctly passing.
+
+Keep the frozen thresholds unchanged. No files changed or evaluation seeds run.
+
+**Action.** All three fixed before the run (1-D record completeness in summarize_v56, NTR / firing to 4 decimals with counts, launcher tests; also path-canonical study-folder guard). Thresholds unchanged.
