@@ -52,7 +52,9 @@ Stops, naming the run, if one is missing or
                 width) and truth in every arm; the retrieval (distance's and original's firing, k, k_grid) and the true-curve
                 distances in the arms of the same lam (the data are the same there);
   repeats       another run of its setting and arm has flat's errors;
-  revisits      the settings with revisits are not H and P.
+  revisits      the settings with revisits are not H and P;
+  s_t^2         a stream's s_t^2 report (quick_theta_screen.s2_report, over all batches: n, mean, q05..q95; sigma_eps^2 / noise
+                variance; guard hits) is incomplete or not over its batches.
 Prints and writes <out>/tables.md; <out>/summary.json has every number, also per seed.
 
 Measures: v5.9's (summarize_v59 module text) for flat and (0.45, 0.25) in every arm, by window group x visit x n (1..6 one by one,
@@ -63,21 +65,43 @@ settings with such a query; a seed's aggregate = the mean over the settings of t
 Readings (fixed before the runs; explanatory; flat; early = n = 1..3; all visits; LIMITS, tolerance TOL = 1e-9 of summarize_v53:
 ">=" is >= x - TOL, "<" is < x - TOL, ">" is > x + TOL; nan fails).  Each needs its aggregate condition and, per condition, the
 same direction in at least two seeds' aggregates (a reduction: the seed's reduction > 0; reading 3, two-sided: the seed's change
-within the limit too):
+within the limit too); the seed rule is per condition, so different conditions may be met by different seeds (the seeds in the
+direction of every condition of a reading are reported, "joint", without a role):
   1  tempering: in both lam arms (l1k4 -> l1k0 and l0k4 -> l0k0) removing tempering reduces the partial-only early flat mean width
      by >= 20 % ((width K4 - width K0) / width K4 >= 0.20) and the partial-only early flat coverage by >= 0.02 (cov K4 - cov
      K0 >= 0.02);
   2  discrepancy: at cov-len:0 (l1k0 -> l0k0) removing discrepancy reduces the full-window n = 1 flat excess coverage (coverage
      - 0.90) by >= 0.03 and the partial-mid n = 1 flat signed tail imbalance (below - above) by >= 0.03;
   3  floor: negligible if l1k4nf against l1k4 changes the aggregate early coverage by < 0.01 (|difference|) and the mean width
-     by < 5 % (|difference| / l1k4's) for both rules (flat and (0.45, 0.25)).
-Each arm also gets v5.9's readings 1-3 on (0.45, 0.25) (summarize_v59.reading1, 2, 3; no role here) and the paired seed
-differences of the readings' comparisons (summarize_v52.agg: mean, 95 % t interval, sign-flip p; descriptive).
+     by < 5 % (|difference| / l1k4's) for both rules (flat and (0.45, 0.25)).  It tests the floor in the original configuration
+     (lam 1, cov-len:4) only; at lam 0 the floor binds far more often (floor activity below) and no arm removes it there.
+Each arm also gets v5.9's readings 1-3 on (0.45, 0.25) (summarize_v59.reading1, 2, 3; no role here) and the paired seed statistic
+of each of the readings' comparisons (summarize_v52.agg of its per-seed values: mean, 95 % t interval, sign-flip p; descriptive):
+reading 1's width the relative reduction (A - B) / A, reading 1's coverage and reading 2 the difference A - B, reading 3 the signed
+change B - A (width in theta units).
+Descriptive, no role in a reading (reporting added after the code review, before the study's results):
+  reading 2 by setting  the full-window n = 1 flat coverage reduction l1k0 -> l0k0 of each setting with such queries (the four H
+                settings; P has no full window), and its contribution to the aggregate (its reduction over the number of those
+                settings: the contributions add up to the aggregate's reduction), also per seed.  lam 1 -> 0 removes the
+                discrepancy's projection bias and its dispersion together: their parts are not separately identified.  SHARED:
+                H and H_stairs80 share every batch's input, window, size and noise draw and the segments (theta* differs), H_nr10
+                and H_nr18w those of H's first batches (test_v510 t_classes): the four contributions are not independent.
+  partial-side split  the partial-side queries by side: left-only (only [0, 0.5] among the batches tau..t), right-only (only
+                [0.5, 1]), mixed-side (both); v5.9's measures by arm x n x cell, all visits, in the aggregate (settings with such a
+                query weighted equally), with counts.
+  floor activity  per stream, from its s_t^2 report (s_t^2 / noise variance over all T batches: mean, quantiles q05..q95 by numpy's
+                linear interpolation; the records hold no per-batch value, so binding is bracketed, not counted): the median, and
+                the share of batches at the floor (floor arms: s_t^2 = sigma_eps^2, the ratio sigma_eps^2 / noise variance = 1) or
+                under it (nofloor: where the floor would bind), bracketed by the quantiles: a quantile at level l at (under) the
+                floor puts at least floor((T - 1) l) + 1 batches there, one above it at most ceil((T - 1) l); per arm and setting,
+                streams weighted equally.  The report's "below" is the share under 0.25 (quick_theta_screen.S2_LOW), not the floor.
+  joint seeds   the seeds in the direction of every condition of a reading (above).
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 from functools import lru_cache
@@ -119,16 +143,19 @@ WGROUPS = {"all": WCLASSES, "full": ("full",), "partial": ("partial-mid", "parti
            "partial-side": ("partial-side",)}
 WINDOWS_H = ((0.0, 1.0), (0.0, 0.5), (0.25, 0.75), (0.5, 1.0))      # design H's windows (multiregime.make_stream)
 MID = (0.25, 0.75)
+SIDES = ("left-only", "right-only", "mixed-side")    # partial-side by side: [0, 0.5] only, [0.5, 1] only, both (descriptive)
+SHARED = ("H and H_stairs80 share every batch's input, window, size and noise draw and the segments (theta* differs); H_nr10 "
+          "and H_nr18w share those of H's first batches (as many as they have; their segments and theta* differ)")   # t_classes
 NOMINAL = 0.90
 LIMITS = dict(temper_width=0.20, temper_cov=0.02, disc_excess=0.03, disc_imb=0.03, floor_cov=0.01, floor_width=0.05, seeds=2)
 TOL = Z.TOL
 NAN = float("nan")
 TEXT = {"1": ("tempering: removing it (cov-len:4 -> 0) narrows the partial-only early flat intervals by >= 20 % and lowers their "
-              "coverage by >= 0.02 in both lam arms (aggregate, and two seeds)"),
+              "coverage by >= 0.02 in both lam arms (aggregate, and per condition two seeds)"),
         "2": ("discrepancy: removing it (lam 1 -> 0, at cov-len:0) lowers the full-window n = 1 flat excess coverage by >= 0.03 "
-              "and the partial-mid n = 1 flat below - above by >= 0.03 (aggregate, and two seeds)"),
-        "3": ("floor: removing it changes the aggregate early coverage by < 0.01 and the mean width by < 5 % for flat and "
-              "(0.45, 0.25) (aggregate, and two seeds): negligible")}
+              "and the partial-mid n = 1 flat below - above by >= 0.03 (aggregate, and per condition two seeds)"),
+        "3": ("floor: in the original configuration (l1k4: lam 1, cov-len:4) removing it changes the aggregate early coverage by "
+              "< 0.01 and the mean width by < 5 % for flat and (0.45, 0.25) (aggregate, and per condition two seeds): negligible")}
 
 
 def _fail(msg: str) -> None:
@@ -212,18 +239,36 @@ def design_checks(js: dict, setting: str, seed: int, arm: str) -> list:
     return bad
 
 
-def classes(setting: str, seed: int, x: SimpleNamespace) -> np.ndarray:
-    """The window class (WCLASSES) of every interval record x (steps_1d) of a run: its segment's batches tau..t, tau = t - n + 1."""
-    out = np.empty(len(x.t), object)
+def history(setting: str, seed: int, x: SimpleNamespace) -> Dict[str, np.ndarray]:
+    """Per interval record x (steps_1d) of a run, the number of its segment's batches tau..t (tau = t - n + 1) with a full
+    window, a partial one including [0.25, 0.75] (mid), and the other partial ones within [0, 0.5] (left) and within [0.5, 1]
+    (right)."""
+    out = {w: np.zeros(len(x.t), int) for w in ("full", "mid", "left", "right")}
     for ph in set(x.phase):
         d = design(setting, seed, ph)
         full = (d.lo <= 0.0) & (d.hi >= 1.0)
         mid = ~full & (d.lo <= MID[0]) & (d.hi >= MID[1])
-        cf, cm = (np.concatenate([[0], np.cumsum(v)]) for v in (full, mid))
+        flags = dict(full=full, mid=mid, left=~full & ~mid & (d.hi <= 0.5), right=~full & ~mid & (d.lo >= 0.5))
         i = np.array([p == ph for p in x.phase], bool)
         t, tau = x.t[i].astype(int), (x.t[i] - x.n[i] + 1).astype(int)
-        out[i] = np.where(cf[t + 1] > cf[tau], "full", np.where(cm[t + 1] > cm[tau], "partial-mid", "partial-side"))
+        for w, v in flags.items():
+            c = np.concatenate([[0], np.cumsum(v)])
+            out[w][i] = c[t + 1] - c[tau]
     return out
+
+
+def classes(setting: str, seed: int, x: SimpleNamespace) -> np.ndarray:
+    """The window class (WCLASSES) of every interval record x (steps_1d) of a run: its segment's batches tau..t, tau = t - n + 1."""
+    h = history(setting, seed, x)
+    return np.where(h["full"] > 0, "full", np.where(h["mid"] > 0, "partial-mid", "partial-side")).astype(object)
+
+
+def sides(setting: str, seed: int, x: SimpleNamespace) -> np.ndarray:
+    """The side (SIDES) of every partial-side interval record x of a run ('' for the others): left-only, right-only, mixed-side."""
+    h = history(setting, seed, x)
+    side = (h["full"] == 0) & (h["mid"] == 0)
+    return np.where(~side, "", np.where((h["left"] > 0) & (h["right"] > 0), "mixed-side",
+                                        np.where(h["left"] > 0, "left-only", "right-only"))).astype(object)
 
 
 def arms_pair(got: Dict[str, tuple]) -> list:
@@ -248,13 +293,36 @@ def arms_pair(got: Dict[str, tuple]) -> list:
     return bad
 
 
-def run_10(x: SimpleNamespace, wc: np.ndarray) -> SimpleNamespace:
+def qkey(q: float) -> str:
+    """The key of quantile level q in an s_t^2 report (quick_theta_screen._qs): q05, q25, ..."""
+    return f"q{int(round(100 * q)):02d}"
+
+
+def s2_checks(js: dict) -> list:
+    """How a run's s_t^2 reports (module text, "s_t^2") are incomplete: per stream, by_N.all with n, mean and the quantiles
+    q05..q95 (numbers), sigma_eps^2 / noise variance and the guard count; n the stream's batches."""
+    bad = []
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    for st in js["streams"]:
+        r = (st.get("v44") or {}).get("s2") or {}
+        a = (r.get("by_N") or {}).get("all") or {}
+        if not (all(num(a.get(k)) for k in ["n", "mean"] + [qkey(q) for q in QS.S2_Q])
+                and num(r.get("sigma_eps2_over_noise")) and num(r.get("guard_hits"))):
+            bad.append(f"phase {st.get('phase')}: the s_t^2 report is incomplete")
+        elif a["n"] != st["T"]:
+            bad.append(f"phase {st.get('phase')}: the s_t^2 report is over {a['n']} batches, the stream has {st['T']}")
+    return bad
+
+
+def run_10(x: SimpleNamespace, wc: np.ndarray, ws=None, s2=()) -> SimpleNamespace:
     """A run (one seed of one setting, both phases) of one arm from its interval records x: n, rev, fired, x, window class wc,
-    lo / hi per cell and the per-query measures v[cell] (summarize_v59.per_query)."""
+    side ws (partial-side; '' else), lo / hi per cell, the per-query measures v[cell] (summarize_v59.per_query) and the streams'
+    s_t^2 reports s2 (phase added)."""
     lo = {FLAT: x.lo_loc, W25: np.where(x.fired, x.lo, x.lo_loc)}
     hi = {FLAT: x.hi_loc, W25: np.where(x.fired, x.hi, x.hi_loc)}
-    return SimpleNamespace(n=x.n.astype(int), rev=x.rev.copy(), fired=x.fired.copy(), x=x.x.copy(), wc=wc, lo=lo, hi=hi,
-                           v={c: S9.per_query(x.x, lo[c], hi[c]) for c in CELLS})
+    return SimpleNamespace(n=x.n.astype(int), rev=x.rev.copy(), fired=x.fired.copy(), x=x.x.copy(), wc=wc,
+                           ws=np.full(len(wc), "", object) if ws is None else ws, lo=lo, hi=hi,
+                           v={c: S9.per_query(x.x, lo[c], hi[c]) for c in CELLS}, s2=list(s2))
 
 
 # ------------------------------------------------------------------------------------------------------------ loading
@@ -289,18 +357,20 @@ def load(d: str, seeds: Sequence[int] = SEEDS) -> Dict[str, Dict[str, Dict[int, 
                         bad = design_checks(js, p, s, a)
                     except (KeyError, TypeError, ValueError, IndexError) as e:
                         bad = [f"a borrow record without a design field ({e!r})"]
+                if not bad:
+                    bad = s2_checks(js)
                 if bad:
                     _fail(f"{n}.json is not that run: " + "; ".join(bad))
                 o = seen.setdefault((p, a, b.err["flat"].tobytes()), n)
                 if o != n:
                     _fail(f"{o} and {n} are the same stream")
-                got[a] = (x, b)
-            bad = arms_pair(got)
+                got[a] = (x, b, [dict(st["v44"]["s2"], phase=st["phase"]) for st in js["streams"]])
+            bad = arms_pair({a: v[:2] for a, v in got.items()})
             if bad:
                 _fail(f"the arms of {p}_s{s} differ where an arm cannot act: {', '.join(bad)}")
-            wc = classes(p, s, got[V59][0])
+            wc, ws = classes(p, s, got[V59][0]), sides(p, s, got[V59][0])
             for a in ARMS:
-                out[a].setdefault(p, {})[s] = run_10(got[a][0], wc)
+                out[a].setdefault(p, {})[s] = run_10(got[a][0], wc, ws, got[a][2])
     for a in ARMS:
         recur = tuple(p for p in SET1 if any(q.rev.any() for q in out[a][p].values()))
         if recur != RECUR1:
@@ -312,7 +382,12 @@ def load(d: str, seeds: Sequence[int] = SEEDS) -> Dict[str, Dict[str, Dict[int, 
 def restrict(R: Dict[int, SimpleNamespace], wg: str) -> Dict[int, SimpleNamespace]:
     """The runs R with the queries outside window group wg set to n = 0, which no n group holds: summarize_v59.block over them
     is the block of the window group."""
-    return {s: SimpleNamespace(**dict(vars(q), n=np.where(np.isin(q.wc, WGROUPS[wg]), q.n, 0))) for s, q in R.items()}
+    return keep(R, lambda q: np.isin(q.wc, WGROUPS[wg]))
+
+
+def keep(R: Dict[int, SimpleNamespace], m) -> Dict[int, SimpleNamespace]:
+    """The runs R with the queries outside the mask m(run) set to n = 0."""
+    return {s: SimpleNamespace(**dict(vars(q), n=np.where(m(q), q.n, 0))) for s, q in R.items()}
 
 
 def measures(X: Dict[str, Dict[int, SimpleNamespace]]) -> dict:
@@ -331,6 +406,78 @@ def design_counts(X: Dict[str, Dict[int, SimpleNamespace]]) -> dict:
     """Queries per window class and n (1..6, 1-3, 4-6), pooled over the settings, seeds and phases (the design: every arm's)."""
     return {ng: {w: int(sum(np.sum(np.isin(q.n, S9.NG[ng]) & (q.wc == w)) for R in X.values() for q in R.values()))
                  for w in WCLASSES} for ng in NGS}
+
+
+def side_measures(X: Dict[str, Dict[int, SimpleNamespace]]) -> dict:
+    """One arm, descriptive (module text, "partial-side split"): {side: {n group: {cell: aggregate}}} over all visits
+    (summarize_v59.block per setting, combine over the settings with such a query)."""
+    out = {}
+    for sd in SIDES:
+        R = {k: keep(X[k], lambda q, sd=sd: q.ws == sd) for k in SET1}
+        out[sd] = {ng: {c: S9.combine({k: S9.block(R[k], c, ng, "all") for k in SET1}) for c in CELLS} for ng in NGS}
+    return out
+
+
+def by_setting(M: Dict[str, dict]) -> dict:
+    """Reading 2's full-window n = 1 flat coverage reduction l1k0 -> l0k0 by setting (module text, "reading 2 by setting"):
+    per setting of the aggregate its coverage in both arms (seed means), queries, reduction and contribution (the reduction over
+    the number of settings), per seed alike (a seed's contribution: over the settings with a value in that seed)."""
+    A, B = M["l1k0"]["full"], M["l0k0"]["full"]
+    a0, b0 = A["agg"]["all"]["1"][FLAT], B["agg"]["all"]["1"][FLAT]
+    ks = list(a0["settings"])
+    blk = lambda X, k: X["sv"][k].get("all", X["sv"][k]["first"])["1"][FLAT]      # no revisits: all = first
+    sv = {k: (blk(A, k), blk(B, k)) for k in ks}
+    seeds = sorted(a0["seeds"]["cov"])
+    ns = {s: sum(bool(np.isfinite(a["seeds"]["cov"].get(s, NAN))) for a, _ in sv.values()) for s in seeds}
+    rows = {}
+    for k, (a, b) in sv.items():
+        r = a["cov"] - b["cov"]
+        ps = {}
+        for s in seeds:
+            x, y = a["seeds"]["cov"].get(s, NAN), b["seeds"]["cov"].get(s, NAN)
+            ps[s] = dict(A=x, B=y, reduction=x - y, contribution=(x - y) / ns[s] if ns[s] and np.isfinite(x - y) else NAN)
+        rows[k] = dict(queries=a["queries"], A=a["cov"], B=b["cov"], reduction=r, contribution=r / len(ks), seeds=ps)
+    return dict(what="full-window n = 1 flat coverage, reduction lam 1 -> 0 (cov-len:0)", A_arm="l1k0", B_arm="l0k0",
+                n_settings=len(ks), A=a0["cov"], B=b0["cov"], reduction=a0["cov"] - b0["cov"], seeds={s: a0["seeds"]["cov"][s] - b0["seeds"]["cov"][s]
+                                                                            for s in seeds}, settings=rows, shared=SHARED)
+
+
+# ------------------------------------------------------------------------------------------------------------ floor activity
+def bracket(rep: dict) -> dict:
+    """One stream's s_t^2 report (module text, "floor activity"): T, the median and mean of s_t^2 / noise variance, the floor
+    level (sigma_eps^2 / noise variance), and [lower, upper] of the share of batches at the floor (mode floor: ratio <= level)
+    or under it (nofloor: ratio < level) from the quantiles; the guard count."""
+    a, f, T = rep["by_N"]["all"], float(rep["sigma_eps2_over_noise"]), int(rep["by_N"]["all"]["n"])
+    at = (lambda v: Z.le(v, f)) if rep["mode"] == "floor" else (lambda v: Z.lt(v, f))
+    lo, hi = 0.0, 1.0
+    for q in QS.S2_Q:
+        h = round((T - 1) * q, 9)
+        if at(a[qkey(q)]):
+            lo = max(lo, (math.floor(h) + 1) / T)
+        else:
+            hi = min(hi, math.ceil(h) / T)
+    return dict(T=T, median=float(a[qkey(0.5)]), mean=float(a["mean"]), level=f, lower=lo, upper=hi,
+                half=bool(at(a[qkey(0.5)])), guard_hits=int(rep["guard_hits"]), mode=rep["mode"])
+
+
+def floor_summary(st: list) -> dict:
+    """Streams weighted equally: their number, the median, min and max of their medians, the mean of their lower and upper
+    bounds (bounds on the mean share), the streams at (under) the floor on at least half their batches, guard hits."""
+    med = [z["median"] for z in st]
+    return dict(streams=len(st), median=float(np.median(med)), min=float(min(med)), max=float(max(med)),
+                lower=float(np.mean([z["lower"] for z in st])), upper=float(np.mean([z["upper"] for z in st])),
+                half=sum(z["half"] for z in st), guard_hits=sum(z["guard_hits"] for z in st))
+
+
+def floor_activity(X: Dict[str, Dict[str, Dict[int, SimpleNamespace]]]) -> dict:
+    """{arm: dict(streams=[setting, seed, phase, bracket], settings={setting: floor_summary}, all=floor_summary)}."""
+    out = {}
+    for a in ARMS:
+        st = [dict(setting=k, seed=s, phase=r["phase"], **bracket(r)) for k in SET1 for s in sorted(X[a][k])
+              for r in X[a][k][s].s2]
+        out[a] = dict(streams=st, settings={k: floor_summary([z for z in st if z["setting"] == k]) for k in SET1},
+                      all=floor_summary(st))
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------------ readings
@@ -355,9 +502,10 @@ def reduction(r: str, what: str, A: dict, B: dict, m: str, limit: float, f=_diff
     cs = [S9.cond(r, "aggregate", what, v, ">=", limit),
           S9.cond(r, "seeds", f"{what}: seeds with a reduction > 0", sum(Z.gt(x, 0.0) for x in vs.values()), ">=", LIMITS["seeds"])]
     det = dict(what=what, A=A[m] - shift, B=B[m] - shift, value=v, seeds={s: dict(A=A["seeds"][m][s] - shift,
-                                                                                    B=B["seeds"][m][s] - shift, value=x)
+                                                                                    B=B["seeds"][m][s] - shift, value=x,
+                                                                                    ok=Z.gt(x, 0.0))
                                                                          for s, x in vs.items()},
-               paired=agg({s: float(untie(x)) for s, x in vs.items()}))
+               paired=agg({s: float(untie(x)) for s, x in vs.items()}), paired_stat="(A - B) / A" if f is _rel else "A - B")
     return cs, det
 
 
@@ -367,9 +515,10 @@ def negligible(r: str, what: str, A: dict, B: dict, m: str, limit: float, f) -> 
     cs = [S9.cond(r, "aggregate", what, v, "<", limit),
           S9.cond(r, "seeds", f"{what}: seeds within the limit", sum(Z.lt(x, limit) for x in vs.values()), ">=", LIMITS["seeds"])]
     sd = {s: B["seeds"][m][s] - A["seeds"][m][s] for s in vs}
-    det = dict(what=what, A=A[m], B=B[m], value=v, seeds={s: dict(A=A["seeds"][m][s], B=B["seeds"][m][s], value=x)
+    det = dict(what=what, A=A[m], B=B[m], value=v, seeds={s: dict(A=A["seeds"][m][s], B=B["seeds"][m][s], value=x,
+                                                                  ok=Z.lt(x, limit))
                                                        for s, x in vs.items()},
-               paired=agg({s: float(untie(x)) for s, x in sd.items()}))
+               paired=agg({s: float(untie(x)) for s, x in sd.items()}), paired_stat="B - A")
     return cs, det
 
 
@@ -407,8 +556,11 @@ def readings(M: Dict[str, dict]) -> dict:
     statements = {r: (TEXT[r] + f": reading {r} met") if passed[r] else f"reading {r} not met ({TEXT[r].split(':')[0]}; "
                   f"failed: {'; '.join(c['what'] + ' (' + c['scope'] + ')' for c in cs if c['reading'] == r and not c['met'])})"
                   for r in passed}
+    seeds = sorted({s for r in det for x in det[r] for s in x["seeds"]})
+    joint = {r: [s for s in seeds if all(x["seeds"][s]["ok"] for x in det[r])] for r in det}
     return dict(conditions=cs, passed=passed, statements=statements, details=det,
-                failed=[f"{c['reading']} {c['scope']}: {c['what']}" for c in cs if not c["met"]])
+                failed=[f"{c['reading']} {c['scope']}: {c['what']}" for c in cs if not c["met"]],
+                joint=dict(seeds=joint, of=len(seeds), role="none (descriptive; the seed rule is per condition)"))
 
 
 def readings59(Ma: dict) -> dict:
@@ -425,8 +577,26 @@ def readings59(Ma: dict) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------------------ output
-def tables(M: dict, R: dict, R59: dict, cnt: dict, dev: str, nruns: int, seeds: Sequence[int]) -> str:
+def esc(v) -> str:
+    """A markdown table cell: '|' escaped (the absolute values in reading 3's texts)."""
+    return str(v).replace("|", "\\|")
+
+
+def mdtable(head: Sequence[str], rows) -> list:
+    """summarize_v52.table with every cell escaped (esc)."""
+    return table([esc(h) for h in head], [[esc(c) for c in r] for r in rows])
+
+
+def btxt(z: dict) -> str:
+    """[lower, upper] of a floor bracket."""
+    return f"[{z['lower']:.3f}, {z['upper']:.3f}]"
+
+
+def tables(M: dict, R: dict, R59: dict, cnt: dict, dev: str, nruns: int, seeds: Sequence[int], C2: dict, PS: dict,
+           FA: dict) -> str:
     yn = {True: "yes", False: "no"}
+    note = (" Each cell: coverage / below / above / width / score [misses below/above] (summarize_v59.cs5), seed means (both "
+            "phases pooled within a seed), settings weighted equally; '-' = no such query.")
     md = ["# v5.10: explanatory audit of the 1-D filter's over-coverage and one-sided misses", "",
           (f"**{dev}** " if dev else "") + f"{nruns} runs: eight settings x {len(seeds)} stream seeds "
           f"({', '.join(map(str, seeds))}) x five arms, W = 0.25, eps 0.45. Specification docs/notes/v510_spec.md; definitions "
@@ -434,24 +604,75 @@ def tables(M: dict, R: dict, R59: dict, cnt: dict, dev: str, nruns: int, seeds: 
           "readings are reported per arm without a role. Interval [L, U] = the central 90 % filtered theta interval after batch t; "
           "x = theta* at batch t. Every history-eligible query, fired or not. Seeds: phases pooled; settings weighted equally. "
           "Score S = (U - L) + 20 [(L - x)+ + (x - U)+]. Screening evidence: three seeds of one generator.", ""]
-    md += table(["arm", "lam", "kappa", "s2", "what"], [[a, f"{x['lam']:g}", x["kappa"], x["s2"], LABEL[a]] for a, x in ARMS.items()])
+    md += mdtable(["arm", "lam", "kappa", "s2", "what"], [[a, f"{x['lam']:g}", x["kappa"], x["s2"], LABEL[a]] for a, x in ARMS.items()])
     md += ["Window class of a query (from the design, rebuilt from its seeds and checked against the records): the windows of its "
            "segment's batches tau..t. full = any [0, 1]; partial-mid = partial only, at least one [0.25, 0.75]; partial-side = "
-           "partial only, [0, 0.5] and [0.5, 1] only; partial = partial-mid and partial-side. Cells: flat = lo_local / hi_local; "
-           "(0.45, 0.25) = distance's interval where it fires, else local.", ""]
+           "partial only, [0, 0.5] and [0.5, 1] only (by side, descriptive: left-only, right-only, mixed-side); partial = "
+           "partial-mid and partial-side. Cells: flat = lo_local / hi_local; (0.45, 0.25) = distance's interval where it fires, "
+           "else local.", ""]
     md += ["## Readings (explanatory; flat; all visits)", ""]
     md += [f"- **{R['statements'][r]}**" for r in ("1", "2", "3")] + [""]
-    md += table(["reading", "scope", "what", "value", "limit", "met"],
-                [[c["reading"], c["scope"], c["what"], S9.val(c), S9.lim(c), yn[c["met"]]] for c in R["conditions"]])
+    jt = R["joint"]
+    md += ["The two-seed rule is per condition: each condition needs its direction (a reduction > 0; reading 3: within the "
+           "limit) in at least two seeds' aggregates, and different conditions may be met by different seeds. Joint (descriptive, "
+           "no role), the seeds in the direction of every condition of the reading: "
+           + "; ".join(f"reading {r} {len(jt['seeds'][r])} of {jt['of']}" + (f" ({', '.join(map(str, jt['seeds'][r]))})"
+                                                                            if jt["seeds"][r] else "") for r in ("1", "2", "3"))
+           + ". Reading 3 tests the floor in the original configuration only (l1k4: lam 1, cov-len:4; floor activity below)."]
+    md += mdtable(["reading", "scope", "what", "value", "limit", "met"],
+                  [[c["reading"], c["scope"], c["what"], S9.val(c), S9.lim(c), yn[c["met"]]] for c in R["conditions"]])
     rows = []
     for r in ("1", "2", "3"):
         for x in R["details"][r]:
             rows.append([r, x["what"], f"{x['A_arm']} {f4(x['A'])}", f"{x['B_arm']} {f4(x['B'])}", f4(x["value"]),
                          "; ".join(f"{s}: {f4(y['A'])} / {f4(y['B'])} -> {f4(y['value'])}" for s, y in x["seeds"].items()),
-                         dcell(x["paired"])])
+                         x["paired_stat"], dcell(x["paired"])])
     md += ["Per reading: the two arms' aggregate values, the reading's value, per seed (A / B -> value), and the paired seed "
-           "differences (A - B; reading 3: B - A, signed) as mean [95 % t interval] sign-flip p (seed values):"]
-    md += table(["reading", "what", "A", "B", "value", "per seed", "paired difference"], rows)
+           "statistic, summarize_v52.agg of its per-seed values: mean [95 % t interval] sign-flip p (seed values). The statistic: "
+           "reading 1's width the relative reduction (A - B) / A (the reading's value per seed), reading 1's coverage and reading "
+           "2 the difference A - B (reading 2's excess: the 0.90 cancels), reading 3 the signed change B - A (width in theta "
+           "units, not relative):"]
+    md += mdtable(["reading", "what", "A", "B", "value", "per seed", "paired statistic", "paired seed values"], rows)
+    md += ["## Reading 2 by setting (descriptive; no role)", "",
+           f"{C2['what']}, all visits: each setting with such queries (P has no full window), its coverage in {C2['A_arm']} and "
+           f"{C2['B_arm']} (seed means), its reduction and its contribution to the aggregate reduction (the reduction / "
+           f"{C2['n_settings']} settings: the contributions add up to the aggregate's, reading 2's first value); per seed: "
+           "reduction -> contribution (over the settings with a value in that seed). lam 1 -> 0 removes the discrepancy's "
+           "projection bias and its dispersion together: their parts are not separately identified. " + SHARED + ": the "
+           "contributions are not independent."]
+    rows = [[k, str(z["queries"]), f4(z["A"]), f4(z["B"]), f4(z["reduction"]), f4(z["contribution"]),
+             "; ".join(f"{s}: {f4(y['reduction'])} -> {f4(y['contribution'])}" for s, y in z["seeds"].items())]
+            for k, z in C2["settings"].items()]
+    rows.append(["aggregate", str(sum(z["queries"] for z in C2["settings"].values())), f4(C2["A"]), f4(C2["B"]),
+                 f4(C2["reduction"]), f4(sum(z["contribution"] for z in C2["settings"].values())),
+                 "; ".join(f"{s}: {f4(v)}" for s, v in C2["seeds"].items())])
+    md += mdtable(["setting", "queries", f"{C2['A_arm']} coverage", f"{C2['B_arm']} coverage", "reduction", "contribution",
+                   "per seed"], rows)
+    md += ["## Floor activity (descriptive; no role)", "",
+           "Per stream, from its s_t^2 report (s_t^2 / noise variance 0.04 over all its batches; the floor sigma_eps^2 / noise "
+           "variance = 1): the median, and the share of batches at the floor (floor arms) or under it (nofloor: where the floor "
+           "would bind), bracketed [lower, upper] by the saved quantiles q05..q95: the records hold no per-batch s_t^2, so "
+           "binding is bracketed, not counted. Streams weighted equally: the median of their medians [min, max], the mean "
+           "bracket, the streams at (under) the floor on at least half their batches (median at it), guard hits. The report's "
+           "'below' is the share under 0.25, not the floor. Reading 3 removes the floor at lam 1 and cov-len:4 only."]
+    md += mdtable(["arm", "lam", "kappa", "s2", "streams", "median s_t^2 / 0.04 [min, max]", "share at (under) the floor",
+                   "streams at it on >= half", "guard hits"],
+                  [[a, f"{ARMS[a]['lam']:g}", ARMS[a]["kappa"], ARMS[a]["s2"], str(z["streams"]),
+                    f"{f4(z['median'])} [{f4(z['min'])}, {f4(z['max'])}]", btxt(z), str(z["half"]), str(z["guard_hits"])]
+                   for a, z in ((a, FA[a]["all"]) for a in ARMS)])
+    md += ["By setting: the median of the streams' medians, the share at (under) the floor [lower, upper] (mean over streams)."]
+    md += mdtable(["setting"] + list(ARMS), [[k] + [f"{f4(FA[a]['settings'][k]['median'])} {btxt(FA[a]['settings'][k])}"
+                                                    for a in ARMS] for k in SET1])
+    md += ["## Partial-side split (descriptive; no role)", "",
+           "The partial-side queries by side: left-only (only [0, 0.5] among the batches tau..t), right-only (only [0.5, 1]), "
+           "mixed-side (both). All visits; settings with such a query; queries (fired) of the design (every arm's)." + note]
+    md += mdtable(["side", "n", "cell", "settings", "queries (fired)"] + list(ARMS),
+                  [[sd, ng, c, str(len(PS[V59][sd][ng][c]["settings"])),
+                    f"{PS[V59][sd][ng][c]['queries']} ({PS[V59][sd][ng][c]['fired']})"] + [S9.cs5(PS[a][sd][ng][c]) for a in ARMS]
+                   for sd in SIDES for ng in NGS for c in CELLS])
+    md += ["Below - above by side (n = 1, 1..3, 4..6):"]
+    md += mdtable(["side", "n", "cell"] + list(ARMS), [[sd, ng, c] + [S9.sd4(PS[a][sd][ng][c]["diff"]) for a in ARMS]
+                                                      for sd in SIDES for ng in ("1", PRIMARY, SECONDARY) for c in CELLS])
     md += ["## v5.9's readings per arm (no role here)", "",
            "(0.45, 0.25), n = 1..3, all visits, all windows (summarize_v59 readings 1-3: 1 marginal calibration, 2 heterogeneity, "
            "3 usefulness against flat)."]
@@ -461,17 +682,15 @@ def tables(M: dict, R: dict, R59: dict, cnt: dict, dev: str, nruns: int, seeds: 
         rows.append([a, yn[x["passed"]["1"]], f"{yn[x['passed']['2']]} ({x['r2_met']}/{x['r2_n']})", yn[x["passed"]["3"]],
                      " / ".join(f4(A[m]) for m in ("cov", "below", "above", "width", "score")),
                      " / ".join(f4(F[m]) for m in ("cov", "below", "above", "width", "score")), x["statement"]])
-    md += table(["arm", "1", "2 (conditions met)", "3", "(0.45, 0.25) cov / below / above / width / score",
-                 "flat cov / below / above / width / score", "statement"], rows)
+    md += mdtable(["arm", "1", "2 (conditions met)", "3", "(0.45, 0.25) cov / below / above / width / score",
+                   "flat cov / below / above / width / score", "statement"], rows)
     md += ["## Window classes (the design; every arm)", "", "Queries pooled over settings, seeds and phases."]
-    md += table(["n"] + list(WCLASSES) + ["all"], [[ng] + [str(cnt[ng][w]) for w in WCLASSES] + [str(sum(cnt[ng].values()))]
-                                                   for ng in NGS])
-    note = (" Each cell: coverage / below / above / width / score [misses below/above] (summarize_v59.cs5), seed means (both "
-            "phases pooled within a seed), settings weighted equally; '-' = no such query.")
+    md += mdtable(["n"] + list(WCLASSES) + ["all"], [[ng] + [str(cnt[ng][w]) for w in WCLASSES] + [str(sum(cnt[ng].values()))]
+                                                     for ng in NGS])
     md += ["## Arms side by side (aggregate, all visits)", "", "n = 1, 1..3 and 4..6." + note]
-    md += table(["window", "n", "cell"] + list(ARMS),
-                [[wg, ng, c] + [S9.cs5(M[a][wg]["agg"]["all"][ng][c]) for a in ARMS]
-                 for wg in WGROUPS for ng in ("1", PRIMARY, SECONDARY) for c in CELLS])
+    md += mdtable(["window", "n", "cell"] + list(ARMS),
+                  [[wg, ng, c] + [S9.cs5(M[a][wg]["agg"]["all"][ng][c]) for a in ARMS]
+                   for wg in WGROUPS for ng in ("1", PRIMARY, SECONDARY) for c in CELLS])
     for a in ARMS:
         md += [f"## {a}: aggregate by window, visit and n", "", LABEL[a] + ". Settings with such queries, queries (fired) pooled."
                + note]
@@ -482,13 +701,13 @@ def tables(M: dict, R: dict, R59: dict, cnt: dict, dev: str, nruns: int, seeds: 
                     x = M[a][wg]["agg"][v][ng]
                     rows.append([wg, v, ng, str(len(x[FLAT]["settings"])), f"{x[FLAT]['queries']} ({x[FLAT]['fired']})"]
                                 + [S9.cs5(x[c]) for c in CELLS] + [S9.sd4(x[c]["diff"]) for c in CELLS])
-        md += table(["window", "visit", "n", "settings", "queries (fired)", FLAT, W25, f"{FLAT} below - above",
-                     f"{W25} below - above"], rows)
+        md += mdtable(["window", "visit", "n", "settings", "queries (fired)", FLAT, W25, f"{FLAT} below - above",
+                       f"{W25} below - above"], rows)
         md += [f"## {a}: by setting, window and visit", "", LABEL[a] + ". n = 1..3 and 4..6; rev and all in H and P." + note]
-        md += table(["setting", "window", "visit", "n", "queries (fired)"] + list(CELLS),
-                    [[k, wg, v, ng, f"{M[a][wg]['sv'][k][v][ng][FLAT]['queries']} ({M[a][wg]['sv'][k][v][ng][FLAT]['fired']})"]
-                     + [S9.cs5(M[a][wg]["sv"][k][v][ng][c]) for c in CELLS]
-                     for k in SET1 for wg in WGROUPS for v in S9.visits(k) for ng in (PRIMARY, SECONDARY)])
+        md += mdtable(["setting", "window", "visit", "n", "queries (fired)"] + list(CELLS),
+                      [[k, wg, v, ng, f"{M[a][wg]['sv'][k][v][ng][FLAT]['queries']} ({M[a][wg]['sv'][k][v][ng][FLAT]['fired']})"]
+                       + [S9.cs5(M[a][wg]["sv"][k][v][ng][c]) for c in CELLS]
+                       for k in SET1 for wg in WGROUPS for v in S9.visits(k) for ng in (PRIMARY, SECONDARY)])
     return "\n".join(md).rstrip() + "\n"
 
 
@@ -521,10 +740,13 @@ def main(argv=None) -> int:
     X = load(a.dir, seeds)
     M = {arm: measures(X[arm]) for arm in ARMS}
     R, R59, cnt = readings(M), {arm: readings59(M[arm]["all"]) for arm in ARMS}, design_counts(X[V59])
-    md, out = tables(M, R, R59, cnt, dev, len(runs(seeds)), seeds), Path(a.out or a.dir)
+    C2, PS, FA = by_setting(M), {arm: side_measures(X[arm]) for arm in ARMS}, floor_activity(X)
+    md, out = tables(M, R, R59, cnt, dev, len(runs(seeds)), seeds, C2, PS, FA), Path(a.out or a.dir)
     D.write_json_atomic(str(out / "summary.json"), dict(version=VERSION, development=dev or None, seeds=list(seeds),
                                                         arms=ARMS, cells=list(CELLS), window_groups=WGROUPS, limits=LIMITS,
-                                                        tol=TOL, readings=R, readings_v59=R59, window_counts=cnt, measures=M))
+                                                        tol=TOL, readings=R, readings_v59=R59, window_counts=cnt, measures=M,
+                                                        sides=list(SIDES), reading2_by_setting=C2, partial_side=PS,
+                                                        floor_activity=FA))
     tmp = out / f"tables.md.tmp{os.getpid()}"
     tmp.write_text(md, encoding="utf-8")
     os.replace(tmp, out / "tables.md")

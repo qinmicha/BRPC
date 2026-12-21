@@ -8271,16 +8271,40 @@ per condition, in at least two seeds' aggregates: a reduction > 0 there, or for 
 2 discrepancy, at cov-len:0 (lam 1 -> 0): full-window n = 1 excess coverage (coverage - 0.90) reduced by >= 0.03 and the
 partial-mid n = 1 signed below - above reduced by >= 0.03; 3 floor negligible: l1k4nf against l1k4, |early coverage change| <
 0.01 and |mean width change| < 5 % of l1k4's, for flat and (0.45, 0.25). Also per arm v5.9's readings 1-3 on (0.45, 0.25)
-(`summarize_v59.reading1/2/3`, no role) and the paired seed differences of each comparison (`summarize_v52.agg`, descriptive).
+(`summarize_v59.reading1/2/3`, no role) and the paired seed statistic of each comparison (`summarize_v52.agg`, descriptive).
 
-**Checks.** `python -m calib.recall.test_v510 [test ...]` (139 checks with the smoke, about 75 s; without t_v59 and t_smoke about
-20 s; `BRPC_V510_SMOKE=<folder>` adds t_smoke): window classes by hand, the design independent of lam and equal to
-`make_stream`'s; consultation 18's table from v5.9's records (t_v59); real 64-particle runs (`--lam 1` = no `--lam` bit for bit,
+**Reporting after the code review** (consultation 19: ready to run; the study was launched from 26c2b4b unchanged; these are
+summary-only and descriptive, written before any study result; no reading, limit, condition or seed rule changed):
+- Reading 2 by setting: the full-window n = 1 flat coverage reduction l1k0 -> l0k0 of each of the four H settings (P has no full
+  window) and its contribution to the aggregate (reduction / 4: the contributions add up to reading 2's value), per seed too.
+  Caption: lam 1 -> 0 removes the discrepancy's projection bias and its dispersion together, so their parts are not separately
+  identified; H and H_stairs80 share every batch's input, window, size and noise draw and the segments (theta* differs), and
+  H_nr10 / H_nr18w those of H's first batches (other segments and theta*), so the four contributions are not independent
+  (`summarize_v510.SHARED`, checked on seeds 997-999 in t_classes).
+- Partial-side split: left-only (only [0, 0.5] among the batches tau..t), right-only (only [0.5, 1]) and mixed-side (both), with
+  v5.9's measures (coverage, below, above, below - above, width, score, counts) by arm x n x cell, all visits, aggregate.
+- Markdown: '|' escaped in every table cell (reading 3's absolute values had broken twelve rows). The per-reading table names its
+  paired statistic: reading 1's width the relative reduction (A - B) / A, reading 1's coverage and reading 2 A - B, reading 3 the
+  signed change B - A (width in theta units). The two-seed rule is stated as per condition (different conditions may be met by
+  different seeds), with the joint seeds per reading (in the direction of every condition; no role).
+- Floor activity at both lam values: the records hold per stream only quantiles q05..q95 and the mean of s_t^2 / noise variance
+  (`quick_theta_screen.s2_report`), not per-batch values, so binding is bracketed, not counted: a quantile at level l at the floor
+  (floor arms: ratio 1 = sigma_eps^2 / 0.04; nofloor: under 1, where the floor would bind) puts at least floor((T - 1) l) + 1 of
+  the T batches there, one above it at most ceil((T - 1) l). Per arm and setting: median of the streams' medians [min, max], mean
+  bracket, streams at the floor on at least half their batches, guard hits. The report's `below` is the share under 0.25, not the
+  floor. Reading 3's text now says it tests the floor in the original configuration (l1k4: lam 1, cov-len:4) only.
+- A stream's s_t^2 report incomplete or not over its batches stops the summary.
+
+**Checks.** `python -m calib.recall.test_v510 [test ...]` (165 checks with the smoke, about 92 s; without t_v59 and t_smoke about
+35 s; `BRPC_V510_SMOKE=<folder>` adds t_smoke): window classes and sides by hand, the design independent of lam and equal to
+`make_stream`'s, the shared draws of the H settings; the floor bracket by hand and on 3000 made-up streams (the true share always
+inside); consultation 18's table from v5.9's records (t_v59); real 64-particle runs (`--lam 1` = no `--lam` bit for bit,
 each arm's description, a run read as another arm named, the record checks, the design against every arm, alpha_t per K, stream
 numbers per lam, arms_pair, each option changing the local estimates, classes and intervals by loops); the summary on made-up
 records (120 runs, seeds 997-999) by loops (every measure, seed value, count and aggregate setting list per arm x window group x
-visit x n x cell, window counts, the 20 reading conditions and v5.9's readings per arm, each stop incl. the design and the arms,
-a development summary into the study folder refused); every reading at its limits (at, within 1e-10, beyond 1e-6; the two-seed
+visit x n x cell, window counts, the 20 reading conditions and v5.9's readings per arm, joint seeds and the paired statistics,
+reading 2 by setting, the partial-side split, floor activity against the made-up streams' true shares, every table row's '|'
+count, each stop incl. the design, the arms and the s_t^2 reports, a development summary into the study folder refused); every reading at its limits (at, within 1e-10, beyond 1e-6; the two-seed
 conditions; nan; blocks a reading does not read); the launcher with a stand-in for python (the 120 command lines from the
 specification, l1k4 = s09's W = 0.25 command with `--lam 1`, guards verbatim from s09, parts, skip, MISSING / exit 1, the commit
 and arms in START, order, development overrides both or none, study seeds 1110 / "999 1111" / 01112 refused and 1109 / 1113
@@ -8295,4 +8319,9 @@ partial-mid n = 1 flat below - above +0.642 -> -0.041 (reduction 0.683; at lam 1
 below, 127/0). Reading 3: early coverage change 0.0000 for both rules, width change 0.12 % (flat) and 0.09 % ((0.45, 0.25)). v5.9's
 readings pass in no arm; (0.45, 0.25) early coverage l1k4 0.941 (below 0.057 / above 0.003), l1k0 0.585, l0k4 0.954, l0k0 0.911
 (0.024 / 0.065), l1k4nf 0.941. The summary validates the smoke and every interval, window class and measure matches the loops
-over the raw records and the rebuilt design (t_smoke, 4416 queries per arm).
+over the raw records and the rebuilt design (t_smoke, 4416 queries per arm). The added reporting on the smoke: reading 2's 0.053
+comes from H (reduction 0.100, contribution 0.025) and H_stairs80 (0.1125, 0.028); H_nr10 (10 queries) and H_nr18w (21)
+contribute 0. Partial-side at l1k0, n = 1 flat: left-only coverage 0.309 (below - above +0.198), right-only 0.888 (-0.112);
+mixed-side has no n = 1 query. Floor: per-stream median s_t^2 / 0.04 at lam 1 3.62-9.18, every stream's q05 above the floor
+(at it on at most about 5 % of the batches); at lam 0 1.00 in every stream (at the floor on about 50-75 % of the batches: q50 at
+it, q75 above); l1k4nf has l1k4's medians and every stream's q05 at or above 1 (under it on at most about 5 % of the batches).

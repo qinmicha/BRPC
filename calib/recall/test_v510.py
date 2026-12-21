@@ -39,6 +39,7 @@ from . import summarize_v510 as S
 from . import test_v53 as T3
 from . import test_v59 as T9
 from .multiregime import make_stream
+from .summarize_v52 import f4
 from .test_dim_borrow import ok
 from .test_v53 import refused
 
@@ -54,8 +55,9 @@ ARMOPTS = {"l1k4": "--lam 1 --kappa cov-len:4 --s2 floor", "l1k0": "--lam 1 --ka
 TUNED25 = "figs/recall/s06/tuned_v56_wflat0.25.json"
 SMALL = ("--seeds 999 --design H --borrow_horizon 6 --borrow_full --n_segments 8 --particles 64 --horizon 6 --steps --priors "
          f"distance all flat --by_n --v44 --tuned {TUNED25} --borrow flat original")
-WG = {"all": lambda w: True, "full": lambda w: w == "full", "partial": lambda w: w != "full",
-      "partial-mid": lambda w: w == "partial-mid", "partial-side": lambda w: w == "partial-side"}     # by hand
+WG = {"all": lambda q: True, "full": lambda q: q["wc"] == "full", "partial": lambda q: q["wc"] != "full",
+      "partial-mid": lambda q: q["wc"] == "partial-mid", "partial-side": lambda q: q["wc"] == "partial-side",
+      **{sd: (lambda q, sd=sd: q["ws"] == sd) for sd in ("left-only", "right-only", "mixed-side")}}     # by hand
 
 
 class patched:
@@ -75,6 +77,13 @@ def wclass(wins) -> str:
     return "full" if FULL in wins else "partial-mid" if MID in wins else "partial-side"
 
 
+def wside(wins) -> str:
+    """The side of a partial-side query's windows, by hand ('' for the others)."""
+    if wclass(wins) != "partial-side":
+        return ""
+    return "mixed-side" if SIDE0 in wins and SIDE1 in wins else "left-only" if SIDE0 in wins else "right-only"
+
+
 def small_design(setting, seed, phase):
     """The design of the small runs (design H, eight segments)."""
     return S.design_of(make_stream(int(seed), QS.make_cfg(dict(design="H", n_segments=8, phase_mode=phase))))
@@ -92,12 +101,12 @@ def queries(js: dict, setting: str, seed: int) -> list:
             loc = (q["lo_local"], q["hi_local"])
             iv = {F_: loc, B_: (q["distance"]["lo"], q["distance"]["hi"]) if f else loc}
             wins = [(float(d.lo[t]), float(d.hi[t])) for t in range(q["tau"], q["t"] + 1)]
-            out.append(dict(n=q["n"], visit=q["visit"], fired=f, wc=wclass(wins), x=q["theta_star"], iv=iv))
+            out.append(dict(n=q["n"], visit=q["visit"], fired=f, wc=wclass(wins), ws=wside(wins), x=q["theta_star"], iv=iv))
     return out
 
 
 def pick(q: dict, ng: str, vis: str, wg: str) -> bool:
-    return q["n"] in T9.NSET[ng] and vis in ("all", q["visit"]) and WG[wg](q["wc"])
+    return q["n"] in T9.NSET[ng] and vis in ("all", q["visit"]) and WG[wg](q)
 
 
 def seedv(Q: dict, k: str, cell: str, what: str, ng: str, vis: str = "all", wg: str = "all") -> dict:
@@ -172,6 +181,86 @@ def same_measures(M: dict, Q: dict, seeds, arms=None, ngs=None) -> list:
     return bad
 
 
+def same_sides(PS: dict, Q: dict, seeds) -> list:
+    """The partial-side split PS[arm][side][n group][cell] against the loops over Q[arm] (all visits)."""
+    bad = []
+    for a in S.ARMS:
+        for sd in S.SIDES:
+            for ng in S.NGS:
+                for c in S.CELLS:
+                    got = PS[a][sd][ng][c]
+                    for m in S9.PMEAS:
+                        x, xs = aggv(Q[a], c, m, ng, "all", sd)
+                        close(bad, f"{a} {sd} {ng} {c} {m}", got[m], x)
+                        for s in seeds:
+                            close(bad, f"{a} {sd} {ng} {c} {m} seed {s}", got["seeds"][m][str(s)]
+                                  if str(s) in got["seeds"][m] else got["seeds"][m][s], xs[s])
+                    cn = {w: sum(counts(Q[a], k, c, ng, "all", sd)[w] for k in S.SET1) for w in S9.COUNTS}
+                    if any(got[w] != cn[w] for w in S9.COUNTS) or got["settings"] != [
+                            k for k in S.SET1 if counts(Q[a], k, c, ng, "all", sd)["queries"]]:
+                        bad.append(f"{a} {sd} {ng} {c} counts or settings")
+    return bad
+
+
+def same_by_setting(C2: dict, Q: dict, seeds, value: float) -> list:
+    """Reading 2 by setting against the loops: per setting with full-window n = 1 queries, l1k0's and l0k0's flat coverage, the
+    reduction, the contribution (over the number of such settings), per seed; the contributions add up to value."""
+    bad = []
+    ks = [k for k in S.SET1 if counts(Q["l1k0"], k, F_, "1", "all", "full")["queries"]]
+    if list(C2["settings"]) != ks or C2["n_settings"] != len(ks):
+        return [f"settings {list(C2['settings'])} / {ks}"]
+    sv = {k: [seedv(Q[a], k, F_, "cov", "1", "all", "full") for a in ("l1k0", "l0k0")] for k in ks}
+    for k in ks:
+        z = C2["settings"][k]
+        A, B = (setv(Q[a], k, F_, "cov", "1", "all", "full") for a in ("l1k0", "l0k0"))
+        for name, got, want in (("A", z["A"], A), ("B", z["B"], B), ("reduction", z["reduction"], A - B),
+                                ("contribution", z["contribution"], (A - B) / len(ks))):
+            close(bad, f"{k} {name}", got, want)
+        if z["queries"] != counts(Q["l1k0"], k, F_, "1", "all", "full")["queries"]:
+            bad.append(f"{k} queries")
+        for s in seeds:
+            y = z["seeds"][str(s)] if str(s) in z["seeds"] else z["seeds"][s]
+            n = sum(not math.isnan(sv[j][0][s]) for j in ks)
+            close(bad, f"{k} seed {s} reduction", y["reduction"], sv[k][0][s] - sv[k][1][s])
+            close(bad, f"{k} seed {s} contribution", y["contribution"], (sv[k][0][s] - sv[k][1][s]) / n)
+    close(bad, "the contributions add up to reading 2's value", sum(z["contribution"] for z in C2["settings"].values()), value)
+    close(bad, "the aggregate reduction is reading 2's value", C2["reduction"], value)
+    return bad
+
+
+def md_rows(md: str) -> list:
+    """The markdown tables whose rows have another number of unescaped '|' than their header (the first rows shown)."""
+    bad, lines, i = [], md.split("\n"), 0
+    while i < len(lines):
+        j = i
+        while j < len(lines) and lines[j].startswith("|"):
+            j += 1
+        n = [len(re.findall(r"(?<!\\)\|", z)) for z in lines[i:j]]
+        if len(set(n)) > 1:
+            bad.append(lines[i + next(m for m, v in enumerate(n) if v != n[0])][:80])
+        i = max(j, i + 1)
+    return bad
+
+
+# ------------------------------------------------------------------------------------------------ s_t^2 reports
+def fratios(setting: str, s: int, arm: str, ph: str, T: int) -> np.ndarray:
+    """Made-up s_t^2 / noise variance of a stream's T batches: a share of them (random per stream, 0-90 %) at the floor (1),
+    the others above it; in the nofloor arm those batches under 1 (where the floor would bind).  The same draws in the arms
+    of one lam."""
+    lam = int(S.ARMS[arm]["lam"])
+    rng = np.random.default_rng([S.SET1.index(setting), s, PH.index(ph), 511, lam])
+    at = rng.random(T) < rng.uniform(0.0, 0.9)
+    r = np.where(at, 1.0, 1.0 + rng.gamma(2.0, 2.0 if lam else 0.2, T))
+    return np.where(at, rng.uniform(0.2, 0.999, T), r) if S.ARMS[arm]["s2"] == "nofloor" else r
+
+
+def freport(r: np.ndarray, mode: str, hits: int = 0) -> dict:
+    """An s_t^2 report (quick_theta_screen.s2_report's fields) of the ratios r, over all batches only."""
+    return dict(mode=mode, noise_var=0.04, sigma_eps2_over_noise=1.0, guard_hits=hits,
+                by_N={"all": dict(n=int(r.size), mean=float(r.mean()), **{f"q{int(round(100 * q)):02d}": float(np.quantile(r, q))
+                                                                         for q in QS.S2_Q}, below=float((r < 0.25).mean()))})
+
+
 # ------------------------------------------------------------------------------------------------ window classes
 def t_classes():
     d = {"reset": dict(w=[MID, SIDE0, FULL, SIDE1, SIDE0, SIDE1, MID, FULL, FULL, MID], tau=[0, 4, 8], len=[4, 4, 2]),
@@ -190,9 +279,32 @@ def t_classes():
     x = SimpleNamespace(phase=[r[0] for r in rows], t=np.array([r[1] for r in rows], float), n=np.array([r[2] for r in rows], float))
     with patched(fake):
         got = S.classes("H", 999, x).tolist()
+        gs = S.sides("H", 999, x).tolist()
     ok("window classes by hand: any [0, 1] among the segment's batches tau..t -> full; else any [0.25, 0.75] -> partial-mid; else "
        "partial-side (the history so far, not the batch alone; phases apart; any order of the records)",
        got == [want[ph][t] for ph, t, _ in rows], str(got))
+    ws = {"reset": ["", "", "", "", "left-only", "mixed-side", "", "", "", ""],
+          "random": ["right-only", "right-only", "mixed-side", "", ""]}
+    ok("sides by hand: a partial-side query with [0, 0.5] only among tau..t -> left-only, [0.5, 1] only -> right-only, both -> "
+       "mixed-side; '' for the other classes", gs == [ws[ph][t] for ph, t, _ in rows]
+       and all((g == "") == (c != "partial-side") for g, c in zip(gs, got)), str(gs))
+    bad = []
+    for s in (997, 998, 999):
+        for ph in PH:
+            st = {k: make_stream(s, QS.make_cfg(dict(design="H", **S2.CFG1[k], phase_mode=ph)))
+                  for k in ("H", "H_nr10", "H_nr18w", "H_stairs80")}
+            for k, z in st.items():
+                B = list(zip(z.batches, st["H"].batches))
+                same = all(np.array_equal(a["x"], b["x"]) and (a["lo"], a["hi"], a["N"]) == (b["lo"], b["hi"], b["N"])
+                           and np.allclose(a["y"] - a["f"], b["y"] - b["f"], rtol=0.0, atol=1e-12) for a, b in B)
+                theta = all(a["th"] == b["th"] for a, b in B)
+                segs = [(g["tau"], g["len"]) for g in z.segments] == [(g["tau"], g["len"]) for g in st["H"].segments]
+                if not same or (k != "H" and theta) or segs != (k in ("H", "H_stairs80")) or (
+                        len(z.batches) != len(st["H"].batches)) != (k in ("H_nr10", "H_nr18w")):
+                    bad.append(f"{s} {ph} {k}")
+    ok("summarize_v510.SHARED (seeds 997-999, both phases): H_stairs80 has H's inputs, windows, sizes, noise draws and segments, "
+       "H_nr10 and H_nr18w those of H's first batches (shorter streams, other segments); theta* other in each",
+       not bad and S.SHARED.startswith("H and H_stairs80 share every batch's input, window, size and noise draw"), str(bad))
     for k in ("H", "P_stairs80"):
         for ph in PH:
             cfg = dict(design="H", **S2.CFG1[k], phase_mode=ph)
@@ -275,6 +387,7 @@ def t_real():
         dc = {a: S.design_checks(r[a], "H", 999, a) for a in S.ARMS}
         swap = S.design_checks(r["l1k0"], "H", 999, "l1k4")
         wc = S.classes("H", 999, x["l1k4"])
+        ws = S.sides("H", 999, x["l1k4"])
         Q = queries(r["l1k4"], "H", 999)
     ok("the design rebuilt from the seeds agrees with every arm's records (batches, segments, N_t, c_t, theta*, alpha_t = c_t ** K)",
        all(v == [] for v in dc.values()), str(dc))
@@ -303,6 +416,14 @@ def t_real():
     ok(f"window classes of the real queries by loops (design batches tau..t): full {int((wc == 'full').sum())}, partial-mid "
        f"{int((wc == 'partial-mid').sum())}, partial-side {int((wc == 'partial-side').sum())}",
        wc.tolist() == [q["wc"] for q in Q] and all((wc == w).any() for w in S.WCLASSES))
+    ok(f"... their sides by loops: " + ", ".join(f"{sd} {int((ws == sd).sum())}" for sd in S.SIDES),
+       ws.tolist() == [q["ws"] for q in Q] and int(sum((ws == sd).sum() for sd in S.SIDES)) == int((wc == "partial-side").sum()))
+    fl = {a: [S.bracket(st["v44"]["s2"]) for st in r[a]["streams"]] for a in S.ARMS}
+    ok("the s_t^2 reports of every arm are complete and over the stream's batches; floor medians (lam 1 "
+       + ", ".join(f"{z['median']:.2f}" for z in fl["l1k4"]) + "; lam 0 " + ", ".join(f"{z['median']:.2f}" for z in fl["l0k4"])
+       + "), brackets inside [0, 1]; the nofloor arm's reports in mode nofloor",
+       all(S.s2_checks(r[a]) == [] for a in S.ARMS) and all(0.0 <= z["lower"] <= z["upper"] <= 1.0 for v in fl.values() for z in v)
+       and all(z["mode"] == S.ARMS[a]["s2"] for a in S.ARMS for z in fl[a]))
     q = S.run_10(x["l0k0"], wc)
     with patched(small_design):
         Q0 = queries(r["l0k0"], "H", 999)
@@ -368,7 +489,9 @@ def fake(setting: str, s: int, arm: str) -> dict:
                 B.append(z)
                 if not nh and n <= 6:
                     St.append(T9.srec(g, vis, n, tau, t, x, el, lo, hi, f, (e, dlo, dhi), c))
-        streams.append(dict(seed=s, phase=ph, T=int(d.len.sum()), borrow=B, steps=St, v44=dict(s2=dict(mode=S.ARMS[arm]["s2"]))))
+        T = int(d.len.sum())
+        streams.append(dict(seed=s, phase=ph, T=T, borrow=B, steps=St,
+                            v44=dict(s2=freport(fratios(setting, s, arm, ph, T), S.ARMS[arm]["s2"], ip + s % 3))))
     return wrap(setting, s, arm, streams)
 
 
@@ -405,10 +528,11 @@ def t_summary():
         # the readings from the numbers by loops
         A = lambda a, m, wg, ng, c=F_: aggv(Q[a], c, m, ng, "all", wg)
         rel = lambda a, b: (a - b) / a
-        want = []
+        want, dirs = [], {"1": [], "2": [], "3": []}        # dirs: per condition {seed: in its direction}
         for lam in "10":
             (w4, w4s), (w0, w0s) = A(f"l{lam}k4", "width", "partial", "1-3"), A(f"l{lam}k0", "width", "partial", "1-3")
             (c4, c4s), (c0, c0s) = A(f"l{lam}k4", "cov", "partial", "1-3"), A(f"l{lam}k0", "cov", "partial", "1-3")
+            dirs["1"] += [{s: rel(w4s[s], w0s[s]) > 1e-9 for s in DEV}, {s: c4s[s] - c0s[s] > 1e-9 for s in DEV}]
             want += [(rel(w4, w0), rel(w4, w0) >= 0.2 - 1e-9),
                      (sum(rel(w4s[s], w0s[s]) > 1e-9 for s in DEV), sum(rel(w4s[s], w0s[s]) > 1e-9 for s in DEV) >= 2),
                      (c4 - c0, c4 - c0 >= 0.02 - 1e-9), (sum(c4s[s] - c0s[s] > 1e-9 for s in DEV),
@@ -417,12 +541,14 @@ def t_summary():
         (i1, i1s), (i0, i0s) = A("l1k0", "diff", "partial-mid", "1"), A("l0k0", "diff", "partial-mid", "1")
         for v, vs in ((e1 - e0, {s: e1s[s] - e0s[s] for s in DEV}), (i1 - i0, {s: i1s[s] - i0s[s] for s in DEV})):
             want += [(v, v >= 0.03 - 1e-9), (sum(z > 1e-9 for z in vs.values()), sum(z > 1e-9 for z in vs.values()) >= 2)]
+            dirs["2"].append({s: z > 1e-9 for s, z in vs.items()})
         for c in S.CELLS:
             (ca, cas), (cb, cbs) = A("l1k4", "cov", "all", "1-3", c), A("l1k4nf", "cov", "all", "1-3", c)
             (wa, was), (wb, wbs) = A("l1k4", "width", "all", "1-3", c), A("l1k4nf", "width", "all", "1-3", c)
             for v, vs, lim in ((abs(cb - ca), {s: abs(cbs[s] - cas[s]) for s in DEV}, 0.01),
                                (abs(wb - wa) / wa, {s: abs(wbs[s] - was[s]) / was[s] for s in DEV}, 0.05)):
                 want += [(v, v < lim - 1e-9), (sum(z < lim - 1e-9 for z in vs.values()), sum(z < lim - 1e-9 for z in vs.values()) >= 2)]
+                dirs["3"].append({s: z < lim - 1e-9 for s, z in vs.items()})
         R = X["readings"]
         got = [(c["value"], c["met"]) for c in R["conditions"]]
         ok(f"readings 1-3 from the numbers by loops: {len(want)} conditions (values and met; per seed the direction or the limit), "
@@ -455,11 +581,70 @@ def t_summary():
         ok("... the paired seed differences of a comparison are summarize_v52.agg of the per-seed values (mean, t interval, "
            "sign-flip p)", abs(det["paired"]["mean"] - T9.mean([det["seeds"][str(s)]["value"] for s in DEV])) < 1e-12
            and abs(det["paired"]["p"] - T9.flip([det["seeds"][str(s)]["value"] for s in DEV])) < 1e-12)
-        ok("tables: readings, per-seed details, v5.9's readings per arm, window counts, arms side by side, every arm's aggregate "
-           "and per setting tables", all(h in md for h in ("## Readings (explanatory", "Per reading: the two arms",
-                                                           "## v5.9's readings per arm (no role here)", "## Window classes",
-                                                           "## Arms side by side", *(f"## {a}: aggregate by window" for a in S.ARMS),
-                                                           *(f"## {a}: by setting, window and visit" for a in S.ARMS))))
+        joint = {r: [s for s in DEV if all(d[s] for d in dirs[r])] for r in "123"}
+        ok(f"joint seeds by loops (the seeds in the direction of every condition of a reading; no role): {joint}; each seed's "
+           "direction in the details as in the counts of the seed conditions", R["joint"]["seeds"] == joint and R["joint"]["of"] == 3
+           and R["joint"]["role"].startswith("none")
+           and [d for r in "123" for d in dirs[r]] == [{s: x["seeds"][str(s)]["ok"] for s in DEV} for r in "123"
+                                                       for x in R["details"][r]]
+           and all(sum(x["seeds"][str(s)]["ok"] for s in DEV) == c["value"] for r in "123"
+                   for x, c in zip(R["details"][r], [c for c in R["conditions"] if c["reading"] == r and c["scope"] == "seeds"])))
+        ok("... the paired seed statistic named per comparison: reading 1 width (A - B) / A and coverage A - B, reading 2 A - B, "
+           "reading 3 B - A", [x["paired_stat"] for r in "123" for x in R["details"][r]]
+           == ["(A - B) / A", "A - B"] * 2 + ["A - B"] * 2 + ["B - A"] * 4)
+        sd = R["details"]["3"][1]
+        ok("... reading 3's width: the per-seed signed change B - A (theta units) as mean, its value |B - A| / A",
+           abs(sd["paired"]["mean"] - T9.mean([sd["seeds"][str(s)]["B"] - sd["seeds"][str(s)]["A"] for s in DEV])) < 1e-12
+           and all(abs(sd["seeds"][str(s)]["value"] - abs(sd["seeds"][str(s)]["B"] - sd["seeds"][str(s)]["A"])
+                       / sd["seeds"][str(s)]["A"]) < 1e-12 for s in DEV))
+        bad = same_by_setting(X["reading2_by_setting"], Q, DEV, R["details"]["2"][0]["value"])
+        ok(f"reading 2 by setting by loops ({', '.join(X['reading2_by_setting']['settings'])}): coverage in l1k0 and l0k0, "
+           "reduction, contribution = reduction / settings (per seed: over the settings with a value), adding up to reading 2's "
+           "value", not bad and X["reading2_by_setting"]["shared"] == S.SHARED, "; ".join(bad[:3]))
+        sq = {sd: sum(q["ws"] == sd for q in allq) for sd in S.SIDES}
+        bad = same_sides(X["partial_side"], Q, DEV)
+        ok(f"partial-side split by loops ({sq}): every measure, seed value, count and the settings by arm x side x n x cell; "
+           "the sides partition partial-side", not bad and all(v > 20 for v in sq.values())
+           and sum(sq.values()) == sum(q["wc"] == "partial-side" for q in allq), "; ".join(bad[:3]))
+        bad, inside = [], 0
+        for a in S.ARMS:
+            st = X["floor_activity"][a]["streams"]
+            want_st = [(k, s, ph) for k in S.SET1 for s in DEV for ph in PH]
+            if [(z["setting"], z["seed"], z["phase"]) for z in st] != want_st:
+                bad.append(f"{a} streams")
+                continue
+            for z in st:
+                T = next(w["T"] for w in J[z["setting"], z["seed"], a]["streams"] if w["phase"] == z["phase"])
+                r = fratios(z["setting"], z["seed"], a, z["phase"], T)
+                share = float(np.mean(r <= 1.0 + 1e-9) if S.ARMS[a]["s2"] == "floor" else np.mean(r < 1.0 - 1e-9))
+                inside += z["lower"] - 1e-12 <= share <= z["upper"] + 1e-12
+                if not (z["lower"] - 1e-12 <= share <= z["upper"] + 1e-12 and z["median"] == float(np.quantile(r, 0.5))
+                        and z["T"] == T and z["half"] == bool(np.quantile(r, 0.5) <= 1.0 + 1e-9 if S.ARMS[a]["s2"] == "floor"
+                                                              else np.quantile(r, 0.5) < 1.0 - 1e-9)
+                        and z["guard_hits"] == PH.index(z["phase"]) + z["seed"] % 3):
+                    bad.append(f"{a} {z['setting']} {z['seed']} {z['phase']}: share {share} {z}")
+            for k, zz in [("all", X["floor_activity"][a]["all"])] + list(X["floor_activity"][a]["settings"].items()):
+                y = [z for z in st if k == "all" or z["setting"] == k]
+                med = [z["median"] for z in y]
+                if not (zz["streams"] == len(y) and zz["median"] == float(np.median(med)) and zz["min"] == min(med)
+                        and zz["max"] == max(med) and abs(zz["lower"] - T9.mean([z["lower"] for z in y])) < 1e-12
+                        and abs(zz["upper"] - T9.mean([z["upper"] for z in y])) < 1e-12
+                        and zz["half"] == sum(z["half"] for z in y) and zz["guard_hits"] == sum(z["guard_hits"] for z in y)):
+                    bad.append(f"{a} {k} summary")
+        ok(f"floor activity on made-up s_t^2 reports: every stream's true share at (under) the floor ({inside} streams) inside its "
+           "bracket, its median the records' q50, T, guard hits; per arm and setting: medians' median, min, max, mean bracket, "
+           "streams at it on half, guard hits", not bad and inside == 5 * 48, "; ".join(bad[:3]))
+        ok("tables: readings, per-seed details, reading 2 by setting, floor activity, partial-side split, v5.9's readings per "
+           "arm, window counts, arms side by side, every arm's aggregate and per setting tables",
+           all(h in md for h in ("## Readings (explanatory", "Per reading: the two arms", "The two-seed rule is per condition",
+                                 "## Reading 2 by setting (descriptive; no role)", "not separately identified",
+                                 "## Floor activity (descriptive; no role)", "## Partial-side split (descriptive; no role)",
+                                 "## v5.9's readings per arm (no role here)", "## Window classes",
+                                 "## Arms side by side", *(f"## {a}: aggregate by window" for a in S.ARMS),
+                                 *(f"## {a}: by setting, window and visit" for a in S.ARMS))))
+        ok("... every markdown table row has its header's number of '|' (reading 3's absolute values escaped: "
+           "\\|nofloor - floor\\|)", not md_rows(md) and md.count("\\|nofloor - floor\\|") == 8 + 4
+           and md_rows("| a | b |\n|---|---|\n| x |y| | z |") == ["| x |y| | z |"], str(md_rows(md)[:2]))
 
         # the checks stop the summary
         def tamper(keys, f, *words, fd=None):
@@ -490,6 +675,14 @@ def t_summary():
                         (lambda r: r["streams"][1]["v44"]["s2"].__setitem__("mode", "nofloor"), "s2_streams"),
                         (lambda r: r["config"].__setitem__("particles", 512), "particles 512")):
             ok(f"stops: a run that is not its arm or the specification's ({w})", tamper(one, edit, "P_s998_l1k0.json is not that run", w))
+        rep = lambda r: r["streams"][1]["v44"]["s2"]
+        for edit, w in ((lambda r: rep(r)["by_N"]["all"].pop("q50"), "phase random: the s_t^2 report is incomplete"),
+                        (lambda r: rep(r).pop("sigma_eps2_over_noise"), "phase random: the s_t^2 report is incomplete"),
+                        (lambda r: rep(r).__setitem__("guard_hits", True), "phase random: the s_t^2 report is incomplete"),
+                        (lambda r: rep(r)["by_N"]["all"].__setitem__("n", rep(r)["by_N"]["all"]["n"] - 1),
+                         "phase random: the s_t^2 report is over")):
+            ok(f"stops: an s_t^2 report incomplete or not over the stream's batches ({w.split(': ')[1]})",
+               tamper(one, edit, "P_s998_l1k0.json is not that run", w))
 
         def put(f):              # one borrow record of reset (t = 3) edited, and its interval record alike
             def g(r):
@@ -587,12 +780,58 @@ def comfortable() -> dict:
     return M
 
 
+def t_floor():
+    """The floor bracket of an s_t^2 report (summarize_v510.bracket) by hand and against made-up streams' true shares."""
+    q = lambda *v: dict(zip(("q05", "q25", "q50", "q75", "q95"), v))
+    rep = lambda mode, qs, T=170: dict(mode=mode, sigma_eps2_over_noise=1.0, guard_hits=0, by_N={"all": dict(n=T, mean=2.0, **qs)})
+    cases = [("floor", q(1.0, 1.0, 1.0, 1.05, 1.6), (85 / 170, 127 / 170), "q05-q50 at the floor"),
+             ("floor", q(1.2, 2.0, 3.0, 4.0, 5.0), (0.0, 9 / 170), "none at it"),
+             ("floor", q(1.0, 1.0, 1.0, 1.0, 1.0), (161 / 170, 1.0), "all at it"),
+             ("floor", q(1.0 + 5e-10, 1.0 + 2e-9, 2.0, 3.0, 4.0), (9 / 170, 43 / 170), "q05 within the tolerance, q25 not"),
+             ("nofloor", q(0.8, 0.99999, 1.0, 1.5, 2.0), (43 / 170, 85 / 170), "under it: q05, q25 (q50 = 1 is not under)"),
+             ("nofloor", q(1.0, 1.1, 1.2, 1.5, 2.0), (0.0, 9 / 170), "none under it")]
+    for mode, qs, want, what in cases:
+        z = S.bracket(rep(mode, qs))
+        ok(f"floor bracket by hand ({mode}, T = 170, {what}): [{z['lower']:.4f}, {z['upper']:.4f}]",
+           abs(z["lower"] - want[0]) < 1e-12 and abs(z["upper"] - want[1]) < 1e-12 and z["median"] == qs["q50"]
+           and z["half"] == (want[0] >= 0.5))
+    rng, bad = np.random.default_rng(510), []
+    for i in range(3000):
+        T = int(rng.integers(1, 400))
+        mode = ("floor", "nofloor")[i % 2]
+        at = rng.random(T) < rng.choice([0.0, 0.03, 0.25, 0.5, 0.74, 0.76, 0.96, 1.0, rng.random()])
+        r = np.where(at, 1.0 if mode == "floor" else rng.uniform(0.0, 0.999, T), 1.001 + rng.gamma(1.0, 1.0, T))
+        z = S.bracket(freport(r, mode))
+        share = float(np.mean(at))
+        if not (z["lower"] - 1e-12 <= share <= z["upper"] + 1e-12 and 0.0 <= z["lower"] <= z["upper"] <= 1.0):
+            bad.append(f"T {T} {mode} share {share} [{z['lower']}, {z['upper']}]")
+    ok("floor bracket on 3000 made-up streams (T 1-399, shares 0-1, both modes): the true share at (under) the floor always "
+       "inside [lower, upper]", not bad, "; ".join(bad[:3]))
+
+
 def t_readings():
     M0 = comfortable()
     r = S.readings(M0)
     ok("comfortable numbers (every block a reading does not read nan): readings 1-3 met; 8 + 4 + 8 conditions",
        r["passed"] == {"1": True, "2": True, "3": True} and len(r["conditions"]) == 20 and not r["failed"]
        and [sum(c["reading"] == x for c in r["conditions"]) for x in "123"] == [8, 4, 8])
+    ok("... joint seeds (no role): every seed in the direction of every condition of each reading",
+       r["joint"]["seeds"] == {x: list(S.SEEDS) for x in "123"} and r["joint"]["of"] == 3)
+    M = copy.deepcopy(M0)
+    for lam in "10":
+        b = M[f"l{lam}k0"]["partial"]["agg"]["all"]["1-3"][F_]
+        b["seeds"]["width"] = dict(zip(S.SEEDS, (1.0, 1.0, 2.0)))          # 1112 not narrower (K4 2.0)
+        b["seeds"]["cov"] = dict(zip(S.SEEDS, (0.99, 0.95, 0.95)))         # 1110 not lower (K4 0.99)
+    r1 = S.readings(M)
+    ok("the seed rule is per condition: width reduced in 1110 and 1111, coverage in 1111 and 1112 -> reading 1 met, joint seeds "
+       "1111 only (different seeds may qualify)", r1["passed"]["1"] and r1["joint"]["seeds"]["1"] == [1111]
+       and r1["joint"]["seeds"]["2"] == list(S.SEEDS))
+    b = M[S.NOFLOOR]["all"]["agg"]["all"]["1-3"][B_]
+    b["seeds"]["cov"] = dict(zip(S.SEEDS, (0.95, 0.97, 0.95)))
+    b["seeds"]["width"] = dict(zip(S.SEEDS, (1.0, 1.0, 1.2)))
+    r3 = S.readings(M)
+    ok("... reading 3: coverage within in 1110 and 1112, width in 1110 and 1111 -> met, joint 1110",
+       r3["passed"]["3"] and r3["joint"]["seeds"]["3"] == [1110])
 
     def met(edit, reading):
         M = copy.deepcopy(M0)
@@ -821,19 +1060,36 @@ def t_smoke():
             q = X[a][k][999]
             bad += [f"{a} {k} {i} {c}" for i, z in enumerate(Q[a][k, 999]) for c in S.CELLS if (q.lo[c][i], q.hi[c][i]) != z["iv"][c]]
             bad += [f"{a} {k} window classes" for _ in [0] if q.wc.tolist() != [z["wc"] for z in Q[a][k, 999]]]
+            bad += [f"{a} {k} sides" for _ in [0] if q.ws.tolist() != [z["ws"] for z in Q[a][k, 999]]]
+            bad += [f"{a} {k} s_t^2 reports" for _ in [0] if q.s2 != [dict(st["v44"]["s2"], phase=st["phase"]) for st in js["streams"]]]
     M = {a: S.measures(X[a]) for a in S.ARMS}
     bad += same_measures(M, Q, (999,))
     n = sum(len(z) for z in Q["l1k4"].values())
-    ok(f"smoke runs ({d}): pass every check (records, design, arms); their {n} queries per arm: intervals, window classes and every "
-       "measure (arm x window group x setting x visit x n x cell, aggregate) by loops", not bad,
+    ok(f"smoke runs ({d}): pass every check (records, design, arms); their {n} queries per arm: intervals, window classes, sides "
+       "and every measure (arm x window group x setting x visit x n x cell, aggregate) by loops", not bad,
        "; ".join(bad[:3]) + f" ({time.perf_counter() - t0:.0f} s)")
+    R = S.readings(M)
+    C2, PS, FA = S.by_setting(M), {a: S.side_measures(X[a]) for a in S.ARMS}, S.floor_activity(X)
+    bad = same_by_setting(C2, Q, (999,), R["details"]["2"][0]["value"]) + same_sides(PS, Q, (999,))
+    for a in S.ARMS:
+        for z in FA[a]["streams"]:
+            js = json.loads((Path(d) / f"{names[z['setting'], 999, a]}.json").read_text(encoding="utf-8"))
+            rep = next(st["v44"]["s2"] for st in js["streams"] if st["phase"] == z["phase"])
+            if z["median"] != rep["by_N"]["all"]["q50"] or z["T"] != rep["by_N"]["all"]["n"]:
+                bad.append(f"{a} {z['setting']} {z['phase']} floor")
+    md = S.tables(M, R, {a: S.readings59(M[a]["all"]) for a in S.ARMS}, S.design_counts(X[S.V59]), "smoke", 40, (999,), C2, PS, FA)
+    ok("... reading 2 by setting (" + ", ".join(f"{k} {f4(z['contribution'])}" for k, z in C2["settings"].items())
+       + f"), the partial-side split (flat n = 1 coverage l1k0: left-only {f4(PS['l1k0']['left-only']['1'][F_]['cov'])}, right-only "
+       f"{f4(PS['l1k0']['right-only']['1'][F_]['cov'])}) and the floor medians (l1k4 {f4(FA['l1k4']['all']['min'])}-"
+       f"{f4(FA['l1k4']['all']['max'])}, l0k4 {f4(FA['l0k4']['all']['median'])}) by loops and from the records; tables whole",
+       not bad and not md_rows(md), "; ".join(bad[:3] + md_rows(md)[:2]))
 
 
 def main(argv=None) -> int:
     """All checks, or the named ones."""
     t0 = time.perf_counter()
     names = list(sys.argv[1:] if argv is None else argv)
-    for fn in (t_classes, t_readings, t_summary, t_launcher, t_real, t_v59, t_smoke):
+    for fn in (t_classes, t_floor, t_readings, t_summary, t_launcher, t_real, t_v59, t_smoke):
         if not names or fn.__name__ in names:
             t1 = time.perf_counter()
             fn()

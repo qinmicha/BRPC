@@ -986,3 +986,14 @@ Early (n <= 3) central 90 % intervals, eight settings equally weighted:
 - (0.45, 0.02): coverage 0.920 but below 0.068 / above 0.013; n = 1 first visits 0.843.
 - n = 4..6: all rules 0.957-0.965, above-tail ~0.001: the over-coverage and one-sided misses persist after the first batches.
 Reading: intervals are useful (half flat's width, score -45 %) but not calibrated: too wide overall (from the shared filter) and one-sided (truth almost never above).
+
+## v5.10 (2026-12-21): explanatory audit of v5.9's over-coverage and one-sided misses - all three explanatory readings met
+Spec docs/notes/v510_spec.md (consultation 18), code 26c2b4b (reviews: independent, consultation 19; reporting fixes after), 120 runs, seeds 1110-1112,
+figs/recall/s10/v5.10/{tables.md, summary.json}.
+- Tempering (reading 1): removing cov-len:4 narrows partial-only early flat intervals by 76 % (lam 1) / 79 % (lam 0); coverage falls 0.969 -> 0.519 (lam 1), 1.000 -> 0.935 (lam 0).
+- Discrepancy (reading 2, at cov-len:0): lam 1 -> 0 lowers full-window n = 1 flat excess coverage 0.096 -> 0.039 and partial-mid n = 1 below - above +0.676 -> -0.030.
+- Floor (reading 3): negligible in the v5.9 configuration (coverage change < 0.001, width < 0.3 %).
+- Early (0.45, 0.25) coverage / below / above / score (flat's score): l1k4 0.952 / 0.044 / 0.005 / 0.72 (1.27); l1k0 0.615 / 0.292 / 0.093 / 3.14 (3.02);
+  l0k4 0.955 / 0.020 / 0.026 / 0.22 (0.34); l0k0 0.898 / 0.048 / 0.054 / 0.131 (0.116: borrowing no longer beats flat on score).
+Reading: the one-sided misses come from simulator discrepancy (partial-window projections of theta* shift upward); tempering is what keeps discrepant partial-window
+likelihoods from collapsing the intervals, at the price of over-coverage. With a correct simulator and no tempering, the recall intervals are calibrated (0.898, balanced tails).
