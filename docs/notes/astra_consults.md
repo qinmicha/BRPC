@@ -1499,3 +1499,41 @@ Consequently, even equally predictive history and flat priors permit borrowing. 
 No files changed or studies launched.
 
 **Action.** v5.11 entry corrected (blocked matches by score); v5.12 preparation specified in docs/notes/v512_spec.md; the loop pauses after it until the data arrive.
+
+
+## 23. review of the v5.12 preparation (2026-12-21)
+
+### Question
+
+````
+Code review, read-only (no file changes; you may run `OMP_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/claude-501/s/202570774666/scratchpad/mpl .venv/Scripts/python -m calib.recall.test_v512`
+(about 2 min); dev runs only with dev seeds; never seeds 1090-1092 or ids 500-529).
+
+HEAD on recall-v5.2 implements the preparation deliverables of docs/notes/v512_spec.md (your consultation 22): calib/recall/panels_v512.py (loader, checks, manifest,
+dev-panel generator), calib/recall/summarize_v512.py, calib/recall/test_v512.py, figs/recall/logs/s12_v512_run.sh, opt-in changes to dim_real.py, dim_screen.py,
+summarize_v57.py, summarize_v58.py (default paths proven bit-identical), workdoc section "v5.12 preparation". An independent review recomputed the decision from raw
+JSONs (agrees), found only small guard / loader issues (fixed), and ran a dev set at noise 0.03 with injected correction 0.025 (tau 0.0028-0.0036 like v5.7's real
+data): passes end to end; at noise 0.10 the dev "real" arms behave like synthetic controls and fail reading 1 R4. Dev sets: scratchpad/v512_smoke_zero, v512_smoke_inj,
+rev512/lown_runs. Decisions taken: physical-overlap check over all modes; 180 screened rows at 5/10 min (20 never read); t unique within (panel, level); CSV and manifest
+committed at freeze with -text attributes, frozen code tagged first.
+Is the prepared evaluation faithful to your consultation 22 design and ready to freeze (tag) pending data? Anything that would make the future verdict wrong or
+misleading? Ranked list with file:line, or say ready to freeze. At most 400 words.
+````
+
+### Answer
+
+**Faithful to consultation 22. I’d fix two validation gaps before tagging.** No change to the experimental design or thresholds is warranted.
+
+1. **Medium — Duplicate CSV headers silently accepted.** `calib/recall/panels_v512.py:122–125,154–158`. Pandas renames duplicate columns before the uniqueness check. I reproduced this with two `NetRevenue` columns, the first containing zeros. All checks passed and all three panels used the zeros, ignoring the genuine responses. Validate the raw CSV header before pandas parsing and add a regression test.
+
+2. **Medium — Inconsistent coverage can reverse the verdict.** `calib/recall/summarize_v58.py:268–279`, `summarize_v512.py:318–321`. In memory, I changed only original’s `cov[24]` from 1 to 0 in `R20_s1391_k950_V20.json`. The saved interval [19.530112, 20.486483] plainly covers 20. Validation accepted it, K7 coverage change became −0.1111, and the low-noise dev verdict flipped from pass to fail. Check coverage against saved quantiles and truth, allowing for six-decimal rounding.
+
+3. **Low — Freeze provenance.** `figs/recall/logs/s12_v512_run.sh:91,133–140`, `panels_v512.py:368–381`, `summarize_v512.py:209–223`. A clean later code revision can resume earlier JSONs. Verification ignores the recorded physical-file digest, and the summary accepts altered prior bounds and noise settings. Compare relevant code and emulator artifacts against the frozen tag, allowing the subsequent data commit. Validate `[1,30]` and both 0.10 noise settings explicitly.
+
+4. **Low — Development reporting.** `summarize_v512.py:125–129,559–566`. The low-noise development report declares confirmation on fresh panels and describes ten splits despite using one. Give development verdicts distinct wording and derive the split count.
+
+**Verified:** All 324 development JSONs re-summarized in BRPC with the reported verdicts. All 69,984 saved query intervals agreed with their coverage flags. The low-noise pass correctly denies broad protection. Its veto borrowed on 0/180 real early first visits, and 30 minutes accounted for 90.0% of reading 3’s improvement.
+
+The overlap, row allocation, time-index and tag-before-data decisions are sound. No files changed or study seeds or IDs run.
+
+**Action.** All four points fixed before tagging the frozen code.
