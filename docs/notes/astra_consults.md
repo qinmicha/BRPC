@@ -1159,3 +1159,40 @@ At 10, R4 has nearly balanced misses (.118/.122), suggesting insufficient disper
 No files changed or studies launched.
 
 **Action.** Adopted as v5.9 (docs/notes/v59_spec.md). PlantSim waits for the requested data.
+
+
+## 17. code review of v5.9 (2026-12-21)
+
+### Question
+
+````
+Code review, read-only (no file changes; you may run `OMP_NUM_THREADS=1 .venv/Scripts/python -m calib.recall.test_v59` and read the smoke; never seeds 1100-1102).
+
+HEAD on recall-v5.2 implements docs/notes/v59_spec.md, the v5.9 1-D calibration audit you froze in consultation 16 (docs/notes/astra_consults.md):
+figs/recall/logs/s09_v59_run.sh (48 jobs, --horizon 6), calib/recall/summarize_v59.py, calib/recall/test_v59.py. An independent review verified, by hooking the filters
+in real runs, that lo_local/hi_local and distance.lo/hi are Q05/Q95 of the right posteriors (flat-only prior; W = run's W over the retained entries), ~0.90 mass at 1024
+particles, matching to borrow records exact, horizon 6 leaving n <= 3 records identical, every measure recomputed by loops; it flagged that reading 2's small cells
+(54 primary queries per seed, correlated within segments) make +/-0.06 only ~1.5-2.5 SE, so a calibrated prior can fail reading 2 by chance (10 of 26 conditions failed on
+the one-seed smoke). Smoke: /private/tmp/claude-501/s/202570774666/scratchpad/v59_smoke.
+
+Find anything that would make the audit wrong or its verdict misleading relative to your design; and say whether reading 2's power problem should change the frozen
+design before the run (e.g. pooling cells), or be handled only in interpretation. Ranked list with file:line, or say ready to run. At most 400 words.
+````
+
+### Answer
+
+**Ready to run the frozen design.** No defect found that changes the three formal readings. Two issues worth addressing, ranked by importance.
+
+1. **Medium — The interpretation aids can misattribute failures.** `calib/recall/summarize_v59.py:526–536,592–603`. The “shared by flat” flag compares failed metric names, discarding direction. Opposite coverage errors could therefore count as shared. The “only where it fires” flag compares selected populations without checking flat on those same fired queries. In the smoke, fired queries span eight settings and nonfires only six. Use direction-matched failures and paired fired-only comparisons against flat before attributing an error to borrowing. The smoke actually supports additional borrowing-induced asymmetry on that comparison (signed tail difference .0680 versus flat’s .0123). These flags have no formal verdict role.
+
+2. **Low — Estimate validation is incomplete.** `calib/recall/summarize_v59.py:193–200,270–275` and `calib/recall/summarize_v56.py:242–243,362–363`. Flat and nonfiring original are checked through absolute errors. An estimate reflected across the truth would pass. Check their estimates directly against local. I verified all 9,804 corresponding eligible smoke comparisons agree exactly.
+
+**Reading 2 — retain it unchanged.** Pooling would weaken the specific protection against conditional miscalibration that motivated the audit. In the smoke, P first visits cover .7222 while P overall covers .8502. The distinction matters.
+
+For scale, under ideal independent outcomes with probabilities (.05, .90, .05), exact multinomial enumeration gives a **3.1%** chance of failing either reading-2 condition in one 162-query cell. With perfectly correlated triples and otherwise independent segments, that rises to **27.7%**. Actual dependence is more complicated. The smoke’s 10/26 failures cannot estimate this false-failure rate.
+
+A reading-2-only failure should withhold the calibration claim while leaving the cause unresolved. Report magnitudes, directions and seed consistency. Reserve stronger conclusions for independent replication with more seeds.
+
+**Verification:** Independently recomputed 3,024 summary values across 4,416 smoke queries without discrepancies. The test suite was blocked by Matplotlib’s writable-cache requirement and the approval request failed. No files changed or study seeds run.
+
+**Action.** Study launched from 95f6b82 with reading 2 unchanged. Both findings (interpretation flags, estimate checks; no verdict role) fixed in the summary.
