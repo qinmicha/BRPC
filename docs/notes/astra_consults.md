@@ -1537,3 +1537,106 @@ misleading? Ranked list with file:line, or say ready to freeze. At most 400 word
 The overlap, row allocation, time-index and tag-before-data decisions are sound. No files changed or study seeds or IDs run.
 
 **Action.** All four points fixed before tagging the frozen code.
+
+
+## 24. generated data while waiting for PlantSim (2026-12-21)
+
+### Question
+
+````
+Decision question, read-only (no file changes; reading files and small computations fine; no new study runs; never seeds 1090-1092 or split ids 500-529).
+
+State: v5.12 (joint correction x veto evaluation) is frozen (tag recall-v5.12-frozen) and waits for 3,600 fresh PlantSim rows; its code, thresholds and data request must
+not change. 1-D tuning is closed (docs/notes/recall_status_v511.md, consultations 20-22). In consultation 22 you said the loop should pause after v5.12's preparation.
+The owner now asks: what is worth doing before the new data arrive, and can DATA GENERATION make better use of the old data? They also asked for a derivation of how the
+retrieval threshold eps should depend on batch size (in progress separately: docs/notes/eps_batch_derivation.md, both error types, explaining why v5.6 found eps 0.2 better
+at 4 rows and too strict at 20).
+
+Candidate ideas to criticise (unverified; check them against the repo and data):
+1. Semi-synthetic streams: emulator + a discrepancy fitted to the real physical residuals (as a function of theta and x) + resampled real residual noise. Would allow
+   theta between the six levels, gradual drift, near-repeats that do not return exactly, any batch size; could test eps(n, b) and the veto away from the 30-min boundary.
+2. factory_aggregated.npz (2000 simulator rows, integer theta 1-30, used to train the emulator): hold out some theta values, refit the emulator without them, use the
+   held-out rows as streams with more levels.
+3. Regrouping old real rows (physical_data.csv mode 1) into new level orders and segment lengths; first check how much the existing replay already does this.
+
+Please answer:
+A. For each idea: what question it can answer honestly, what it cannot (generated data inherit our assumed discrepancy and noise; the old rows were already seen by
+   v5.3-v5.8), contamination risks (does idea 2 leak emulator training into the test? is the simulator noise-free / does it have replication?), and whether it duplicates
+   existing replay arms. Any better way to use the old data that we missed?
+B. Rank them, and give ONE frozen design for the most valuable round (seeds, generator, arms, readings with limits, what it may claim: exploratory / method-development
+   only, never a substitute for v5.12), including how it would test eps(n, b) and the veto if that is the best use.
+C. Which findings, if any, could legitimately change what we do after v5.12, and which must not.
+At most about 800 words; mark computed vs inferred.
+````
+
+### Answer
+
+**Decision (inferred) — keep the confirmation loop paused, but authorize one exploratory methods round.** The best use of the old data is to generate controlled retrieval comparisons while retaining measured responses. Finish the separate ε derivation first.
+
+##### A. Ranking and evidence
+
+###### 1. Idea 3, redesigned — controlled replay
+
+**Verified.** [dim_real.py](calib/recall/dim_real.py) already implements substantial regrouping:
+
+- Seeded, nonconsecutive level orders, four visits per level at 4 rows and two at 20.
+- History-only, revisit-only and whole-level row permutations.
+- Monotone controls, emulator responses and cross-fitted replay with different segment lengths.
+
+More random permutations offer little. A controlled change in the number of eligible historical windows offers considerably more.
+
+**Computed from the saved v5.6 JSONs**, early queries with history, ε=.20:
+
+| Retrieval diagnostic | 4 rows | 20 rows |
+|---|---:|---:|
+| Mean same-level candidates per revisit | 14 | 1 |
+| Same-level history admitted | 1550/1620 | 426/540 |
+| First visits admitting history | 5/450 | 0/450 |
+
+At 20 rows, all 114 missed same-level matches occur at 5 or 10 minutes. At 10 minutes only **1/90** survives.
+
+More importantly, at \(n=3,b=20\), retaining 90% of same-level matches requires ε≥.3196, which admits history on 30/150 first visits. Thus even an \(n,b\)-specific scalar cannot simultaneously achieve 10% misses and 5% false admissions on these observations.
+
+**Inference.** Batch size, candidate multiplicity and level-dependent fingerprint error are confounded. Separating them is worth doing.
+
+###### 2. Idea 1 — semi-synthetic generation
+
+Useful for controlled near-recurrence, drift, arbitrary batch sizes and failure mechanisms. It cannot establish real-world calibration or general protection.
+
+**Verified.** The existing emulator-response controls already generate independent .10 Gaussian noise. The [v5.12 development generator](calib/recall/panels_v512.py) additionally supports injected correction and configurable noise.
+
+A richer generator should fit standardized residuals, cross-fit by input combination, check interpolation by withholding entire θ levels, and resample centered out-of-fold residuals conditionally. Real residual SD ranges from .023 to .193 across levels. Treating that dispersion as independent measurement noise risks double-counting structured emulator error.
+
+**Better overlooked resource — computed.** Mode 0 contains 1,200 observations along three sinusoidal cycles spanning 3–20 minutes, with 201 distinct θ values after rounding. **All 1,200 input vectors match mode 1 at the same time index.** This permits measured, paired response contrasts and an interpolation audit. Mode 0 was already explored in v4.4–4.5, and its quarter boundaries are artificial.
+
+###### 3. Idea 2 — held-out simulator levels
+
+**Computed.** The NPZ contains 2,000 distinct \((x,\theta)\) combinations, 34–70 rows per integer level. Only 157 rows lie inside the physical input box, at most 11 per level. The existing 1,600-row training split contains every level.
+
+Using the frozen NN leaks training information. A genuine level holdout requires retraining the NN, transforms and error-scale estimation exclusively outside the held-out levels. Even then, a six-batch history at \(b=20\) requires 120 rows per level.
+
+The code describes deterministic responses. The NPZ provides no replicated combinations to establish that empirically. The one duplicated mode-1 combination has identical revenue.
+
+**Inference.** Useful for emulator interpolation and wider-domain stress testing, weak for physical retrieval evaluation.
+
+##### B. One frozen exploratory design
+
+**Proposed — matched-history retrieval audit.**
+
+- **Seeds:** 2300–2302, ten redraws each. Separate experimental workspace. No correction.
+- **Generator:** Deduplicate mode 1. For each level 5–25, draw six historical batches and three disjoint query batches, \(b=4,10,20\), nested across sizes. Compare one exact-level historical entrance against separately constructed single-entrance adjacent-level histories, both directions. Keep 30 as a separate diagnostic.
+- **Multiplicity control:** At \(b=4\), use identical twelve-batch histories with one versus all seven eligible entrances.
+- **Near-repeat diagnostic:** At 10 and 15 minutes, substitute paired mode-0 responses whose θ is .5–2 minutes lower. There are respectively 24 and 22 eligible rows, sufficient for one batch at every size. Score against actual batch-mean θ.
+- **Rules:** Flat and ε=.20, .45, and the separately derived fixed \(\varepsilon(n,b)\), each with/without the unchanged v5.8 veto, \(W=.25\). Freeze the numerical schedule before drawing. The derivation file is absent from this checkout.
+
+**Proposed readings.** At every \(n=1,2,3\) and batch size, test ≤10% missed exact matches and ≤5% adjacent-level admissions, before and after veto. Report feasible ε intervals without selecting new thresholds. Require early novel-level MAE ≤1.02×flat and retention of ≥⅔ of the positive .45 revisit gain. Report absolute harm, beneficial matches blocked, levelwise results and paired seed differences. Near-repeats are descriptive. No rescue variants.
+
+##### C. What could change afterward
+
+A persistent multiplicity effect could justify candidate-count-aware retrieval research. Overlapping distance distributions could justify abandoning scalar thresholds. Interior veto failures could motivate an independent near-recurrence study.
+
+None can change v5.12, rescue earlier verdicts, reopen 1-D tuning or establish independent replication. Even a perfect exploratory result only prioritizes a subsequent prospective experiment.
+
+No files changed or studies launched.
+
+**Action.** One exploratory round, the matched-history retrieval audit (v5.13), after the eps(n, b) derivation has fixed its numerical schedule. v5.12 unchanged.
