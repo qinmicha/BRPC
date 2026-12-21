@@ -935,3 +935,15 @@ intercept estimable from the 24 simulator rows in the box (+0.022, SE 0.021) can
 on theta at low and high levels, so a constant correction would trade a gain at 15-30 min for a loss at 5-10 min. No run on the evaluation seeds. The
 code is on the branch, off by default. Next: new PlantSim output (at least 3600 rows) to test one frozen theta-dependent correction; until then the
 calibration limitation (coverage 0.78-0.87 at theta* < 30) is reported as it is.
+
+## v5.5 (2026-12-20): cross-fitted theta-dependent emulator correction (PlantSim) - dropped by its readings
+Spec docs/notes/v55_spec.md (consultation 7), code 9e15121 (reviews: independent, consultation 9), 900 runs, seeds 1050-1052 x 10 splits,
+figs/recall/s05/v5.5/{tables.md, summary.json}. a from 20 labelled rows per upper level: +0.011 to +0.019 (y units) per held-out version, all > 0.
+Primary (leave one level out), rule wflat:0.25: verdict **drop; defer the data request** (K2 and K6 fail).
+- K1 B3 coverage 0.821 -> 0.901 (pass); K3 B3 early MAE 0.517 -> 0.373 min (-28 %, pass); K4 synthetic controls unharmed (pass); K5 revisit gain kept (pass);
+  K7 no level harmed (15-30 min early MAE -0.13 to -0.28 min in B3 and B5).
+- K2 B3 |mean PIT - 0.5| 0.307 -> 0.192, needed <= 0.154 (fail): bias at 25 / 30 min only partly removed (-0.70 -> -0.42, -1.04 -> -0.77 min).
+- K6 B7 (plant1) first-visit ratio 1.070 -> 1.092, change 0.0225 > 0.02 (fail by 0.0025); sgate:8 would have passed (0.010).
+Predicted and realised bias changes agree (e.g. 20 min +0.293 / +0.294). Secondary assembly reads the same.
+Reading: the correction transfers to held-out levels and fixes most of the 15-20 min bias, but not enough at 25-30 min, and the plant1 first-visit loss
+(the eps issue, v5.6) grows slightly.
