@@ -965,3 +965,13 @@ programme on the existing PlantSim rows.
 - Per-level cancellation (mean over 5-25 min of |level PIT - 0.5|) 0.300 -> 0.151; 20 min now over-corrected (PIT 0.83 -> 0.38).
 - K6: B7's ratio change is 78 % the shrinking flat denominator (flat first MAE 0.581 -> 0.389); B5's is mostly a real rise of the first-visit excess of wflat:0.25 over
   flat (+0.010 -> +0.022 min): with the bias removed, wrong borrowing at first visits costs relatively more. That is the retrieval problem v5.8 addresses.
+
+## v5.8 (2026-12-21): predictive-evidence veto on borrowing - KEPT for PlantSim (all four readings); 1-D adoption no
+Spec docs/notes/v58_spec.md (consultation 12, amendments 1-2), code 116b921 (reviews: independent, consultation 14), 204 runs, seeds 1080-1082,
+figs/recall/s08/v5.8/{tables.md, summary.json}. Veto = original (eps 0.45, W 0.25) iff fired and mix:log:0's lambda > 1/3 (posterior history mass > 1/2), else flat.
+- Readings 1-4 pass: first ratios R4 1.000, R20 1.000, P4 0.999, P20 1.000; revisit gain R4 0.099 (limit 0.071), R20 0.032 (0.028); reading 3 R4/P4 mean 0.999 against
+  (0.45, 0.25)'s 1.026, lower in 3 of 3 seeds; coverage R4 0.931, R20 0.833 (limits 0.911, 0.814).
+- Separation: R4 early queries with history, veto borrows at 0 / 201 first visits and 1617 / 1620 revisits; sgate:8's lambda ~0.52 at both, pmix:1's ~1 at both.
+- Caveat: 97 % of reading 3's improvement comes from theta* = 30 (91 % from its first batch); with 30 min excluded the margin is +0.0015 (diagnostic).
+- 1-D: readings 1-2 pass in all settings, but the eight-setting mean early ratio 0.5835 is not below (0.45, 0.25)'s 0.5788: veto for PlantSim only.
+Screening evidence (reused PlantSim rows, 3 seeds).
