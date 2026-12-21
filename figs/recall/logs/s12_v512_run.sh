@@ -15,7 +15,9 @@
 #   settings  of v5.3: --s2 floor --particles 1024 --M_query 1024 --mc_scale auto --horizon 6 --sources flat --calib
 # Jobs: 6 arms x 3 panels x 10 splits x 6 versions = 1080 (derived from the lists below; "--count" prints the derivation
 # and the count without running anything or needing the data).
-# The study also needs a clean tree under calib (no changed or new file: git status --porcelain -- calib).
+# The study also needs a clean tree under calib (no changed or new file: git status --porcelain -- calib) and the frozen code:
+# verify --study runs panels_v512.frozen_check (the manifest's tag recall-v5.12-frozen and commit; code and emulator artifacts
+# equal to the tag's; a later data commit is allowed).  The START line records the tag and its commit.
 #   BRPC_V512_WORKERS   parallel runs, default 4
 #   BRPC_V512_ARMS      default "R4 R20 P4 P20 E4 E20"
 #   BRPC_V512_VERSIONS  default "V0 V15 V20 V25 V30 Vall"
@@ -37,6 +39,7 @@ export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_TH
 SELF=figs/recall/logs/s12_v512_run.sh
 STUDY=figs/recall/s12/v5.12
 DELIVERED=data/plantsim_v512/panels.csv
+FROZEN_TAG=recall-v5.12-frozen      # = calib.recall.panels_v512.FROZEN_TAG (the tag of the frozen code)
 ARMS=${BRPC_V512_ARMS:-R4 R20 P4 P20 E4 E20}
 VERSIONS=${BRPC_V512_VERSIONS:-V0 V15 V20 V25 V30 Vall}
 SEEDS=${BRPC_V512_SEEDS:-1090 1091 1092}
@@ -139,7 +142,7 @@ else
 fi
 if ! err=$(.venv/Scripts/python -c "import sys; from calib.recall.summarize_v512 import precheck; from calib.recall.panels_v512 import main; precheck(); sys.exit(main(['verify', sys.argv[1], sys.argv[2]]))" "$PANELS" "$KIND" 2>&1 >/dev/null); then
   echo "$err" >&2
-  echo "s12_v512_run.sh: the precheck failed (the panels $PANELS do not verify against their manifest as ${KIND#--} panels, or the code lacks the v5.12 rows, the v57 form or v5.8's configuration). Nothing started." >&2
+  echo "s12_v512_run.sh: the precheck failed (the panels $PANELS do not verify against their manifest as ${KIND#--} panels, the study's code or emulator artifacts differ from the frozen tag $FROZEN_TAG, or the code lacks the v5.12 rows, the v57 form or v5.8's configuration). Nothing started." >&2
   exit 1
 fi
 case "$WORKERS" in ''|*[!0-9]*) WORKERS=x ;; esac
@@ -148,6 +151,7 @@ WORKERS=$((10#$WORKERS))
 mkdir -p "$O"
 dev=""
 [ $nset -ne 0 ] && dev=" DEVELOPMENT seeds $SEEDS ids $IDS out $O"
+[ $nset -eq 0 ] && dev=" frozen $FROZEN_TAG $(git rev-parse "$FROZEN_TAG^{commit}" 2>/dev/null)"
 sha=$(shasum -a 256 "$PANELS" | cut -c1-64)
 echo "START $(date) commit $(git rev-parse HEAD 2>/dev/null) dirty $(git status --porcelain -- calib 2>/dev/null | grep -c .) panels $PANELS sha256 $sha runs $(jobs | grep -c .) arms $ARMS versions $VERSIONS seeds $SEEDS workers $WORKERS$dev" >> "$LOG"
 echo "s12_v512_run.sh: $(jobs | grep -c .) jobs (arms $ARMS; seeds $SEEDS; versions $VERSIONS)"

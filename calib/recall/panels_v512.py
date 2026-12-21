@@ -9,7 +9,9 @@ generator of development panels from the repository's emulator.  Run from the re
 
 The delivered file.  DELIVERED = data/plantsim_v512/panels.csv, its manifest beside it (manifest_path: the .csv suffix replaced by
 .manifest.json).  Columns (any order; more columns are allowed, recorded and ignored): COLUMNS = panel_id, t, mode, W, R, M1, M2,
-Q, NetRevenue, CustomerLbd_sec, CustomerLbd_min; panel_id read as text.  Checks (check_frame; every problem is listed):
+Q, NetRevenue, CustomerLbd_sec, CustomerLbd_min; panel_id read as text.  The raw header is checked first with the csv module
+(header_problems; pandas would rename a duplicate): exact names, none twice, none empty.  Checks (check_frame; every problem is
+listed):
   schema     the columns there (once each), no empty value, t / mode / W / R / M1 / M2 / Q whole numbers, NetRevenue,
              CustomerLbd_sec and CustomerLbd_min finite numbers, mode 1, CustomerLbd_min one of 5, 10, ..., 30 and
              CustomerLbd_sec = 60 CustomerLbd_min (to 1e-6), (panel_id, CustomerLbd_min, t) unique (t may run over the
@@ -26,8 +28,13 @@ or restarts at each level), have the ids 0..1199 (level index l = 0..5 for 5..30
 row ids of dim_real.v512_rows.
 Manifest (freeze; written once, never overwritten): kind "delivered", the file's name, bytes and sha256, rows, columns (extra
 ones named), per panel its id, seed, rows and the sha256 of its rows (panel_digest), the facts of the checks, physical_data.csv's
-sha256, the commit and the time.  verify: the manifest is there and of this file (name, bytes, sha256), the checks pass again,
-the panels, seeds and digests are the manifest's; kind delivered: the file is DELIVERED, its seeds STUDY_SEEDS, no panel id
+sha256, the commit and the time, and frozen_code: the tag FROZEN_TAG = recall-v5.12-frozen and its commit.  freeze needs the
+tag, and the working tree's FROZEN_PATHS (calib, the emulator files nn_std.bundle.joblib and factory_aggregated.npz,
+physical_data.csv, the two tuned files, the launcher) equal to the tag's (frozen_code: no changed, deleted or new file).
+verify: the manifest is there and of this file (name, bytes, sha256), physical_data.csv is the file its isolation checks used
+(sha256), the checks pass again, the panels, seeds and digests are the manifest's; verify --study (the launcher) and the study's
+summary also run frozen_check (the recorded tag still names the recorded commit, FROZEN_PATHS still those of the tag; a later
+commit touching none of them, such as the data commit, is allowed); kind delivered: the file is DELIVERED, its seeds STUDY_SEEDS, no panel id
 starting with DEV; kind development: every panel id DEV<seed> with that seed, no study seed, the file not in DELIVERED's folder.
 load(path) = verify, cached by the file's path and sha256.  guard(P, seed, K): the seed is a panel of the file; with the
 delivered file only the study's split ids of the seed (K = 500 + 10 (seed - 1090) + j, j = 0..9: STUDY_IDS 500-529); with a
@@ -49,6 +56,7 @@ physical_data.csv).  The manifest (kind development) records the generator (seed
 from __future__ import annotations
 
 import argparse
+import csv as _csv
 import datetime
 import hashlib
 import io
@@ -79,6 +87,9 @@ STUDY_K0, SPLITS = 500, 10                               # K = 500 + 10 (seed - 
 STUDY_IDS = tuple(range(STUDY_K0, STUDY_K0 + SPLITS * len(STUDY_SEEDS)))
 DELIVERED = "data/plantsim_v512/panels.csv"
 PHYSICAL = "physical_data.csv"
+FROZEN_TAG = "recall-v5.12-frozen"                       # the tag of the frozen code (freeze procedure, workdoc v5.12)
+FROZEN_PATHS = ("calib", "nn_std.bundle.joblib", "factory_aggregated.npz", PHYSICAL, "figs/recall/s06/tuned_v56_wflat0.25.json",
+                "figs/recall/s02/v4o/tuned_v4o.json", "figs/recall/logs/s12_v512_run.sh")     # code and emulator artifacts
 DEV_PREFIX = "DEV"
 GEN_TAG = 512                                            # default_rng([512, seed]) of a development panel
 NOISE = 0.10                                             # dim_real.SIGMA_PLANT
@@ -119,10 +130,36 @@ def sha256_file(path) -> str:
     return h.hexdigest()
 
 
+def header_problems(path) -> list:
+    """What is wrong with the raw header of a CSV (read with the csv module, before pandas, which renames duplicates): a name
+    twice, an empty name, a required name (exact spelling) missing."""
+    with open(resolve(path), newline="", encoding="utf-8-sig") as f:
+        names = next(_csv.reader(f), [])
+    bad = []
+    dup = sorted({c for c in names if names.count(c) > 1})
+    if dup:
+        bad.append(f"header: columns more than once: {', '.join(dup)}")
+    if "" in names:
+        bad.append("header: an empty column name")
+    miss = [c for c in COLUMNS if c not in names]
+    if miss:
+        bad.append(f"header: columns missing (exact names): {', '.join(miss)}")
+    return bad
+
+
 def read_csv(path):
-    """The CSV as it is (panel_id as text, every other column as pandas reads it)."""
+    """The CSV as it is (panel_id as text, every other column as pandas reads it), after its raw header passes
+    (header_problems) and pandas kept every name as written."""
     import pandas as pd
-    return pd.read_csv(resolve(path), dtype={"panel_id": str}, keep_default_na=True)
+    bad = header_problems(path)
+    if bad:
+        _fail(f"{rel(path)}: " + "; ".join(bad))
+    with open(resolve(path), newline="", encoding="utf-8-sig") as f:
+        names = next(_csv.reader(f), [])
+    d = pd.read_csv(resolve(path), dtype={"panel_id": str}, keep_default_na=True)
+    if list(d.columns) != names:
+        _fail(f"{rel(path)}: the columns read ({', '.join(map(str, d.columns))}) are not the header's")
+    return d
 
 
 def physical_rows() -> Dict[float, set]:
@@ -274,7 +311,7 @@ def dev_seed(panel_id: str):
     return int(x) if str(panel_id).startswith(DEV_PREFIX) and x.isdigit() and str(int(x)) == x else None
 
 
-def build_manifest(csv, kind: str, seeds: Sequence[int] = None, generator: dict = None) -> dict:
+def build_manifest(csv, kind: str, seeds: Sequence[int] = None, generator: dict = None, frozen_code: dict = None) -> dict:
     """The manifest of a panel file (module text), after its checks pass; refuses otherwise.  Seeds: delivered, STUDY_SEEDS
     in the order of the panel ids; development, each panel's from its id DEV<seed> (seeds, if given, must be those)."""
     if kind not in KINDS:
@@ -302,6 +339,8 @@ def build_manifest(csv, kind: str, seeds: Sequence[int] = None, generator: dict 
              frozen=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
     if generator is not None:
         m["generator"] = generator
+    if frozen_code is not None:
+        m["frozen_code"] = frozen_code
     _kind_rules(m, csv)
     return m
 
@@ -347,7 +386,44 @@ def freeze(csv: str = None) -> Path:
         _fail(f"{DELIVERED} is not here")
     if manifest_path(resolve(csv)).exists():
         _fail(f"{rel(manifest_path(resolve(csv)))} exists: a manifest is frozen, never overwritten")
-    return write_manifest(csv, build_manifest(csv, "delivered", STUDY_SEEDS))
+    fc = frozen_code()
+    return write_manifest(csv, build_manifest(csv, "delivered", STUDY_SEEDS, frozen_code=fc))
+
+
+def _git(root, *args) -> tuple:
+    try:
+        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    except OSError as e:
+        return 1, str(e)
+    return r.returncode, r.stdout.strip()
+
+
+def frozen_code(root=None, tag: str = None, commit: str = None) -> dict:
+    """{tag, commit} of the frozen code, after checking (module text): the tag exists (and is the commit given, if one is), and
+    the working tree's code and emulator artifacts (FROZEN_PATHS: changed, deleted or new files) are those of the tag; later
+    commits that touch nothing of FROZEN_PATHS (the data commit) are allowed.  root: the repository (default ROOT)."""
+    root, tag = ROOT if root is None else Path(root), FROZEN_TAG if tag is None else tag
+    rc, c = _git(root, "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}")
+    if rc or not c:
+        _fail(f"the frozen tag {tag} does not exist (freeze procedure: commit the code, git tag {tag}, then freeze)")
+    if commit is not None and c != commit:
+        _fail(f"the tag {tag} is {c}, not the commit {commit} the panels were frozen with")
+    rc1, changed = _git(root, "diff", "--name-only", c, "--", *FROZEN_PATHS)
+    rc2, new = _git(root, "ls-files", "--others", "--exclude-standard", "--", *FROZEN_PATHS)
+    if rc1 or rc2:
+        _fail(f"git could not compare the tree with the tag {tag}")
+    files = [x for x in (changed + "\n" + new).splitlines() if x.strip()]
+    if files:
+        _fail(f"code or emulator artifacts differ from the frozen tag {tag}: {' '.join(files[:8])}" + " ..." * (len(files) > 8))
+    return dict(tag=tag, commit=c)
+
+
+def frozen_check(m: dict, root=None) -> dict:
+    """The study's provenance: the delivered manifest records the frozen tag and commit, and frozen_code holds for them."""
+    fc = m.get("frozen_code")
+    if m.get("kind") != "delivered" or not isinstance(fc, dict) or not fc.get("tag") or not fc.get("commit"):
+        _fail("the manifest records no frozen code (tag and commit): not a manifest of the freeze procedure")
+    return frozen_code(root, fc["tag"], fc["commit"])
 
 
 def verify(csv, kind: str = None) -> dict:
@@ -369,6 +445,10 @@ def verify(csv, kind: str = None) -> dict:
     wrong = [f"{k} {got[k]} (manifest {m.get(k)})" for k in got if got[k] != m.get(k)]
     if wrong:
         _fail(f"{rel(p)} is not the file of its manifest: " + "; ".join(wrong))
+    ph = sha256_file(ROOT / PHYSICAL)
+    if (m.get("physical") or {}).get("sha256") != ph:
+        _fail(f"{PHYSICAL} (sha256 {ph}) is not the file the manifest's isolation checks used "
+              f"({(m.get('physical') or {}).get('sha256')})")
     d = read_csv(p)
     bad, _ = check_frame(d)
     if bad:
@@ -503,7 +583,8 @@ def main(argv=None) -> int:
     v = sub.add_parser("verify", help="a panel file against its manifest, and its checks again")
     v.add_argument("csv", nargs="?", default=DELIVERED)
     g = v.add_mutually_exclusive_group()
-    g.add_argument("--study", action="store_true", help=f"the delivered file {DELIVERED} (kind delivered)")
+    g.add_argument("--study", action="store_true", help=f"the delivered file {DELIVERED} (kind delivered) and the "
+                   f"frozen code (frozen_check: tag {FROZEN_TAG})")
     g.add_argument("--development", action="store_true", help="kind development")
     n = sub.add_parser("generate", help="development panels from the emulator")
     n.add_argument("out")
@@ -527,6 +608,9 @@ def main(argv=None) -> int:
         if a.study and resolve(a.csv) != resolve(DELIVERED):
             _fail(f"--study verifies {DELIVERED}, not {rel(a.csv)}")
         m = verify(a.csv, "delivered" if a.study else "development" if a.development else None)
+        if a.study:
+            fc = frozen_check(m)
+            print(f"frozen code: tag {fc['tag']}, commit {fc['commit']}")
         print(f"{rel(a.csv)}: {m['kind']} panels, sha256 {m['sha256']}, " + ", ".join(
             f"{x['panel_id']} -> seed {x['seed']}" for x in m["panels"]) + ": verified")
         return 0

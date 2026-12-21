@@ -8,12 +8,15 @@ and 1290-1292, split ids 950-951), generated here from the emulator into a tempo
 
   t_defaults    existing configurations (v5.7's correction runs, v5.8's configuration, a default PlantSim run): streams, JSON
                 and printed text of the code at BEFORE, bit for bit (run times apart);
-  t_loader      the checks of a panel file: a generated file passes; each kind of problem (schema, design, R balance, a
+  t_loader      the checks of a panel file: the raw header (duplicate, misspelled, empty names; a BOM passes); a generated file passes; each kind of problem (schema, design, R balance, a
                 combination repeated across panels, a combination of physical_data.csv) is found; row order does not matter;
   t_manifest    freeze / verify / load: no manifest, a changed file, the wrong kind, a manifest never overwritten, the kind
                 rules (delivered: its path, the study seeds, no DEV ids; development: no study seed, not in the delivered
                 folder), guard (delivered: the study's split ids of each seed only; development: never a study id), the
                 generator's refusals;
+  t_frozen      frozen_code / frozen_check in a temporary repository: the tag's commit; a later data commit allowed; a
+                changed, new or deleted file of the code or emulator artifacts, code committed after the tag, a missing tag or
+                another commit refused;
   t_rows        v512_rows = the specification (summarize_v512.geometry); the ten calibration blocks partition each upper level;
                 calibration and screened rows disjoint; the streams' rows = stream_rows; P20 has 9 batches per level; the
                 versions and the arms of the same rows are paired (same rows, same label);
@@ -214,6 +217,27 @@ def t_loader():
     w = z.sample(frac=1.0, random_state=5)
     fw = PV.panel_frames(w)
     ok("... and the file's row order does not matter there either", all(fz[q].equals(fw[q]) for q in fz))
+    lines = p.read_text(encoding="utf-8").splitlines(True)
+    hd = TD / "hdr"
+    hd.mkdir()
+    for nm, head, rows, words in (
+            ("two NetRevenue columns (the first zeros)", "NetRevenue," + lines[0], ["0," + x for x in lines[1:]],
+             "header: columns more than once: NetRevenue"),
+            ("a misspelled name", lines[0].replace("NetRevenue", "Netrevenue"), lines[1:],
+             "header: columns missing (exact names): NetRevenue"),
+            ("a name with a space", lines[0].replace("NetRevenue", " NetRevenue"), lines[1:],
+             "header: columns missing (exact names): NetRevenue"),
+            ("an empty name", lines[0].rstrip("\n") + ",\n", [x.rstrip("\n") + ",1\n" for x in lines[1:]],
+             "header: an empty column name")):
+        f = hd / f"{len(list(hd.iterdir()))}.csv"
+        f.write_text(head + "".join(rows), encoding="utf-8")
+        ok(f"raw header: {nm}: refused before pandas (read_csv, check, build_manifest)",
+           refused(lambda: PV.read_csv(f), words) and refused(lambda: PV.main(["check", str(f)]), words)
+           and refused(lambda: PV.build_manifest(f, "development"), words))
+    f = hd / "bom.csv"
+    f.write_text("\ufeff" + "".join(lines), encoding="utf-8")
+    ok("raw header: a UTF-8 byte order mark is not part of the first name (the file passes)",
+       not PV.header_problems(f) and not problems(PV.read_csv(f)))
 
 
 # ------------------------------------------------------------------------------------------------ manifest
@@ -288,9 +312,12 @@ def t_manifest():
     if not PV.resolve(PV.DELIVERED).exists():
         ok("freeze without the delivered file: refused", refused(PV.freeze, "is not here"))
     # the delivered kind, with DELIVERED pointed at a temporary folder
-    old = PV.DELIVERED
+    old, real_fc, old_tag = PV.DELIVERED, PV.frozen_code, PV.FROZEN_TAG
+    fake = dict(tag="recall-v5.12-test-no-such-tag", commit="0" * 40)
     try:
         PV.DELIVERED = str(TD / "deliv" / "plantsim_v512" / "panels.csv")
+        PV.FROZEN_TAG = fake["tag"]
+        PV.frozen_code = lambda *a, **k: dict(fake)            # stand-in: the frozen code holds (t_frozen tests the real one)
         dv = Path(PV.DELIVERED)
         dv.parent.mkdir(parents=True)
         d = frame_of(p)
@@ -299,11 +326,27 @@ def t_manifest():
            and not PV.manifest_path(dv).exists())
         d["panel_id"] = d["panel_id"].map({"DEV1190": "7", "DEV1191": "12", "DEV1192": "9"})
         d.to_csv(dv, index=False)
+        PV.frozen_code = real_fc
+        ok("delivered: freeze without the frozen tag: refused, no manifest",
+           refused(PV.freeze, f"the frozen tag {fake['tag']} does not exist") and not PV.manifest_path(dv).exists())
+        PV.frozen_code = lambda *a, **k: dict(fake)
         PV.freeze()                       # the default: DELIVERED (here the temporary one)
+        PV.frozen_code = real_fc
         mv = PV.verify(dv, "delivered")
-        ok("delivered: frozen once; panels in numeric order 7, 9, 12 -> seeds 1090, 1091, 1092",
-           [(x["panel_id"], x["seed"]) for x in mv["panels"]] == [("7", 1090), ("9", 1091), ("12", 1092)]
-           and refused(PV.freeze, "exists: a manifest is frozen"))
+        ok("delivered: frozen once; panels in numeric order 7, 9, 12 -> seeds 1090, 1091, 1092; the manifest records the frozen "
+           "code (tag and commit)", [(x["panel_id"], x["seed"]) for x in mv["panels"]] == [("7", 1090), ("9", 1091), ("12", 1092)]
+           and refused(PV.freeze, "exists: a manifest is frozen") and mv["frozen_code"] == fake)
+        ok("delivered: the study's summary and verify --study refuse without the frozen code (the recorded tag is missing)",
+           refused(lambda: S.main(["--dir", str(TD / "no_runs")]), f"the frozen tag {fake['tag']} does not exist")
+           and refused(lambda: PV.main(["verify", str(dv), "--study"]), f"the frozen tag {fake['tag']} does not exist")
+           and refused(lambda: PV.frozen_check({k: v for k, v in mv.items() if k != "frozen_code"}), "records no frozen code"))
+        keep_m = PV.manifest_path(dv).read_text()
+        y = json.loads(keep_m)
+        y["physical"]["sha256"] = "f" * 64
+        PV.manifest_path(dv).write_text(json.dumps(y))
+        ok("verify checks the recorded physical_data.csv digest", refused(lambda: PV.verify(dv), "physical_data.csv (sha256",
+                                                                          "is not the file the manifest's isolation checks used"))
+        PV.manifest_path(dv).write_text(keep_m)
         P = PV.load(dv)
         okk = [K for s in PV.STUDY_SEEDS for K in range(490, 540) if not refused(lambda s=s, K=K: PV.guard(P, s, K))]
         ok("delivered: guard gives each seed its ten study split ids only (500-509, 510-519, 520-529)",
@@ -315,7 +358,60 @@ def t_manifest():
            all(refused(lambda K=K: PV.guard(Pd, 1190, K), "may not use the study") for K in PV.STUDY_IDS)
            and not refused(lambda: PV.guard(Pd, 1190, 950)) and not refused(lambda: PV.guard(Pd, 1190, 530)))
     finally:
-        PV.DELIVERED = old
+        PV.DELIVERED, PV.frozen_code, PV.FROZEN_TAG = old, real_fc, old_tag
+
+
+def flip_cov(r: dict) -> None:
+    """Original's coverage flag 1 -> 0 at the first query whose truth is well inside its saved interval."""
+    c = r["borrow"]["calib"]
+    x = c["res"]["floor|none"]["original"]
+    i = next(i for i, t in enumerate(c["theta"]) if x["cov"][i] == 1 and x["q025"][i] + 1e-3 < t < x["q975"][i] - 1e-3)
+    x["cov"][i] = 0
+
+
+def t_frozen():
+    """panels_v512.frozen_code / frozen_check in a temporary repository holding stand-ins of FROZEN_PATHS."""
+    with tempfile.TemporaryDirectory() as td:
+        g = Path(td)
+
+        def git(*a):
+            return subprocess.run(["git", "-C", str(g), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        for f in PV.FROZEN_PATHS:
+            q = g / f / "recall" / "x.py" if f == "calib" else g / f
+            q.parent.mkdir(parents=True, exist_ok=True)
+            q.write_text(f"{f}\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "code")
+        git("tag", "tagx")
+        head = git("rev-parse", "HEAD")
+        ok("frozen code: the tag's commit when the tree's code and artifacts are the tag's",
+           PV.frozen_code(g, "tagx") == dict(tag="tagx", commit=head))
+        (g / "data/plantsim_v512").mkdir(parents=True)
+        (g / "data/plantsim_v512/panels.csv").write_text("x\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "data")
+        ok("... a later commit of the data only is allowed", PV.frozen_code(g, "tagx", head)["commit"] == head)
+        for f, how in (("calib/recall/x.py", "changed"), ("nn_std.bundle.joblib", "changed"), ("calib/recall/y.py", "new"),
+                       ("physical_data.csv", "deleted")):
+            q = g / f
+            q.unlink() if how == "deleted" else q.write_text("other\n")
+            ok(f"... a {how} {f}: refused, naming it", refused(lambda: PV.frozen_code(g, "tagx"), "differ from the frozen tag", f))
+            if how == "new":
+                q.unlink()
+            else:
+                git("checkout", "--", f)
+        (g / "calib/recall/x.py").write_text("committed later\n")
+        git("commit", "-q", "-am", "code after the tag")
+        ok("... code committed after the tag (a clean tree): refused", refused(lambda: PV.frozen_code(g, "tagx"), "calib/recall/x.py"))
+        git("reset", "-q", "--hard", "HEAD~1")
+        ok("... the tag missing, or not the recorded commit: refused",
+           refused(lambda: PV.frozen_code(g, "tagy"), "the frozen tag tagy does not exist")
+           and refused(lambda: PV.frozen_code(g, "tagx", "0" * 40), "not the commit"))
+        ok("frozen_check: the manifest's tag and commit; refused for a manifest without them",
+           PV.frozen_check(dict(kind="delivered", frozen_code=dict(tag="tagx", commit=head)), g)["commit"] == head
+           and refused(lambda: PV.frozen_check(dict(kind="delivered"), g), "records no frozen code"))
 
 
 # ------------------------------------------------------------------------------------------------ rows, pairing, assembly
@@ -780,7 +876,13 @@ def t_summary():
            f"({'pass' if DC['passed'] else 'fail: ' + ', '.join(DC['failed'])})",
            DC["passed"] == conj and J["K"]["met"] == all(x["met"] for x in J["K"]["K"].values())
            and J["readings"]["met"] == all(c["met"] for c in J["readings"]["conditions"]) and DC["broad"] == (conj and J["interior3"]["met"])
-           and J["development"].startswith("DEVELOPMENT SET") and J["runs"] == 36)
+           and J["development"].startswith("DEVELOPMENT SET") and J["runs"] == 36
+           and DC["verdict"] == (S.PASS_DEV if DC["passed"] else S.FAIL_DEV) and DC["broad"] is False)
+        md = (d / "tables.md").read_text()
+        ok(f"{nm}: development wording (no confirmation, no claim) and its own resolution (1 panel, 1 split)",
+           md.startswith("# v5.12 development check") and "confirmed on the three" not in md and "the ten splits" not in md
+           and "1 independent panel (exact sign-flip p >= 1); the 1 split per panel" in md
+           and "36 runs = 6 arms x 1 (panel, split) pairs (1 panels x 1 splits) x 6 versions" in md)
         st = J["estimates"]
         ok(f"{nm}: a per version in the tables (real and synthetic responses); V0 a = 0",
            set(st) == {"real", "emu"} and st["real"]["stats"]["V0"]["mean"] == 0.0)
@@ -810,7 +912,10 @@ def t_summary():
                         (lambda r: r["real_info"]["v512"]["rows"].reverse(), "row ids of the batches"),
                         (lambda r: r["real_info"]["v512"]["panels"].update(sha256="0" * 64), "panel sha256"),
                         (lambda r: r["real_info"]["v512"].update(cal_block=3), "cal_block"),
-                        (lambda r: r.update(M=1024), "M ")):
+                        (lambda r: r.update(M=1024), "M "),
+                        (flip_cov, "coverage flags not those of the saved 95% interval"),
+                        (lambda r: r["real_info"].update(prior_min=[1.0, 35.0]), "prior "),
+                        (lambda r: r["real_info"].update(sigma_floor=0.05), "noise ")):
         rec = json.loads(keep)
         edit(rec)
         run.write_text(json.dumps(rec))
@@ -851,7 +956,8 @@ def main(argv=None) -> int:
     t0 = time.perf_counter()
     names = list(sys.argv[1:] if argv is None else argv)
     try:
-        for fn in (t_loader, t_manifest, t_rows, t_isolation, t_correction, t_cli, t_verdict, t_launcher, t_summary, t_defaults):
+        for fn in (t_loader, t_manifest, t_frozen, t_rows, t_isolation, t_correction, t_cli, t_verdict, t_launcher, t_summary,
+                   t_defaults):
             if not names or fn.__name__ in names:
                 t1 = time.perf_counter()
                 fn()

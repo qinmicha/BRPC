@@ -7,7 +7,8 @@ docs/notes/v55_spec.md and readings 1-4 of docs/notes/v58_spec.md, unchanged).  
         [--particles 64]                                                         (a development set, marked as such)
 
 The study reads only the delivered panels data/plantsim_v512/panels.csv, verified against their frozen manifest
-(calib/recall/panels_v512.py); a development set never the study's seeds 1090-1092 or split ids 500-529, only development
+(calib/recall/panels_v512.py), and only with the frozen code (panels_v512.frozen_check: the manifest's tag recall-v5.12-frozen
+and commit, code and emulator artifacts equal to the tag's); a development set never the study's seeds 1090-1092 or split ids 500-529, only development
 panels, and its --dir and --out never the study folder figs/recall/s12/v5.12 or data/plantsim_v512 or inside them (real paths
 without case, and by identity: inside).  Input: the JSONs of figs/recall/logs/s12_v512_run.sh, <arm>_s<seed>_k<K, three digits>_<version>.json:
   arms      R4 R20 (plant1-replay, 4 / 20 rows, real responses), P4 P20 (plant1, the monotone stream, 4 / 20 rows, real),
@@ -25,10 +26,14 @@ assembled versions) and retrieval needs no more runs.
 Validation (stops, naming the run, at the first problem):
   settings     the run of its name: stream, rows per batch, response, row split v512, split id, seed, label, rules, the
                calibration record (original, flat, sgate:8), lambda_0, particles, horizon, variant, sources, the settings block
-               of the W = 0.25 tuned file, real_info with emu_corr and v512 and without v55 or the intercept;
+               of the W = 0.25 tuned file, real_info with emu_corr and v512 and without v55 or the intercept, the prior box
+               [1, 30] min (prior_min) and both noise settings 0.10 (sigma of the mean curve, sigma_floor of s_t^2);
   contents     summarize_v58.contents_plant with this stream's design (labels from the replay order, the v5.12 chunks);
   identities   summarize_v58.identities, calib_identity and errors_plant (firing, history masses, lam, mixture estimates,
                errors = |estimate - theta*|, saved means on the minutes line);
+  coverage     every coverage flag (original, flat, sgate:8 at the queries; the entrance laws; the no-history queries,
+               truth = the first segment's level) against its saved 95% interval and the truth, checked where the truth is
+               more than 1e-6 (the six-decimal rounding of the quantiles) inside or outside the interval;
   layout       real_info v512: the panel (file sha256, kind, panel id, seed) of the panels read here, the block K mod 10,
                the chunks, per level the calibration ids and the screening ids in screening order, the row ids of the batches,
                recomputed from the specification (geometry, stream_rows: default_rng([56, s, l]) of the level's 200 ids, block
@@ -55,7 +60,8 @@ Decision (all must pass; limits and tolerance TOL = 1e-9 of the specifications, 
   K2 precision v5.7's flag (summarize_v57.BORDER): where |K2's value - limit| <= 7.5e-7 the six-decimal PITs do not decide
                K2: "K2 borderline: recompute at full precision", with the verdict K2 the other way (primary and secondary).
   Pass: the correction with the veto is confirmed on the three panels (limited replication: unanimous improvement gives at
-  best an exact sign-flip p = 0.25; the ten splits add precision within a panel only).
+  best an exact sign-flip p = 0.25; the ten splits add precision within a panel only).  A development set has its own
+  wording (PASS_DEV, FAIL_DEV, CLAIM_DEV: code validation, no confirmation, no claim) and states its own panels and splits.
 Boundary (prior box [1, 30] kept): every level counts in the operational MAE (K3-K7, readings 1-3); calibration (K1, K2, K4,
 reading 4) on theta* < 30, i.e. 5-25 min, with levelwise reporting; a broad first-visit protection claim needs, besides the pass,
 reading 3 without 30 min (summarize_v58.reading3_levels: every first MAE over theta* < 30; margin >= 0.01 and the veto's lower in
@@ -125,6 +131,13 @@ V = Z.V
 PASS = ("pass: the correction (v5.7's estimator) with the veto is confirmed on the three fresh panels (limited replication: "
         "unanimous improvement gives at best an exact sign-flip p = 0.25)")
 FAIL = "fail: the joint candidate (correction with the veto) is not confirmed"
+PASS_DEV = ("development check: every decision condition holds on these development panels (code validation only: no "
+            "confirmation, no expectation for the study)")
+FAIL_DEV = ("development check: a decision condition fails on these development panels (code validation only: no "
+            "expectation for the study)")
+CLAIM_DEV = "development panels: no claim is read from them (reading 3 without 30 min: {})"
+PRIOR, NOISE = [1.0, 30.0], (0.10, 0.10)          # prior box [1, 30] min; sigma of the mean curve and the floor of s_t^2
+COV_TOL = 1e-6                                    # saved quantiles have six decimals: a coverage flag is ambiguous within it
 BROAD = "broad first-visit protection may be claimed (reading 3 also holds without 30 min)"
 NARROW = "no broad first-visit protection claim (reading 3 without 30 min does not hold, or the decision fails)"
 NAN = float("nan")
@@ -214,13 +227,38 @@ def check(rec: dict, arm: str, seed: int, K: int, version: str, M: int = M_RUN) 
                mc_scale=(rec.get("mc_scale") or {}).get("mode"), sources=rec.get("sources"), dsim=bo.get("dsim"),
                variants=[[v.get(k) for k in ("name", "s2", "cov", "kappa")] for v in rec.get("variants", [])],
                settings=rec.get("settings"), extra=sorted(k for k in ("emu_intercept", "emu_corr", "v55", "v512") if k in i),
-               emu_corr=((i.get("emu_corr") or {}).get("version"), (i.get("emu_corr") or {}).get("form")))
+               emu_corr=((i.get("emu_corr") or {}).get("version"), (i.get("emu_corr") or {}).get("form")),
+               prior=i.get("prior_min"), noise=(i.get("sigma"), i.get("sigma_floor")))
     want = dict(stream=dict(problem=p, batch=b), seed=seed, split="v512", K=K, response=resp, synthetic=resp == "emu",
                 label=p + "[SEMI-SYNTHETIC]" * (p != "plant1") + "[B20]" * (b == 20), version=("v4.4 dim screen", "v5.2 borrow"),
                 rules=list(RULES), calib=sorted(CALIB), lam0=BR.LAM0, horizon=S6.HORIZON, M=(M, M), n_eval=("sobol", 64),
                 kappa=4.0, mc_scale="auto", sources=["flat"], dsim=S6.BASE["eps"], variants=[[V, "floor", "none", 4.0]],
-                settings=S6.settings_of(CFG), extra=["emu_corr", "v512"], emu_corr=(version, FORM))
+                settings=S6.settings_of(CFG), extra=["emu_corr", "v512"], emu_corr=(version, FORM), prior=PRIOR, noise=NOISE)
     return [f"{k} {got[k]} (expected {want[k]})" for k in want if got[k] != want[k]]
+
+
+def coverage(rec: dict) -> list:
+    """What is wrong with the coverage flags of the saved posteriors: each against its saved 95% interval and the truth (the
+    queries' theta for every calibration rule; the entrance laws' theta; the no-history queries: the first segment's level).
+    The quantiles are saved with six decimals, so a flag is only checked where the truth is more than COV_TOL = 1e-6 inside
+    or outside the interval."""
+    c, lab = rec["borrow"]["calib"], rec["real_info"]["labels"]
+    nh = c["no_hist"][V]
+    sets = [(f"{r} (queries)", x, c["theta"]) for r, x in c["res"][V].items()]
+    sets += [("entrance laws", c["entrance"][V], c["laws"]["theta"]),
+             ("no-history queries", nh, [float(LEVELS[int(lab[0])])] * len(nh["cov"]))]
+    bad = []
+    for name, x, th in sets:
+        lo, hi, cv, t = (np.asarray(v, float) for v in (x["q025"], x["q975"], x["cov"], th))
+        if not len(lo) == len(hi) == len(cv) == len(t):
+            bad.append(f"{name}: coverage flags, intervals and truths of different lengths")
+            continue
+        inside = (t > lo + COV_TOL) & (t < hi - COV_TOL)
+        outside = (t < lo - COV_TOL) | (t > hi + COV_TOL)
+        n = int(((inside & (cv != 1)) | (outside & (cv != 0)) | ~np.isin(cv, (0.0, 1.0))).sum())
+        if n:
+            bad.append(f"{name}: {n} coverage flags not those of the saved 95% interval and the truth")
+    return bad
 
 
 def layout(rec: dict, arm: str, seed: int, K: int, geo: dict, P: SimpleNamespace) -> list:
@@ -317,7 +355,7 @@ def load(d: str, P: SimpleNamespace, seeds: Sequence[int] = SEEDS, ids=None, M: 
                         _fail(f"{n}.json is not readable JSON: {e}")
                     bad = check(rec, a, s, k, v, M) or S58.contents_plant(rec, a, s, w)
                     if not bad:
-                        bad = (S58.identities(*S58._plant_arrays(rec)) or S58.calib_identity(rec) or S58.errors_plant(rec)
+                        bad = (S58.identities(*S58._plant_arrays(rec)) or S58.calib_identity(rec) or coverage(rec) or S58.errors_plant(rec)
                                or layout(rec, a, s, k, geo, P) or correction(rec, a, s, k, v, geo, P))
                     if bad:
                         _fail(f"{n}.json is not that run: " + "; ".join(bad))
@@ -421,14 +459,18 @@ def interior3(XP: Dict[str, Dict[tuple, SimpleNamespace]]) -> dict:
     return dict(conditions=c, met=all(x["met"] for x in c), levels=L3)
 
 
-def decide(KR: dict, VR: dict, I3: dict) -> dict:
-    """Pass iff K1-K7 and readings 1-4 all hold; the broad first-visit claim needs the pass and reading 3 without 30 min."""
+def decide(KR: dict, VR: dict, I3: dict, dev: bool = False) -> dict:
+    """Pass iff K1-K7 and readings 1-4 all hold; the broad first-visit claim needs the pass and reading 3 without 30 min.
+    dev: a development set (its own wording: no confirmation, no claim)."""
     ok = KR["met"] and VR["met"]
+    if dev:
+        return dict(verdict=PASS_DEV if ok else FAIL_DEV, passed=ok, failed=KR["failed"] + VR["failed"], broad=False,
+                    broad_statement=CLAIM_DEV.format("holds" if I3["met"] else "does not hold"), development=True)
     return dict(verdict=PASS if ok else FAIL, passed=ok, failed=KR["failed"] + VR["failed"], broad=ok and I3["met"],
                 broad_statement=BROAD if ok and I3["met"] else NARROW)
 
 
-def k2_precision(KR: dict, VR: dict, I3: dict) -> dict:
+def k2_precision(KR: dict, VR: dict, I3: dict, dev: bool = False) -> dict:
     """v5.7's K2 flag (summarize_v57.k2_precision's rule): the recorded PITs have six decimals, so where |value - limit| <=
     BORDER = 7.5e-7 (with TOL) the recorded numbers do not decide K2 ("K2 borderline: recompute at full precision"); with the
     verdict K2 the other way beside (the verdict itself unchanged)."""
@@ -438,7 +480,7 @@ def k2_precision(KR: dict, VR: dict, I3: dict) -> dict:
     K = {k: dict(x, met=x["met"] != (k == "K2")) for k, x in KR["K"].items()}
     other = dict(KR, K=K, met=all(x["met"] for x in K.values()), failed=[k for k, x in K.items() if not x["met"]])
     return dict(value=c["value"], limit=c["limit"], margin=margin, border=S57.BORDER, borderline=near,
-                flag=S57.FLAG_K2 if near else None, verdict_if_flipped=decide(other, VR, I3)["verdict"])
+                flag=S57.FLAG_K2 if near else None, verdict_if_flipped=decide(other, VR, I3, dev)["verdict"])
 
 
 # ------------------------------------------------------------------------------------------------------------ beside
@@ -508,8 +550,8 @@ def levelwise(W: dict) -> dict:
     return out
 
 
-def summarize(X: dict) -> dict:
-    """Every number of the runs X (module text)."""
+def summarize(X: dict, dev: bool = False) -> dict:
+    """Every number of the runs X (module text); dev: a development set."""
     W = assembled(X)
     P, P2 = kmeasures(W["primary"], W["baseline"]), kmeasures(W["secondary"], W["baseline"])
     KR, K2 = kreadings(P), kreadings(P2)
@@ -517,9 +559,9 @@ def summarize(X: dict) -> dict:
     MB = {k: S58.measures(W["baseline"][k], True) for k in ARMS}
     VR, VB = vreadings(MP), vreadings(MB)
     I3, I3B = interior3(W["primary"]), interior3(W["baseline"])
-    DC = decide(KR, VR, I3)
-    DC["k2_precision"] = k2_precision(KR, VR, I3)
-    DC["k2_precision_secondary"] = k2_precision(K2, VR, I3)
+    DC = decide(KR, VR, I3, dev)
+    DC["k2_precision"] = k2_precision(KR, VR, I3, dev)
+    DC["k2_precision_secondary"] = k2_precision(K2, VR, I3, dev)
     DC["flags"] = [f"{S57.FLAG_K2} ({w} assembly)" for w, x in (("primary", DC["k2_precision"]),
                                                                   ("secondary", DC["k2_precision_secondary"])) if x["borderline"]]
     E = S57.est_table({"B3": X["R20"], "B4": X["E20"]})
@@ -547,17 +589,21 @@ def cond_rows(cs: list) -> list:
 
 def tables(S: dict, dev: str, nruns: int, seeds: Sequence[int], P: SimpleNamespace) -> str:
     DC, KR = S["decision"], S["K"]
-    md = ["# v5.12: joint PlantSim evaluation of correction x veto on the fresh panels", ""]
+    npan = len(seeds)
+    nspl = nruns // (len(ARMS) * len(VERSIONS) * npan)
+    md = ["# v5.12 development check: the joint evaluation's code on development panels (not the study)" if dev else
+          "# v5.12: joint PlantSim evaluation of correction x veto on the fresh panels", ""]
     if dev:
         md += [f"**{dev}**", ""]
-    md += [f"{nruns} runs = {len(ARMS)} arms x {nruns // (len(ARMS) * len(VERSIONS))} (panel, split) pairs ({len(seeds)} panels) x "
+    md += [f"{nruns} runs = {len(ARMS)} arms x {nruns // (len(ARMS) * len(VERSIONS))} (panel, split) pairs ({npan} panels x "
+           f"{nspl} splits) x "
            f"{len(VERSIONS)} versions; panels {P.rel} ({P.kind}, "
            f"sha256 {P.key}; " + ", ".join(f"{P.ids[s]} = seed {s}" for s in seeds) + "). Specification docs/notes/v512_spec.md "
            "(K1-K7 of docs/notes/v55_spec.md, readings 1-4 of docs/notes/v58_spec.md, unchanged); definitions "
            "calib/recall/summarize_v512.py. Corrected = V15-V30 at their held-out level and Vall at 5 and 10 min; baseline = V0. "
            "fixed = (0.45, 0.25); veto = fixed where original fires and lam of mix:log:0 > 1/3 (recomputed under each correction), "
-           "else flat. Resolution: three independent panels (exact sign-flip p >= 0.25); the ten splits add precision within a "
-           "panel only.", "",
+           f"else flat. Resolution: {npan} independent panel{'s' * (npan != 1)} (exact sign-flip p >= {2.0 ** (1 - npan):g}); the "
+           f"{nspl} split{'s' * (nspl != 1)} per panel add precision within a panel only.", "",
            "## Decision", "",
            f"- **{DC['verdict']}**" + (f" (failing: {', '.join(DC['failed'])})" if DC["failed"] else "") + ".",
            f"- K1-K7 (veto, corrected against uncorrected): " + ", ".join(f"{k} {yn[x['met']]}" for k, x in KR["K"].items()) + ".",
@@ -674,7 +720,7 @@ def main(argv=None) -> int:
     if study:
         if PV.resolve(a.panels) != PV.resolve(PV.DELIVERED) or a.particles != M_RUN:
             _fail(f"the study reads the delivered panels {PV.DELIVERED} with {M_RUN} particles (a development set: --seeds, --ids)")
-        PV.verify(PV.DELIVERED, "delivered")
+        PV.frozen_check(PV.verify(PV.DELIVERED, "delivered"))
         seeds = SEEDS
     else:
         seeds = tuple(a.seeds)
@@ -690,7 +736,7 @@ def main(argv=None) -> int:
     dev = "" if study else (f"DEVELOPMENT SET (seeds {' '.join(map(str, seeds))}, split ids {' '.join(map(str, a.ids))}, "
                             f"{a.particles} particles, development panels): not the study's runs.")
     X = load(a.dir, P, seeds, a.ids, a.particles)
-    S = summarize(X)
+    S = summarize(X, not study)
     nr = len(runs(seeds, a.ids))
     md, out = tables(S, dev, nr, seeds, P), Path(a.out or a.dir)
     D.write_json_atomic(str(out / "summary.json"), dict(version=VERSION, development=dev or None, seeds=list(seeds), runs=nr,

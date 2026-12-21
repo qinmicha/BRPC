@@ -8456,29 +8456,35 @@ included) and printed text equal for all four. `test_v512 t_defaults` repeats th
 and synthetic correction runs, v5.8 R4 and P20, a default plant1 run, five streams of seed 998 bit for bit).
 
 **Panels (deliverable 1, `panels_v512.py`).** Delivered file `data/plantsim_v512/panels.csv`, manifest beside it
-(`panels.manifest.json`). Checks: schema (columns, empties, numbers, whole t / mode / W / R / M1 / M2 / Q, finite responses,
-mode 1, levels 5-30, sec = 60 min, (panel_id, CustomerLbd_min, t) unique so t may run over the panel or restart at each level,
-row_id unique if there), design (3 panels, 200 rows per level per panel, the physical box, R balanced per panel and level: 51
-values, four three times, 47 four times), isolation ((W, R, M1, M2, Q) distinct within a level over all panels and none equal to
-a physical_data.csv row at the same level, of ANY mode: stricter than the request's mode-1 wording). In the delivered file the
+(`panels.manifest.json`). Checks: the raw header first (csv module, before pandas, which renames duplicates: exact names, none
+twice, none empty), schema (columns, empties, numbers, whole t / mode / W / R / M1 / M2 / Q, finite responses, mode 1, levels
+5-30, sec = 60 min, (panel_id, CustomerLbd_min, t) unique so t may run over the panel or restart at each level, row_id unique if
+there), design (3 panels, 200 rows per level per panel, the physical box, R balanced per panel and level: 51 values, four three
+times, 47 four times), isolation ((W, R, M1, M2, Q) distinct within a level over all panels and none equal to a
+physical_data.csv row at the same level, of ANY mode: stricter than the request's mode-1 wording). In the delivered file the
 panel ids in numeric (else text) order are the panels of seeds 1090, 1091, 1092; a development panel's seed is that of its id
 DEV<seed>. Rows sorted by level then t are row ids 0..1199 (the same order under either t numbering). `freeze` (once, on
 delivery) writes the manifest (sha256, bytes, per-panel digests and seeds, the facts of the checks, physical_data.csv's sha256,
-commit, time), never overwrites; `verify` re-checks everything; `guard`: the delivered file gives only the study streams (seed s
-with K = 500 + 10 (s - 1090) + j), development files never a study seed or id. `generate` writes development panels with the
-same schema and design from the emulator (`default_rng([512, s])`, panel ids DEV<s>, y_s = y_sim + A h57(theta) + 0.10 e, A =
-`--inject`, `--noise`), with a development manifest; refused for study seeds and inside `data/plantsim_v512/`.
+commit, time, and `frozen_code`: the tag `recall-v5.12-frozen` and its commit), never overwrites, and needs the tag with calib,
+the emulator files, physical_data.csv, the two tuned files and the launcher equal to the tag's (`frozen_code`: no changed,
+deleted or new file); `verify` re-checks everything, physical_data.csv's sha256 included; `verify --study` and the study's
+summary also run `frozen_check` (the recorded tag still the recorded commit, those files still the tag's; a later commit
+touching none of them, the data commit, is allowed); `guard`: the delivered file gives only the study streams (seed s with K =
+500 + 10 (s - 1090) + j), development files never a study seed or id. `generate` writes development panels with the same schema
+and design from the emulator (`default_rng([512, s])`, panel ids DEV<s>, y_s = y_sim + A h57(theta) + 0.10 e, A = `--inject`,
+`--noise`), with a development manifest; refused for study seeds and inside `data/plantsim_v512/`.
 
     .venv/Scripts/python -m calib.recall.panels_v512 freeze                           # on delivery, once
     .venv/Scripts/python -m calib.recall.panels_v512 verify --study
     .venv/Scripts/python -m calib.recall.panels_v512 generate <dir>/panels.csv --seeds 1190 1191 1192 [--inject 0.05] [--noise 0.03]
 
 **Freeze procedure (on delivery, before any run).** (1) Add `.gitattributes` with `data/plantsim_v512/* -text` (no line-ending
-conversion, so the sha256 stays the delivered bytes). (2) Commit the code as it stands and tag it (the frozen code; the launcher
-refuses the study from a tree with changed or new files under calib). (3) Put the file at `data/plantsim_v512/panels.csv`, run
-`panels_v512 freeze`, then `verify --study`. (4) Commit the CSV and its manifest together; if the data may not be pushed, commit
-the manifest only and write the CSV's sha256 into this workdoc. (5) If freeze fails (any check), return the delivery to its
-provider with the failing checks: no code change, no threshold change, no run.
+conversion, so the sha256 stays the delivered bytes). (2) Commit the code as it stands and tag it `git tag recall-v5.12-frozen`
+(the frozen code; freeze, `verify --study`, the launcher and the study's summary refuse without the tag or when the code or
+emulator artifacts differ from it; the launcher also refuses a tree with changed or new files under calib). (3) Put the file at
+`data/plantsim_v512/panels.csv`, run `panels_v512 freeze`, then `verify --study`. (4) Commit the CSV and its manifest together;
+if the data may not be pushed, commit the manifest only and write the CSV's sha256 into this workdoc. (5) If freeze fails (any
+check), return the delivery to its provider with the failing checks: no code change, no threshold change, no run.
 
 **Streams (deliverable 2).** `--row_split v512 --panels CSV --split_id K`: v5.5's cross-fitting geometry on the panel of the
 seed with no discard (200 ids per level): `default_rng([56, s, l])` permutation, calibration block j = K mod 10 (20 rows) at
@@ -8495,11 +8501,11 @@ Vall); fixed retrieval, the veto, flat and W 0.02 are rules within each run (v5.
 figs/recall/s06/tuned_v56_wflat0.25.json --borrow flat original wflat:0.02 mix:log:0 sgate:8 pmix:1`), so the 2 x 2 of
 correction and retrieval adds no runs: the specification's count, by construction (`s12_v512_run.sh --count` prints the
 derivation). The study is refused unless `data/plantsim_v512/panels.csv` and its manifest exist and `panels_v512 verify --study`
-and `summarize_v512.precheck` pass, and only from committed code (no changed or new file under calib). BRPC_V512_WORKERS
-(default 4), _ARMS, _VERSIONS; development only, all four together: BRPC_V512_SEEDS, _IDS, _OUT, _PANELS (never study seeds
-1090-1092, ids 500-529; the output never in the study folder or the delivered folder; the panels never in the delivered folder,
-verified as development panels). A development summary refuses --dir / --out in either folder (real paths without case, and by
-identity).
+and `summarize_v512.precheck` pass, and only from committed code (no changed or new file under calib) equal to the frozen tag's;
+the START line records the tag and its commit. BRPC_V512_WORKERS (default 4), _ARMS, _VERSIONS; development only, all four
+together: BRPC_V512_SEEDS, _IDS, _OUT, _PANELS (never study seeds 1090-1092, ids 500-529; the output never in the study folder
+or the delivered folder; the panels never in the delivered folder, verified as development panels). A development summary
+refuses --dir / --out in either folder (real paths without case, and by identity).
 
     bash tools/mac/job.sh start v512 -- bash figs/recall/logs/s12_v512_run.sh
     .venv/Scripts/python -m calib.recall.summarize_v512                    # --dir figs/recall/s12/v5.12 --out <dir>
@@ -8508,17 +8514,21 @@ identity).
     .venv/Scripts/python -m calib.recall.summarize_v512 --dir <dir> --seeds 1190 1191 1192 --ids 950 --panels <dev panels.csv>
 
 **Summary (`summarize_v512.py`).** Validation per run (stops at the first problem): settings (v5.8's, with split v512, K,
-version, form v57, particles), contents and identities (summarize_v58's, with the v5.12 design), layout (panel sha256 / kind /
-id / seed, block, chunks, calibration and screening ids per level, batch row ids recomputed from the specification; no
-calibration row screened), the correction recomputed from the panel's residuals (`summarize_v57.estimate`), v5.5's version
-checks, a equal between arms of the same responses. The veto is composed per record (evidence under each correction) and
-assembled with the errors (corrected = V15-V30 held out, Vall at 5 and 10 min; baseline V0). Decision = K1-K7 of the veto,
-corrected against uncorrected (`summarize_v55.kread`; B3 = R20, B4 = E20, B5 = R4, B6 = E4, B7 = P4), and v5.8's readings 1-4 on
-the corrected assembly (reading 1 over R4 R20 P4 P20, P20 the cross-fitted monotone stream); all must pass. Broad first-visit
-claim: also reading 3 without 30 min. K2's precision flag as v5.7 (`summarize_v57.BORDER` 7.5e-7: within it the six-decimal PITs
-do not decide K2; reported with the verdict K2 the other way). Beside: correction x veto interaction per arm and visit (paired),
+version, form v57, particles, the prior box [1, 30] and both noise settings 0.10), contents and identities (summarize_v58's,
+with the v5.12 design), coverage (every saved coverage flag: the queries of original, flat and sgate:8, the entrance laws and
+the no-history queries, against its saved 95% interval and the truth, where the truth is more than 1e-6 from both bounds: the
+quantiles have six decimals; on the 324 development records no flag was within 1e-6), layout (panel sha256 / kind / id / seed,
+block, chunks, calibration and screening ids per level, batch row ids recomputed from the specification; no calibration row
+screened), the correction recomputed from the panel's residuals (`summarize_v57.estimate`), v5.5's version checks, a equal
+between arms of the same responses. The veto is composed per record (evidence under each correction) and assembled with the
+errors (corrected = V15-V30 held out, Vall at 5 and 10 min; baseline V0). Decision = K1-K7 of the veto, corrected against
+uncorrected (`summarize_v55.kread`; B3 = R20, B4 = E20, B5 = R4, B6 = E4, B7 = P4), and v5.8's readings 1-4 on the corrected
+assembly (reading 1 over R4 R20 P4 P20, P20 the cross-fitted monotone stream); all must pass. Broad first-visit claim: also
+reading 3 without 30 min. K2's precision flag as v5.7 (`summarize_v57.BORDER` 7.5e-7: within it the six-decimal PITs do not
+decide K2; reported with the verdict K2 the other way). Beside: correction x veto interaction per arm and visit (paired),
 absolute first-visit excess with ratio and its paired change, levelwise calibration 5-25 min (coverage, PIT, tails, width, sd;
-cancellation |PIT - 0.5|), b / tau / a per version, v5.8's tables for both assemblies, the secondary assembly's K1-K7.
+cancellation |PIT - 0.5|), b / tau / a per version, v5.8's tables for both assemblies, the secondary assembly's K1-K7. A
+development set's report says "development check" (no confirmation, no claim) and states its own panels and splits.
 
 **Development smokes (deliverable 4; dev panels only).** Verdicts on development panels test the code, not the method: they
 carry no expectation for the study. Set 1 (noise 0.10, the model's sigma): panels seeds 1190-1192, A = 0 and A = 0.05, K = 950,
@@ -8534,15 +8544,18 @@ workers): tau 0.0028-0.0036 per version (v5.7's real data 0.0025-0.0035), a +0.0
 sets (3 panels each) the independent recomputation of `test_v512` (`hand`: from the JSONs alone) gives every K1-K7 and reading
 condition's value, limit and met of the summary, and the same decision.
 
-**Checks.** `python -m calib.recall.test_v512` (about 2 min): loader checks (each schema / design / balance / repeat / physical
+**Checks.** `python -m calib.recall.test_v512` (about 2 min, 190 checks): loader checks (raw header: duplicate NetRevenue with
+the first zeros, misspelled, spaced and empty names refused, a BOM passes; each schema / design / balance / repeat / physical
 overlap problem found; row order irrelevant; t over the panel or per level), manifest (missing, changed file, changed manifest,
 kind rules, never overwritten, delivered freeze with a temporary DELIVERED, guard's ids, development seeds from the ids in
-non-ascending and different-digit orders), rows (= specification, blocks partition each upper level, disjoint, pairing of arms
-and versions, P20 9 batches per level, job count), isolation (another panel's change leaves a panel's stream, residuals and
-correction unchanged), correction (= v5.7's estimator by loops; injected detected, synthetic and zero not), CLI refusals,
-launcher (stand-in python: study refused without the delivered file and manifest, the 1,080 command lines, development refusals
-including output in the delivered folder, a dirty tree in study mode; real verification refuses a changed development file),
-decision truth table, K2 precision flag, the independent hand recomputation of every condition on the small runs, and 2 x 36
-small runs end to end with tampering stops and the development summary's folder refusals. Unchanged and passing: test_v55
-t_geometry t_value t_paths t_v0 t_cli, test_v57 all but t_launcher and t_defaults, test_v58 all but t_launcher and
-t_lambda_real.
+non-ascending and different-digit orders, freeze and the study's summary and verify refused without the frozen tag, the recorded
+physical_data.csv digest), frozen code (a temporary repository: a data commit allowed; a changed, new or deleted file, code
+committed after the tag, a missing tag or another commit refused), rows (= specification, blocks partition each upper level,
+disjoint, pairing of arms and versions, P20 9 batches per level, job count), isolation (another panel's change leaves a panel's
+stream, residuals and correction unchanged), correction (= v5.7's estimator by loops; injected detected, synthetic and zero
+not), CLI refusals, launcher (stand-in python: study refused without the delivered file and manifest, the 1,080 command lines,
+development refusals including output in the delivered folder, a dirty tree in study mode; real verification refuses a changed
+development file), decision truth table, K2 precision flag, the independent hand recomputation of every condition on the small
+runs, and 2 x 36 small runs end to end with tampering stops (also a coverage flag flipped, the prior box, a noise setting),
+development wording and the development summary's folder refusals. Unchanged and passing: test_v55 t_geometry t_value t_paths
+t_v0 t_cli, test_v57 all but t_launcher and t_defaults, test_v58 all but t_launcher and t_lambda_real.
