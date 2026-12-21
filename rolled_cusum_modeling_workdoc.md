@@ -7767,6 +7767,9 @@ responses, quantiles, PIT and the summary's numbers by loops; every branch of th
 
 ### v5.4 frozen emulator intercept (PlantSim) (2026-12-20)
 
+**WITHDRAWN before the evaluation runs** (no run on seeds 1040-1042, no verdict): the intercept cannot be told from zero and a constant correction
+helps 15-30 min but hurts 5-10 min. Reason and next step: `docs/notes/v54_spec.md`, last section. The flag stays off by default.
+
 One correction of the simulator, fixed before any run: `docs/notes/v54_spec.md` (binding). Code: `calib/recall/dim_real.py`
 (`emu_intercept`, `heldout_in_box`, `make_real_stream(..., intercept=)`), `dim_screen.py` (`lik_sim`, flag `--emu_intercept`),
 `dim_borrow.py` (every likelihood path through `lik_sim`), `summarize_v54.py` and `test_v54.py` (new),
