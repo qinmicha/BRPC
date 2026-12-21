@@ -1196,3 +1196,91 @@ A reading-2-only failure should withhold the calibration claim while leaving the
 **Verification:** Independently recomputed 3,024 summary values across 4,416 smoke queries without discrepancies. The test suite was blocked by Matplotlib’s writable-cache requirement and the approval request failed. No files changed or study seeds run.
 
 **Action.** Study launched from 95f6b82 with reading 2 unchanged. Both findings (interpretation flags, estimate checks; no verdict role) fixed in the summary.
+
+
+## 18. diagnosis of v5.9 (2026-12-21)
+
+### Question
+
+````
+Decision question, read-only (no file changes; reading JSONs and small computations fine; no new study runs).
+
+v5.9 (your consultation 16 design; results figs/recall/s09/v5.9/tables.md, summary.json, entry in docs/notes/recall_versions.md) gives no calibration claim:
+(0.45, 0.25) early coverage 0.949 with tails 0.044 below / 0.007 above; flat 0.978 with 0.017 / 0.005; at n = 4..6 every rule 0.957-0.965 with above-tail ~0.001;
+revisits have zero upper misses. Borrowing adds below-side misses where it fires (paired +0.045). Usefulness passes (width half of flat's, score -45 %).
+
+Diagnose before designing (simple causes first): why does the common filter over-cover and almost never miss above? Candidates to check against the screen code
+(calib/recall/quick_theta_screen.py and the 1-D generators): the truth on a grid / boundary of the prior box (truth near the upper bound so the interval cannot miss above?),
+the s2 floor or tempering (cov-len:4) inflating spread, particle quantiles of a discretised theta, the stream design (e.g. levels drawn so that the truth sits at the top
+of the support), a reflection or clipping. Compute what you can from the saved records (e.g. where truths sit in the prior box; misses by truth level; width vs level).
+Then: is there a non-rescue next round that would fix or explain it (e.g. a tempering / floor ablation as a pre-specified audit on fresh seeds 1110-1112, or a
+boundary-aware interval), with frozen readings? Rank it against waiting for PlantSim data. At most about 700 words; mark computed vs inferred.
+````
+
+### Answer
+
+**Decision: keep v5.9’s no-calibration conclusion.** The strongest explanation is excessive likelihood dispersion combined with directional error from partial-window projection. I would authorize one explanatory audit while awaiting PlantSim, with no method selection.
+
+###### 1. Computed — simple causes first
+
+I recomputed the v5.9 aggregates from the saved steps and reproduced the reported numbers.
+
+**Boundary and discretisation are unlikely explanations.** The prior is uniform on [0, 3]. Across the 6,624 early queries, truths range from 1.124 to 2.790, with median 1.804. Revisit truths range from 1.292 to 2.380.
+
+Early diagnostics below are pooled query counts, unlike the equally weighted headline aggregates. B/A means truth below/above the interval.
+
+| Truth | Queries | Flat B/A | Flat width | W=.25 B/A | W=.25 width |
+|---|---:|---:|---:|---:|---:|
+| <1.5 | 1,046 | 15/8 | 1.161 | 87/5 | 0.507 |
+| 1.5–2 | 3,332 | 63/8 | 1.190 | 75/6 | 0.502 |
+| 2–2.5 | 2,150 | 33/8 | 1.340 | 29/11 | 0.560 |
+| ≥2.5 | 96 | 0/2 | 1.502 | 1/3 | 1.043 |
+
+The generator defines truth by full-domain squared-error projection on a 0.001 grid. The filter uses weighted quantiles of 1,024 particles, with continuous truncated-normal motion and uniform jumps. No endpoint ties occurred. No upper endpoint was within 0.0005 of truth, even including batches 4–6. Generator reflection is inactive. Clipping safeguards the truncated transition.
+
+**The floor itself looks minor.** Across 48 distinct streams, the median of stream medians of \(s_t^2/0.04\) is 6.19. Every stream’s fifth percentile exceeds one. The floor therefore binds infrequently.
+
+###### 2. Computed — a stronger explanation
+
+I reconstructed input-window locations from the existing design seeds, checking against saved batch sizes and widths. No filters were rerun.
+
+| Early window history | Queries | Flat B/A | Mean width |
+|---|---:|---:|---:|
+| Any full window | 2,302 | 10/16 | 0.389 |
+| Partial only, includes [0.25,0.75] | 2,214 | 99/4 | 1.270 |
+| Partial only, excludes [0.25,0.75] | 2,108 | 2/6 | 2.133 |
+
+At batches 4–6 the corresponding partial-only counts are **191/4 versus 2/1**.
+
+Using the saved staircase parameters, I also calculated the noiseless projection separately on each input window. Across all 237 eligible seed-by-stair levels, the middle window shifts the optimum **upward every time**, median +0.120. The right window shifts it downward every time, median −0.024.
+
+###### 3. Inferred — mechanism
+
+The [particle likelihood](calib/recall/theta_fuse_pf.py) uses
+
+\[
+\log L_t=-\frac{\alpha_t\,\mathrm{SSE}_t}{2s_t^2},
+\qquad s_t^2=\max(0.04,\min\mathrm{SSE}_t/N_t).
+\]
+
+Structural simulator discrepancy enters the residual scale. That scale need not represent sampling uncertainty around the full-domain projection. Half windows additionally receive \(\alpha=1/16\). Motion SD 0.05 also exceeds the observed 95th percentile of within-segment truth increments, 0.007.
+
+Even full-window flat at \(n=1\), before motion or tempering, covers 534/541 (98.7%). Thus tempering alone cannot explain overcoverage. Middle-window projection supplies a convincing directional mechanism. Borrowing compounds it, particularly at low truths.
+
+###### 4. Proposed frozen audit
+
+Seeds 1110–1112, eight settings, both phases, fixed W=.25 and flat. Cross existing `--lam 1` / `0` (discrepant / correct simulator) with `--kappa cov-len:4` / `cov-len:0`, retaining the floor. Add one `nofloor` control at the original configuration. 120 jobs.
+
+Freeze these explanatory readings, requiring aggregate agreement and the same direction in at least two seeds.
+
+- **Tempering:** removing it reduces partial-only early flat width ≥20% and coverage ≥0.02.
+- **Discrepancy:** removing discrepancy reduces full-window \(n=1\) excess coverage ≥0.03 and middle-window \(n=1\) signed tail imbalance ≥0.03 at K=0.
+- **Floor:** negligible if original versus nofloor changes aggregate coverage <0.01 and width <5%.
+
+Report all arms, including failures, and retain v5.9’s calibration and usefulness criteria unchanged. No winner selection, global narrowing or boundary correction.
+
+**Priority:** fresh PlantSim panels first, this audit second while waiting, further synthetic tuning last. The audit can explain a failure independently of rescuing the method.
+
+No files changed or studies launched.
+
+**Action.** Adopted as v5.10, an explanatory audit (docs/notes/v510_spec.md).
