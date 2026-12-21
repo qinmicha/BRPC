@@ -1082,3 +1082,80 @@ Only 18 of 6,070 early fired queries were blocked, losing 14 beneficial matches.
 No files changed or study runs launched.
 
 **Action.** v5.7's drop stands; the PlantSim request is put to the owner; v5.9 (1-D calibration replication) specified next (consultation 16).
+
+
+## 16. v5.9 design: 1-D calibration audit (2026-12-21)
+
+### Question
+
+````
+Design question, read-only (no file changes; reading JSONs fine; no new study runs).
+
+Following your consultation 15 (docs/notes/astra_consults.md), round 2 of the loop: "while awaiting data, replicate fixed 1-D calibration on seeds 1100-1102, both phases
+and all eight settings; examine interval tails and width; no veto rescue". Give a frozen v5.9 design I can implement with existing code (the 1-D screen used in v5.6 / v5.8:
+figs/recall/logs/s06_v56_run.sh and s08_v58_run.sh, the eight settings, cov-len:4, the calibration records the 1-D screen writes; see summarize_v58.py for how 1-D intervals
+are read). Specify: rules (flat, original eps 0.45 W 0.02, W 0.25, anything else), which intervals (nominal levels available in the record), measures (coverage by n / visit /
+setting, tail asymmetry, PIT, width, interval score), readings with limits fixed in advance and what each outcome means (credible calibration claim vs a problem to fix
+and which), cost. Also: is anything in PlantSim worth running meanwhile on the existing rows that is not a rescue (e.g. the level-specific calibration at 5-10 min with the
+veto, as a descriptive replication on fresh seeds), or should the loop wait for data there?
+At most about 600 words; mark computed vs inferred.
+````
+
+### Answer
+
+**Freeze v5.9 as a calibration audit of \((\epsilon,W)=(0.45,0.25)\).** No method selection, veto, threshold search or recalibration in this round.
+
+###### 1. Computed evidence motivating the design
+
+I recomputed the early (\(n\le3\)) intervals from the historical JSONs, pooling phases within seed, averaging seeds, then weighting settings equally. Each round has 6,624 eligible queries per rule.
+
+| Round / rule | Coverage | Below | Above | Width | Interval score |
+|---|---:|---:|---:|---:|---:|
+| v5.6 W=.02 | .9204 | .0647 | .0149 | .487 | .612 |
+| v5.6 W=.25 | .9559 | .0398 | .0043 | .627 | .686 |
+| v5.8 W=.25 | .9552 | .0411 | .0036 | .631 | .696 |
+| v5.8 flat | .9784 | .0204 | .0012 | 1.234 | 1.273 |
+
+Below/above means truth below/above the interval. Nominal is .05 each.
+
+The asymmetry replicates remarkably closely. In v5.8, `P_nr18w` has .9085 coverage with **all 28 misses below**, whereas `H_stairs80` covers .9979. W=.25 substantially improves sharpness against flat but costs efficiency against W=.02.
+
+###### 2. Frozen runs and records — proposed
+
+- Seeds **1100–1102**, reset and random, exactly the eight `oned()` settings of s06/s08. Preserve `cov-len:4`, floor, 1024 particles, known boundaries.
+- Two paired tuned configurations as in s06, W=.02 and W=.25, both ε=.45. Use `--borrow flat original --borrow_horizon 6 --borrow_full --steps --priors distance all flat --by_n --v44`. Set **`--horizon 6`** instead of 3. Primary \(n=1..3\), secondary \(4..6\).
+- **Record limitation verified.** [quick_theta_screen.py](calib/recall/quick_theta_screen.py#L1338) saves only central **90%** filtered θ intervals, weighted Q05/Q95, in `streams[].steps`. Use `distance.lo/hi` when fired, otherwise `lo_local/hi_local`. Flat always uses local. Match against `borrow` by phase and t, checking truth, estimates and firing. Verify identical flat endpoints across configurations.
+- [summarize_v58.read_1d](calib/recall/summarize_v58.py#L447) actually returns `cal={}`. Neither full PIT nor 95% intervals are saved. Report the two endpoint tail frequencies as coarse PIT diagnostics. No reconstructed Gaussian PIT. Two configurations are necessary for both W intervals.
+
+###### 3. Measures and frozen readings — proposed
+
+All history-eligible queries, including nonfires. Report counts, coverage, both tails, signed tail difference, mean width and interval score by setting × visit × n, plus fired-only and full/partial-window diagnostics. Revisits apply to H/P only. Preserve the aggregation above and show paired seed differences.
+
+For truth \(x\), score \(S=U-L+20[(L-x)_++(x-U)_+]\). Lower is better.
+
+Require for W=.25 on primary queries:
+
+1. **Marginal calibration.** Coverage [.87,.93], each tail [.02,.08], absolute tail difference ≤.03. Require these jointly in the aggregate and at least two seeds.
+2. **Heterogeneity.** Each setting-by-visit aggregate and each marginal n has coverage [.84,.96] and absolute tail difference ≤.06.
+3. **Usefulness.** Mean width ≤ flat and mean score ≤.95 × flat, with score improvement in at least two seeds. Report score relative to W=.02 separately, without selection.
+
+Passing all supports approximate early 90% calibration on this generator, with three-seed screening uncertainty. Excess coverage with balanced tails suggests excessive dispersion. Persistent below-side excess suggests location or posterior-shape error. Shared flat failures implicate the common likelihood/tempering; additional fired-only failures implicate borrowing. Avoid global narrowing when conditional undercoverage coexists. Score failure limits usefulness even if coverage passes.
+
+**Cost inferred:** 48 jobs, approximately 5–7 minutes with five workers. The historical s06 1-D block took 4m01s at horizon three.
+
+###### 4. PlantSim — wait for data
+
+**Computed** from existing v5.8 veto posteriors, eligible \(n\le6\), nominal 95%:
+
+| Level | R4 coverage / PIT | R20 coverage / PIT |
+|---|---|---|
+| 5 | .904 / .707 | .765 / .783 |
+| 10 | .760 / .505 | .740 / .626 |
+
+At 10, R4 has nearly balanced misses (.118/.122), suggesting insufficient dispersion. At 5, directional bias dominates.
+
+**Inference:** document these diagnostics now. Fresh redraws would add little independent evidence. Preserve v5.7’s stopping rule and reserve the joint evaluation for new panels.
+
+No files changed or studies launched.
+
+**Action.** Adopted as v5.9 (docs/notes/v59_spec.md). PlantSim waits for the requested data.
