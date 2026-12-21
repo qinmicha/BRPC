@@ -8124,3 +8124,83 @@ reading 3's seed count fails by construction). On it the PlantSim veto never bor
 early first-visit queries of R4 / R20 / P4 / P20, mean lam 0.20, i.e. h near 0, and lam < 1/5 at 25 of them) and borrowed at
 every revisit (lam about 0.85-0.89); sgate:8's lambda sat at 0.32-0.55 at both visits (its cap 0.55), pmix:1's lam near 1
 wherever H exists at both visits (P4 first visits 0.67).
+
+### v5.9 calibration audit of the 1-D recall prior (eps 0.45, W 0.25) (2026-12-21)
+
+Fixed before any run: `docs/notes/v59_spec.md` (binding; design in consultation 16 of the consultation log in `docs/notes`). An
+audit: no method selection, veto, threshold search or recalibration. Code: `calib/recall/summarize_v59.py` and `test_v59.py`
+(new), `figs/recall/logs/s09_v59_run.sh` (new, gitignored: `git add -f`). No screen code: the 1-D screen already records one
+interval per query. The launcher starts only if `summarize_v59.precheck` passes (the W = 0.25 tuned file by
+`summarize_v56.check_tuned`; `borrow_rules.parse_rules("flat original")` = original, flat).
+
+**Intervals.** `quick_theta_screen` (`--steps`, v4.2 intervals) writes `streams[].steps`: for every segment with history, one
+record per query n = 1..min(horizon, segment length), with the central 90 % filtered theta interval after batch t = tau + n - 1
+(weighted Q05 / Q95, `predictive.wquantile`): `lo_local / hi_local` (the local filter) and per prior source `lo / hi` where it
+fires (`distance` = the eps 0.45 grid rule with the run's W; `flat`'s trigger is the grid rule too, so it fires exactly where
+distance does, with the local numbers, and is empty elsewhere). `--horizon 6` (not 3) gives records for n = 1..6 and changes
+nothing else (the borrow records and the records n <= 3 identical: test_v59). The summary matches each interval record to the
+run's borrow record by phase and t (n, segment, visit, truth exactly, local estimate, distance's firing and estimate against
+original's, k_grid, width_t = c_t) and checks that the two configurations of a stream have identical flat endpoints. No PIT is
+reconstructed: the below- and above-tail frequencies are the PIT diagnostic.
+
+**Cells.** Two configurations per setting and seed, both `--borrow flat original`, eps 0.45: w02 = the method's tuned file (W =
+0.02), w25 = `--tuned figs/recall/s06/tuned_v56_wflat0.25.json` (W = 0.25). flat = lo_local / hi_local; (0.45, 0.02) = w02's
+distance interval where it fires, else local; (0.45, 0.25) = w25's likewise: the audited prior.
+
+**Commands.** 48 runs: the eight v5.2 1-D settings (options of `figs/recall/logs/s02_v52.jobs` and `s02_v44_run.sh`, cov-len:4,
+s2 floor, 1024 particles, both phases, `--borrow_horizon 6 --borrow_full --steps --priors distance all flat --by_n --v44`) with
+`--horizon 6`, stream seeds 1100-1102, two configurations. BRPC_V59_WORKERS default 5, BRPC_V59_PARTS default all eight settings
+(run longest first); development only, both together and never the study seeds (however written) or the study folder (or inside
+it: symbolic links resolved, case ignored, and by identity when the study folder exists):
+BRPC_V59_SEEDS, BRPC_V59_OUT (marked DEVELOPMENT in the START line, log in that folder). Then the summary,
+which needs all 48:
+
+    bash tools/mac/job.sh start v59 -- bash figs/recall/logs/s09_v59_run.sh
+    .venv/Scripts/python -m calib.recall.summarize_v59     # --dir figs/recall/s09/v5.9 --out <dir>
+
+One run (wall seconds at 1024 particles, one thread, 4 workers busy, from the smoke): H 31, P 31, H_stairs80 33, P_stairs80 33,
+H_nr18w 10, P_nr18w 9, H_nr10 7, P_nr10 7 (the same for w02 and w25). Total about 970 run-seconds: about 4 min on 5 workers.
+
+Output `figs/recall/s09/v5.9/<setting>_s<seed>_<w02|w25>.json` and `.txt`, `tables.md`, `summary.json`; log
+`figs/recall/logs/s09_v59_run.log` (START with date, commit, changed files under calib and counts, DONE rc=, MISSING, ALLDONE;
+exit code 1 if a JSON is missing). A development set: `summarize_v59 --dir <runs> --seeds 999` (marked DEVELOPMENT SET; refused if its output folder is the
+study folder or inside it, case ignored).
+
+**Summary.** Validation (stops, naming the run): settings of each run (setting, cov-len:4, no gate, s2 floor, 1024 particles,
+phases, seed, horizon 6, priors, v4.2, rules, borrow horizon 6, full, W and eps of its configuration, the settings block), the
+layout (`summarize_v56.layout_1d`), the borrow records (`summarize_v56.contents_1d` and `identities`), the interval records
+(fields, finite values, visits, n in 1..6, L <= U, distance's interval exactly where it fires, the flat source = local exactly
+where distance fires and empty elsewhere), the matching above, the pair (queries, truth, flat's endpoints and estimate, flat's
+borrow record, retrieval: firing and k), no stream twice, revisits exactly in H and P. Measures for every history-eligible query,
+fired or not, by cell: coverage (closed interval), below-tail (x < L), above-tail (x > U), below - above, mean width, mean
+interval score S = (U - L) + 20 [(L - x)+ + (x - U)+]; phases pooled within a seed, seeds averaged, settings weighted equally (a
+seed's aggregate = the mean over the settings in that seed); tables by setting x visit (first, rev in H and P, all) x n (1..6,
+primary 1-3, secondary 4-6) with counts (queries, fired, misses below / above), fired-only / not fired and full / partial window
+(width_t of the query's batch = 1 or narrower) diagnostics, paired seed differences of (0.45, 0.25) minus flat and minus (0.45,
+0.02) (`summarize_v52.agg`: mean, t interval, sign-flip p). Readings ((0.45, 0.25), n = 1..3, `summarize_v59.LIMITS`,
+tolerance 1e-9, nan fails): 1 coverage in [0.87, 0.93], each tail in [0.02, 0.08], |below - above| <= 0.03, jointly in the
+aggregate and in at least two seeds' aggregates; 2 every setting x visit (first in the eight settings, rev in H and P) and every
+marginal n = 1, 2, 3 of the aggregate: coverage in [0.84, 0.96], |below - above| <= 0.06; 3 mean width <= flat's, mean score <=
+0.95 x flat's, and the score below flat's (by more than 1e-9) in at least two seeds. All pass: approximate early 90 %
+calibration on this generator (screening, 3 seeds). The score against (0.45, 0.02) is reported without a role; the
+interpretation aids (too wide, a tail excess in the aggregate and two seeds, reading 1 failures shared by flat or only where it
+fires) are descriptive.
+
+**Checks.** `python -m calib.recall.test_v59 [test ...]` (113 checks, about 7 s; `BRPC_V59_SMOKE=<folder>` adds t_smoke): a
+hand-built record (every interval, per-query measure and block mean by hand, truth on L or U covered; each disagreement stops it,
+named, also within / beyond the tolerance; the pair catches flat endpoints, retrieval and truth that pass a run's own checks);
+real 64-particle runs (seed 999, H, eight segments: matching exact, every interval and measure by loops, fired / not fired,
+revisits, n 1..6, full and partial windows present, W changes the interval exactly where it fires, horizon 3 vs 6); the summary
+on made-up records (48 runs, seeds 997-999) by loops (every measure, count, aggregate, seed value, fired / window diagnostics,
+paired differences, readings and statement by hand, table formats, each stop, a development summary into the study folder
+refused); every reading at its limits (at, within 1e-10,
+beyond 1e-6; nan; the two-seed conditions of readings 1 and 3; cells without a role; statements; aids); the launcher with a
+stand-in for python (the 48 command lines from the specification and the v5.2 jobs, oned() and options as s08, parts, skip,
+MISSING / exit 1, the commit in START, longest first, development overrides both or none, study seeds 1100 / "999 1101" /
+01102 refused and 1099 / 1103 allowed, the study folder refused in twelve spellings incl. a symlink, other case and the
+firmlink path, and in other case before it exists, a folder beside it allowed,
+precheck stderr shown). Smoke (seed 999, 16 runs, 4 workers, 1024 particles, 82 s): all ran (rc 0); the summary validates them
+and every interval and measure matches the loops over the raw records (t_smoke, 4416 queries). Development set, one seed, so
+the seed counts fail by construction; on it (0.45, 0.25), primary, all visits: coverage 0.941, below 0.056, above 0.003, width
+0.69 (flat 1.25), score 0.87 (flat 1.51; (0.45, 0.02) 0.82); first visits coverage 0.917, below 0.080; fired-only coverage
+0.922, below 0.073; flat itself over-covers (0.975) with almost no above-tail misses (0.005).
