@@ -424,3 +424,120 @@ Without fresh output, I would stop here. The existing evidence already supports 
 No files changed, evaluation seeds executed or excluded figures accessed.
 
 **Action.** v5.4 withdrawn before any evaluation run (docs/notes/v54_spec.md, last section). Projection-bias slopes and c's standard error match the internal review. The next round waits for new PlantSim output.
+
+
+## 7. cross-fitting on the existing PlantSim rows (2026-12-20)
+
+The owner asked why new data is needed and approved trying cross-fitting on the existing rows first.
+
+### Question
+
+````
+Design question, read-only (change no file; small JSON / CSV reads and quadrature are fine; no evaluation runs).
+
+Background: docs/notes/astra_consults.md (your consultations 5 and 6), docs/notes/v53_spec.md, docs/notes/v54_spec.md (withdrawn; last section), docs/notes/recall_versions.md (v5.3, v5.4), code calib/recall/dim_real.py, dim_screen.py (lik_sim, --emu_intercept), dim_borrow.py, summarize_v53.py / summarize_v54.py. Data: physical_data.csv mode 1 = 6 levels x 200 rows (theta* 5..30 min, constant per level), x = (W, R, M1, M2, Q), y = NetRevenue; emulator = NN on factory_aggregated.npz.
+
+The owner asked: why new PlantSim data, can the old data not be used? He approved trying CROSS-FITTING on the existing data first: estimate a theta-dependent emulator correction on some folds, evaluate theta coverage and MAE on held-out folds, and see whether there is any signal before asking a colleague for the PlantSim model file to generate new rows. He also asked that you settle the design decisions; I implement with the usual review flow; 3 seeds per round.
+
+Decide concretely, so it can be implemented without further questions:
+1. What may estimate the correction: the physical rows' residuals y_s - y_sim(x, theta*) (uses the true theta of the calibration folds, i.e. a "labelled calibration data" scenario), the 222 npz simulator test rows, or both? State the deployment scenario each one corresponds to and whether its result would be a fair claim.
+2. Fold design: by row within level (same levels in train and test: optimistic, but a plant with labelled rows at the same settings), leave-one-level-out (correction must interpolate in theta: the honest test of a theta-dependent correction), or both. How to keep folds disjoint from the rows each screen run uses (replay chunks, history vs revisit) so nothing is used to estimate and evaluate at once; whether the screen should run on the held-out rows only (then fewer rows per level) or on all rows with the correction for each level estimated without that level.
+3. Correction family, ONE primary, frozen: e.g. d(theta) per level, piecewise-linear in theta with knots at the levels and shrinkage, your d(theta) = a clip((theta - 12)/3, 0, 1), or an x-linear term; how it enters (y_sim(x, theta) + d(theta) in every likelihood path, NOT in retrieval, as --emu_intercept does now but theta-dependent: note d depends on the particle's theta, not the truth).
+4. Synthetic control (emulator responses, A4 / A6 style) so a correction of a nonexistent bias is costed.
+5. Arms, seeds (fresh seeds, e.g. 1050-1052), rules (primary wflat:0.25; others descriptive), and readings with limits fixed before the run, including per-level no-harm (your K7) and the keep / drop rule; also what result would justify asking for new PlantSim data and what result would mean it is not worth it.
+6. The cost, and anything that makes the whole idea not worth running (then say so and stop).
+At most about 900 words; mark computed vs inferred.
+````
+
+### Answer
+
+**Run the cross-fitting experiment on the existing data first.** I revise consultation 6 on the timing of the request for new data. The existing rows can establish whether a correction transfers across settings. Independent PlantSim output is needed for confirmation because these same rows informed the choice of correction.
+
+##### 1. Calibration data
+
+Use **labelled physical calibration rows only** to estimate the correction in this round.
+
+| Source | Fair deployment claim |
+|---|---|
+| Physical residuals at known θ | A plant has commissioning or calibration observations at known settings, then estimates unknown θ online. |
+| NPZ simulator test residuals | Offline emulator recalibration without labelled physical observations. Fair for that scenario, although the test rows become calibration data. |
+| Both | A hybrid calibration procedure requiring both resources. Its success cannot establish that either source suffices alone. |
+
+Keep the NN, its transformations and the existing noise floor frozen. Do not pool NPZ residuals into this experiment. That would obscure the value of the physical calibration observations.
+
+##### 2. Cross-fitting design
+
+**Primary analysis — leave one level out of correction fitting. Secondary analysis — within-level row holdout.** Obtain both from the same runs.
+
+For each seed \(s=1050,1051,1052\), use ten splits \(j=0,\ldots,9\), with \(K=100+10(s-1050)+j\).
+
+- At each upper level (15, 20, 25, 30), permute the 200 original row IDs using `default_rng([56,s,level_index])`. Block \(j\) of 20 rows is reserved for calibration. The other 180 enter the screen.
+- At 5 and 10, calibration is unnecessary because the correction is constrained to zero there. Select 180 rows for screening. **Computed:** the 5-minute observations at \(t=47,180\) are exact duplicates. Discard \(t=180\) before selection.
+- Independently shuffle each level's screening rows using `[53,K,level_index]`, starting from sorted eligible IDs. Share these orders across arms.
+
+Use the following screening geometry.
+
+| Arm | Response | Rows per level |
+|---|---|---|
+| A3/A4 | Real/emu | Replay, 20 per batch, chunks 120 + 60 |
+| A5/A6 | Real/emu | Replay, 4 per batch, four 45-row chunks using the first 44 each |
+| A7 | Real | Monotone, 4 per batch, all 180 |
+
+Preserve `replay_order`, \(m=6\), horizon 6. The 20-row revisit retains all three early batches.
+
+Run five corrected versions of each stream. Four exclude respectively 15, 20, 25 or 30 from fitting, scoring only that excluded level. The fifth fits all four upper levels and supplies the primary scores at 5 and 10. Its scores across all six levels also provide the secondary within-level analysis.
+
+Each version uses **one frozen function throughout the entire stream**, including all competing histories. Assemble the primary results by held-out level afterward. Never select a correction using the current segment's truth. Assert calibration and screening IDs are disjoint.
+
+##### 3. One frozen correction
+
+Retain consultation 6's shape, re-estimating its amplitude.
+
+\[
+d(\theta)=a\,\mathrm{clip}((\theta-12)/3,0,1),
+\qquad
+a=\operatorname{sign}(\bar r)
+\left(|\bar r|-\frac{0.10}{\sqrt N}\right)_+ .
+\]
+
+Here \(\bar r\) averages standardized physical residuals at the labelled calibration truths, \(N=60\) or 80. No fitted slopes, alternative knots or tuning.
+
+**Computed from v5.3 residual means:** the expected unthresholded mean excluding 25 is .02644, giving a plug-in amplitude .01353. The earlier projection calculation predicts 25-minute bias moving from −.719 to approximately −.432 minutes. This is an encouraging approximation, not a filtering result.
+
+Extend `lik_sim` with the correction evaluated at each candidate's θ in minutes, broadcasting over observations. Include every history, smoothing, query, predictive and minimum-SSE path. Leave retrieval, GP mean curves, true-curve diagnostics, motion and floor unchanged. Keep `--emu_intercept` off.
+
+##### 4. Synthetic control
+
+Generate A4/A6 responses for all original rows using the existing `[54,K]` generator and uncorrected emulator. Estimate the amplitude from the reserved synthetic calibration rows using exactly the same estimator. Noise is indexed by original row ID.
+
+**Computed analytically:** under zero bias, soft-thresholded amplitude RMS is .00501 for 60 rows and .00434 for 80. Permit identical corrected and baseline outputs when \(a=0\).
+
+##### 5. Frozen readings and decision
+
+Run a fresh uncorrected baseline on identical screening rows, with common random numbers. Retain all seven v5.3 rules, 1024 particles, `floor|none`, `--calib`. Only `wflat:0.25` determines the verdict.
+
+Use v5.4 aggregation after assembling held-out queries, early \(n\le3\), calibration over all eligible queries below 30 minutes, split means then seed means, tolerance \(10^{-9}\). Report every level separately.
+
+| Reading | Required result |
+|---|---|
+| K1 | A3 coverage ≥ .90 |
+| K2 | A3 absolute mean PIT deviation from .5 at least halved |
+| K3 | A3 early MAE reduced ≥10% |
+| K4 | A4 and A6 each coverage ≥.93 and MAE increase ≤.02 min |
+| K5 | Corrected flat-minus-rule revisit gain ≥.078 min A5 and ≥0 A3 |
+| K6 | First-visit rule/flat MAE ratio increase ≤.02 in each A3, A5, A7 |
+| K7 | Separately at every level in A3 and A5, MAE increase ≤.02 min and coverage decrease ≤.05, excluding 30 from coverage |
+
+**Keep only if all seven pass.** Request independent PlantSim output if all pass, or if K1 alone fails while coverage improves ≥.04 and all other readings pass. Otherwise drop this candidate and defer the data request. The secondary analysis cannot rescue a failure.
+
+**Computed:** unchanged v5.3 low-level coverage with perfect upper-level coverage gives .8964 overall under the old geometry. This motivates the separate follow-up threshold.
+
+##### 6. Cost and limits
+
+Five arms × 30 splits × six versions = **900 runs**, approximately 49 minutes with five workers, inferred from the recorded v5.3 timings.
+
+If warranted, request 3,600 fresh rows as previously specified. Three seeds and overlapping redraws remain exploratory evidence. The experiment is worthwhile for the labelled-calibration scenario, with no claim of eliminating negative transfer or establishing calibration independently.
+
+No files changed or evaluation runs executed.
+
+**Action.** Adopted as v5.5 (docs/notes/v55_spec.md), with the details the answer left open fixed there before any run.
