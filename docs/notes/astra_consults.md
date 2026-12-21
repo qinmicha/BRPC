@@ -989,3 +989,96 @@ With this separation, reading 1 is automatic and reading 3 tests whether the ref
 **Verified independently:** all 21 reading conditions from the 20 raw smoke JSONs, coverage from saved intervals, veto counts, aggregation, launcher arithmetic and evidence mapping. I inspected the existing passing test log without rerunning it. No files changed or evaluation seeds run.
 
 **Action.** All three fixed in the summary before the run (per-level contributions to reading 3 and a 30-min-excluded diagnostic, no role; separate one_d_met / adopt_generally; error-versus-estimate consistency check). Thresholds unchanged.
+
+
+## 15. next rounds after v5.7 and v5.8 (2026-12-21)
+
+### Question
+
+````
+Decision question, read-only (no file changes; reading JSONs and small computations fine; no new study runs).
+
+Results since consultation 12 (all in docs/notes/recall_versions.md and the folders named there; consultations in docs/notes/astra_consults.md):
+- v5.7 (figs/recall/s07/v5.7): rising correction; K1-K5, K7 pass (B3 coverage 0.841 -> 0.906, |PIT-0.5| 0.289 -> 0.110, early MAE -44 %); K6 fails (B5 first-ratio change +0.033:
+  the first-visit excess of wflat:0.25 over flat rose 0.010 -> 0.022 min; B7 +0.021, 78 % denominator). By its spec this closes correction work on the existing rows.
+- v5.8 (figs/recall/s08/v5.8): predictive-evidence veto KEPT for PlantSim (all four readings; borrows 0/201 first visits, 1617/1620 revisits at R4), but 97 % of reading 3's
+  improvement comes from theta* = 30 (margin +0.0015 without 30); 1-D adoption fails narrowly (0.5835 vs 0.5788).
+The owner wants a continuous research loop (experiment -> diagnose -> ask you -> next round) until the goal is reached or new data is needed; the goal is a recall method that
+borrows when it helps, avoids negative transfer, and is credibly calibrated, on 1-D and PlantSim.
+
+Decide concretely:
+1. The natural next step is the combination: v5.7's correction with v5.8's veto, since K6 failed through first-visit wrong borrowing, which the veto removes. Is a combined
+   round on these rows legitimate after the v5.7 spec said its failure closes correction work, or does that require new PlantSim data? If legitimate, give a frozen design
+   (seeds, arms, readings, limits, what it can and cannot claim). If not, specify the data request exactly (levels, rows, x design, replication, what it is reserved for), written
+   so the owner can forward it to whoever runs PlantSim.
+2. The theta* = 30 boundary dominates several readings (prior box [1, 30] with truth at the edge, emulator trained on 1..30). Simple remedies (box widened? report 30 separately?
+   exclude it?) and whether any should be frozen into the next rounds.
+3. 1-D: is there a cheap, honest next step for the veto there (e.g. the narrow miss is in which settings), or should 1-D keep eps 0.45 / W 0.25 and the loop focus on PlantSim?
+4. Rank the next 2-3 rounds of the loop.
+At most about 800 words; mark computed vs inferred.
+````
+
+### Answer
+
+**Decision — require new PlantSim data for the combination. Keep the v5.8 veto on PlantSim and ε = 0.45, W = 0.25 without the veto on 1-D.** The combination is scientifically promising, but its apparent justification is less direct than it first looks.
+
+##### 1. Combination and the stopping rule
+
+**Computed from the v5.7 raw JSONs**, primary leave-one-level-out assembly, early first visits:
+
+| Diagnostic | B5 | B7 |
+|---|---:|---:|
+| K6 ratio change, all levels | +0.03263 | +0.02132 |
+| Recomputed excluding 30 | +0.03711 | +0.00289 |
+| Increase in absolute excess, minutes | +0.01182 | +0.00180 |
+
+The surprising result is that **25 minutes accounts for 92.1% of B5’s increase in absolute excess**, with its first batch alone accounting for 90.0%. At 25, borrowing’s excess over flat changes from −0.0353 to +0.0463 minutes.
+
+In v5.8, the veto blocked all 30 fired early R4 first-visit queries at 25, sacrificing 23 beneficial matches. Those queries came from just one stream seed.
+
+**Inference.** The combination could work particularly well at 25. But correction changes both the recalled and flat likelihoods, hence the evidence deciding whether to borrow. We cannot assume the original veto decisions survive correction.
+
+The [v5.7 specification](docs/notes/v57_spec.md) and [recorded consequence](figs/recall/s07/v5.7/tables.md#L8) explicitly close further rescue analyses. Changing retrieval after observing precisely which safeguard failed would constitute such a rescue. Fresh seeds and cross-fitting cannot restore independence. Preserve the drop verdict and its failed data-request criterion. The subsequent independent retrieval result motivates a **new joint hypothesis** for fresh data.
+
+###### Forwardable PlantSim request
+
+> Please generate 3,600 fresh PlantSim observations using the same model, operating conditions, simulation horizon and NetRevenue definition as `physical_data.csv`, mode 1.
+>
+> Generate three independently randomized panels. Each panel contains 200 observations at each fixed CustomerLbd setting of 5, 10, 15, 20, 25 and 30 minutes, giving 1,200 observations per panel.
+>
+> Sample integer inputs uniformly within the existing physical design ranges W = 10–15, R = 50–100, M1 and M2 = 1–3, Q = 50–100, inclusive. Within each panel and setting, randomly assign four R values three observations each and the remaining 47 values four observations each. Randomize the other inputs independently.
+>
+> Use fresh, distinct input combinations within each setting across panels, excluding existing physical observations at that setting. Generate one raw response per combination. Retain the original simulation randomness convention and record seeds where applicable.
+>
+> Return CSV columns `panel_id,t,mode,W,R,M1,M2,Q,NetRevenue,CustomerLbd_sec,CustomerLbd_min`, with unique row identifiers and the design seeds. Reserve the complete delivery for the prespecified joint evaluation. Please do not use it for emulator training or exploratory tuning.
+
+##### 2. The boundary
+
+**Computed.** Even v5.7’s synthetic B4 has PIT 1 and central 95% coverage zero at 30. In v5.8, excluding 30 leaves reading 3’s margin +0.00154, positive in only one seed. Nevertheless, interior revisit gains remain +0.0641 and +0.0315 minutes at R4 and R20.
+
+**Recommendation.** Freeze [1,30]. Widening requires emulator training and validation beyond 30. Retain all levels for operational MAE, report 30 separately, and require the interior reading 3 to pass independently before claiming broadly effective first-visit protection. Keep calibration restricted to 5–25, reporting levelwise coverage, PIT and width. Corrected B3 coverage at 5 and 10 remains only .789 and .785 despite pooled .906.
+
+##### 3. The 1-D miss
+
+**Computed.** Contributions to the +0.004638 mean-ratio deterioration:
+
+| Setting | Veto minus fixed ratio | Share |
+|---|---:|---:|
+| H_nr18w | +.02181 | 59% |
+| P_nr10 | +.00656 | 18% |
+| H | +.00514 | 14% |
+| H_stairs80 | +.00383 | 10% |
+
+Only 18 of 6,070 early fired queries were blocked, losing 14 beneficial matches. Matching saved posterior intervals to decisions gives equal-setting mean nominal 90% coverage of .9552 fixed and .9549 veto.
+
+**Inference.** The veto rarely acts and usually hurts when it does. Keep fixed borrowing. No threshold search.
+
+##### 4. Ranked next rounds
+
+1. **Freeze and commission the joint PlantSim evaluation.** Seeds 1090–1092, one independent panel each, ten paired redraws. Reserve 20 labelled rows per upper level, screen 180 per level, preserve v5.7 leave-one-level-out fitting and synthetic controls. Cross correction on/off with veto on/off, matched flat and W=.02 references. Require unchanged K1–K7 comparing the two veto arms and unchanged v5.8 readings comparing corrected retrieval rules, including monotone P20.
+2. **While awaiting data**, replicate fixed 1-D calibration on seeds 1100–1102, both phases and all eight settings. Examine interval tails and width. No veto rescue.
+3. **If the joint candidate passes**, prioritize independent level-specific calibration validation, particularly at 5–10 minutes. Prefer 30 independent panels per level (36,000 rows) for that stronger claim. Three panels support a limited replication.
+
+No files changed or study runs launched.
+
+**Action.** v5.7's drop stands; the PlantSim request is put to the owner; v5.9 (1-D calibration replication) specified next (consultation 16).
