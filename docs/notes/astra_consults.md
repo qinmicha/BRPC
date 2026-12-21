@@ -721,3 +721,100 @@ Find anything that would make the study wrong or the verdict misleading relative
 Keep the frozen thresholds unchanged. No files changed or evaluation seeds run.
 
 **Action.** All three fixed before the run (1-D record completeness in summarize_v56, NTR / firing to 4 decimals with counts, launcher tests; also path-canonical study-folder guard). Thresholds unchanged.
+
+
+## 11. after v5.5 was dropped (2026-12-20)
+
+The owner asked what Astra advises after v5.5.
+
+### Question
+
+````
+Decision question, read-only (no file changes; reading JSONs and small computations fine; no long runs, never seeds 1050-1052 / 1060-1062 new runs).
+
+v5.5 (your consultation 7 design, docs/notes/v55_spec.md, results figs/recall/s05/v5.5/{tables.md, summary.json}, raw JSONs in figs/recall/s05/v5.5/*.json,
+entry in docs/notes/recall_versions.md) was dropped: K1, K3, K4, K5, K7 pass; K2 fails (B3 |mean PIT - 0.5| 0.307 -> 0.192, limit 0.154) and K6 fails on B7 (plant1
+first ratio 1.070 -> 1.092, change 0.0225 > 0.02). Bias at 15 / 20 min nearly removed, at 25 / 30 min only partly (-0.70 -> -0.42, -1.04 -> -0.77 min): d(theta) is
+constant above 15 min while the bias keeps growing with theta. a per held-out version +0.011 to +0.019. v5.6 (eps 0.20 confirmation, docs/notes/v56_spec.md) is
+running now; K6's failure is plausibly the eps false-trigger issue (consultation 8), not the correction.
+
+The owner asks what to do now. Decide concretely:
+1. Is the K2 failure a shape problem (d saturating), a scale problem (a too small; the shrinkage 0.10/sqrt N), a width problem (posterior too narrow even when centred),
+   or the prior box edge at 30 min? Use the JSONs (calib records: posterior / entrance-law mean, sd, PIT per level) to separate them; give numbers.
+2. Is a revised correction (e.g. d linear or piecewise in theta, or per-level a with smoothing, or a width inflation) testable honestly on the same rows with the same
+   leave-one-level-out cross-fitting, given that the v5.5 results have now been seen? If yes, give a frozen v5.7 design (shape, estimator, which readings, which seeds,
+   what counts as evidence vs screening, how to avoid overfitting to v5.5); if no, say what new PlantSim data would be needed (which theta levels, rows, x design)
+   and how to ask for it.
+3. How K6 / v5.6 interacts: should v5.7 wait for v5.6's verdict and use its eps?
+At most about 700 words; mark computed vs inferred.
+````
+
+### Answer
+
+**Decision — freeze one final v5.7 screen now, run it after v5.6, and stop adapting corrections on these rows afterward.** The principal problem is residual location bias, with both excessive shrinkage and an inadequate shape. There is a separate width problem at 10 minutes.
+
+##### 1. Diagnosis
+
+**Computed from the raw v5.5 JSONs.** B3, primary leave-one-level-out assembly, `wflat:0.25`. Each triple gives corrected bias in minutes, mean SD in minutes, and mean PIT.
+
+| θ | Posterior | Entrance law |
+|---|---|---|
+| 5 | −.503 / .541 / .745 | −.388 / .508 / .721 |
+| 10 | −.147 / .155 / .657 | −.206 / .168 / .720 |
+| 15 | −.078 / .256 / .620 | −.064 / .259 / .606 |
+| 20 | +.010 / .286 / .485 | +.032 / .301 / .455 |
+| 25 | −.420 / .377 / .857 | −.420 / .374 / .858 |
+| 30 | −.775 / .387 / 1.000 | −.724 / .398 / 1.000 |
+
+Using the actual split-then-seed aggregation, the contributions to K2's .1923 are respectively **+.0546, +.0343, +.0265, −.0018, +.0787, zero**.
+
+- **Edge.** Thirty minutes is excluded from K2. Even B4's uncorrected synthetic posterior has bias −.417 and PIT 1 there. The boundary matters for MAE, but cannot directly explain K2.
+- **Width.** I translated each saved interval by the negative level bias estimated from the other two seeds, an oracle diagnostic. Corrected coverage becomes .919, .700, 1.000, 1.000, 1.000 at 5–25. At 10, empirical error SD is .266 against posterior SD .155. At 25 it is .108 against .377. Global inflation is unjustified.
+- **Scale versus shape.** From the saved local projections, the following standardized response corrections would approximately zero projection bias.
+
+| θ | Fitted \(a\) | Without shrinkage | Required |
+|---|---:|---:|---:|
+| 15 | .0172 | .0301 | .0240 |
+| 20 | .0187 | .0316 | .0186 |
+| 25 | .0135 | .0264 | .0339 |
+| 30 | .0112 | .0241 | .0399 |
+
+**Inference.** At 25, shrinkage accounts for approximately .274 of the .432 minutes remaining projected bias, pooling for .159. Removing shrinkage alone would overcorrect 20 by approximately .204 minutes. A Gaussian approximation using saved posterior moments and local sensitivities puts K2 near .145 if shrinkage were removed at 25 alone, enough to pass. This is a sensitivity calculation, not a filtering result.
+
+##### 2. Frozen v5.7 proposal
+
+**Yes, as an exploratory screen only.** Cross-fitting protects estimation against direct leakage. It cannot undo the use of held-out results to design the next candidate.
+
+Freeze one coefficient with a rising upper-level shape:
+
+\[
+h(t)=\frac{t}{20}\operatorname{clip}((t-12)/3,0,1),
+\qquad d(t)=a h(t).
+\]
+
+On the permitted labelled calibration rows, let \(r_i=y_{s,i}-y_{\rm sim}(x_i,\theta_i^*)\), \(S=\sum_i h_i^2\), and
+
+\[
+b=\frac{\sum_i h_i r_i}{S},\qquad
+\tau=\frac{\sqrt{\sum_L n_L h(L)^2s_L^2}}{S},
+\qquad a=\operatorname{sign}(b)(|b|-\tau)_+ .
+\]
+
+Here \(s_L\) is the sample SD of calibration residuals within level \(L\). This retains one-SE shrinkage while estimating the actual calibration noise. Synthetic controls use exactly the same estimator.
+
+- Seeds **1070–1072**, ten splits each, \(K=300+10(s-1070)+j\).
+- Preserve v5.5's B3–B7, row exclusions, six versions, paired randomness, assembly, likelihood hooks and synthetic controls. No width adjustment.
+- Retain **K1–K7 and every numerical limit unchanged**, including the K1-only data-request exception. Report per-level PIT and mean absolute levelwise PIT deviation to expose cancellation.
+- No alternative slopes, knots, thresholds or rescue analyses. Failure closes this correction programme on existing rows.
+
+A pass justifies requesting 3,600 independent PlantSim rows, three 200-row panels at each of 5–30 minutes in five-minute increments, randomized across the existing physical input box with balanced R. Reserve those panels for independent confirmation of the frozen design.
+
+##### 3. K6 and v5.6
+
+**Computed.** B7 firing was identical before and after correction, 244/450 early queries. Only 11/450 satisfy ε=.20. Absolute rule-minus-flat MAE changed from .04193 to .04337 minutes, while flat MAE fell from .60333 to .47125. The shrinking denominator explains .0195 of the .0225 ratio increase, holding original excess fixed.
+
+**Recommendation.** Wait for v5.6. Use ε=.20 if accepted, otherwise .45, always \(W=.25\), identically in corrected and baseline runs. Preserve K6. The existing evidence supports the false-trigger explanation, although tighter retrieval still needs its own verdict.
+
+No files changed or model runs launched.
+
+**Action.** v5.7 to be specified as above after v5.6's verdict (its eps), as the last correction screen on the existing rows.
