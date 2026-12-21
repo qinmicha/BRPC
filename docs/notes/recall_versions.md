@@ -947,3 +947,12 @@ Primary (leave one level out), rule wflat:0.25: verdict **drop; defer the data r
 Predicted and realised bias changes agree (e.g. 20 min +0.293 / +0.294). Secondary assembly reads the same.
 Reading: the correction transfers to held-out levels and fixes most of the 15-20 min bias, but not enough at 25-30 min, and the plant1 first-visit loss
 (the eps issue, v5.6) grows slightly.
+
+## v5.6 (2026-12-20): retrieval threshold eps 0.20 - dropped by its readings
+Spec docs/notes/v56_spec.md (consultation 8), code 93d8145 (reviews: independent, consultation 10), 408 runs, seeds 1060-1062, figs/recall/s06/v5.6/{tables.md, summary.json}.
+Primary (0.20, 0.25): **drop** (reading 1 fails on P4, reading 2 fails on R20). eps 0.45 stays.
+- P4 (plant1, 4 rows) first ratio: flat 1, (0.45, 0.02) 1.281, (0.45, 0.25) 1.043, (0.20, 0.25) 1.021 (limit 1.02), (0.15, 0.25) 1.005.
+- R4 first ratio 1.001 (0.45, 0.25: 1.037); revisit gain 0.100 (original 0.115).
+- R20 revisit gain 0.023 against the original's 0.041 (needed 0.027): at 20 rows 0.20 rejects much same-level history, as consultation 8 warned.
+- 1-D: 0.20 loses much of the gain (eight-setting mean early ratio 0.754 against 0.553 for (0.45, 0.25)); e.g. stairs80 first ratio 0.29 -> 0.58.
+Reading: a single constant eps cannot serve 4-row and 20-row PlantSim batches and the 1-D settings at once; the threshold should depend on the evidence in the batch.
