@@ -8027,3 +8027,100 @@ measures, b / tau / a, level PIT and cancellation, NTR and firing with counts, b
 limits (with and without the tolerance, 1e-6 beyond and inside), nan, the rules beside and the secondary assembly without a
 role; defaults against commit 65fd3c3. test_v53 to test_v56 pass with the change. Smoke (seed 999, ids 950-951, 60 runs, 4
 workers): all ran (rc 0), the summary validates them (development set: one seed, no reading counts).
+
+### v5.8 predictive-evidence veto on borrowing (PlantSim and 1-D) (2026-12-21)
+
+Fixed before any run: `docs/notes/v58_spec.md` (binding; design in consultation 12 of the consultation log in `docs/notes`). Code:
+`calib/recall/summarize_v58.py` and `test_v58.py` (new), `figs/recall/logs/s08_v58_run.sh` (new, gitignored: `git add -f`). No
+screen code: every run holds the rules the veto is composed from, and the summary composes it per query. The launcher starts only
+if `summarize_v58.precheck` passes (the W = 0.25 tuned file by `summarize_v56.check_tuned`, `dim_borrow.CALIB_RECORD` holding
+original, flat and sgate:8, lambda_0 = 1/2, the rules).
+
+**What mix:log:0's lam is (checked in the code and recomputed from the particles, test_v58).** In a v5.2 run, at the query after
+batch t = tau + n - 1 where original fires, lam_n = expit(logit lambda_0 + sum_{s = tau..t} [log u_s(R_n) - log u_s(U)]),
+lambda_0 = 1/2 (`borrow_rules.LAM0`, no share), u_s(P) = the mean over the filter's equally weighted particles of the tempered
+likelihood of the whole batch s (`borrow_rules.log_value`; PlantSim `dim_borrow.lam_after(..., log_odds=True)` over the steps
+of `Borrow.run`, 1-D `borrow_v52.lam_at` over `Filt.lu`; both `borrow_rules.logit_path`); elsewhere lam = 0. R_n = 0.75 H_n +
+0.25 U is original's prior (its filter, the same random numbers), U is flat's. So lam_n = Z_n(R_n) / (Z_n(R_n) + Z_n(U)), Z the
+bootstrap filter's estimate of the prefix evidence (factors common to both filters cancel). lam is not the posterior history
+mass: under exact filtering (the fuser's transition is Markov, so Z is linear in the prior) that is h_n = 1 - W Z_n(U) / Z_n(R_n)
+= (5 lam - 1) / (4 lam) at W = 1/4 (lam 1/2 -> h 3/4, 1/3 -> 1/2, 1/5 -> 0). Hence log Z(R) - log Z(U) > log(1/2) <=> h > 1/2
+<=> lam > 2 W / (1 + 2 W) = 1/3: consultation 12's cut is right, the specification's wording "lambda = the posterior history
+mass" is loose. Exact filtering gives lam >= 1/5; the Monte Carlo estimates can go below (counted as "lam < 1/5").
+Availability: PlantSim every query n = 1..6 (horizon 6); 1-D, n <= 6, retrieval and both filters are redone from tau at every n
+(lam_n uses R_n); at n > 6 (`--borrow_full`) the recorded lam keeps accumulating with R_6's filter, so the veto there takes the
+segment's n = 6 choice (no reading reads n > 6). Saved posteriors (PlantSim): original, flat, sgate:8 (`dim_borrow.CALIB_RECORD`
+within the run's rules); the veto's interval, PIT and coverage are original's where it borrows, else flat's (original's equals
+flat's where original does not fire: checked). wflat:0.02, mix:log:0 and pmix:1 have no saved posterior, so no coverage row
+(recording them would change `dim_borrow.py`).
+
+**Cells.** One configuration: `--tuned figs/recall/s06/tuned_v56_wflat0.25.json --borrow flat original wflat:0.02 mix:log:0
+sgate:8 pmix:1`. flat; (0.45, 0.02) = wflat:0.02 (= original of a W = 0.02 run number for number, PlantSim and 1-D: test_v58);
+(0.45, 0.25) = original; veto (primary) = original's value iff original fires and lam of mix:log:0 > 1/3, else flat's;
+mix:log:0 (the veto's score as a soft weight), sgate:8 and pmix:1 (the v5.2 soft gate; pmix:1 here runs on original's W = 0.25 filter, so it is not number for number v5.2's, W = 0.02): descriptive
+comparison rows without a role. Adding sgate:8 and pmix:1 changes no other number of a run (common random numbers: each prior's
+filter draws from its own generator seeded by the query; PlantSim and 1-D, test_v58).
+
+**Commands.** 204 runs: PlantSim arms R4 R20 (plant1-replay 4 / 20 rows, real), P4 P20 (plant1, real), E4 E20 (plant1-replay,
+`--response emu`, diagnostic), `--row_split both --split_id K`, K = 400 + 10 (seed - 1080) + j, j = 0..9, settings of v5.3
+(`--s2 floor --particles 1024 --M_query 1024 --mc_scale auto --horizon 6 --sources flat --calib`); 1-D: the eight v5.2 settings
+(options of `figs/recall/logs/s02_v52.jobs` and `s02_v44_run.sh`, cov-len:4, both phases, `--borrow_horizon 6 --borrow_full`);
+stream seeds 1080-1082. BRPC_V58_WORKERS default 5, BRPC_V58_PARTS default all fourteen parts; development only, all three
+together and never the study seeds or folder: BRPC_V58_SEEDS, BRPC_V58_IDS, BRPC_V58_OUT (marked DEVELOPMENT in the START line).
+Then the summary, which needs all 204:
+
+    bash tools/mac/job.sh start v58 -- bash figs/recall/logs/s08_v58_run.sh
+    .venv/Scripts/python -m calib.recall.summarize_v58     # --dir figs/recall/s08/v5.8 --out <dir>
+
+    .venv/Scripts/python -m calib.recall.dim_screen --real plant1-replay --real_batch 4 --row_split both --split_id 950 \
+        --response real --seeds 999 --s2 floor --particles 1024 --M_query 1024 --mc_scale auto --horizon 6 --sources flat \
+        --calib --tuned figs/recall/s06/tuned_v56_wflat0.25.json --borrow flat original wflat:0.02 mix:log:0 sgate:8 pmix:1 \
+        --json out.json
+
+One run (wall seconds with start-up at M = 1024, one thread, 2 workers busy, from the smoke): PlantSim R4 11, R20 11, P4 5,
+P20 8, E4 10, E20 10; 1-D H 28, P 27, H_nr10 6, P_nr10 6, H_nr18w 8, P_nr18w 8, H_stairs80 30, P_stairs80 30. Total about 2100
+run-seconds: about 7 min on 5 workers (the 1-D runs go first).
+
+Output `figs/recall/s08/v5.8/<arm>_s<seed>_k<K>.json`, `<setting>_s<seed>.json` and `.txt`, `tables.md`, `summary.json`; log
+`figs/recall/logs/s08_v58_run.log` (START with date, commit, changed files under calib and counts, DONE rc=, MISSING, ALLDONE;
+exit code 1 if a JSON is missing). A development set: `summarize_v58 --dir <runs> --seeds 999 --ids 950 951`.
+
+**Summary.** Validation (stops, naming the run): settings of each run (stream, rows, response, split, K, seed, label, rules,
+calibration record, lambda_0, particles, horizon, variant, sources, the settings block; 1-D setting options, cov-len:4, s2
+floor, phases, horizon 6, full; no emulator intercept or correction), the design's queries, entrance laws and values
+(PlantSim), the 1-D layout (`summarize_v56.layout_1d`), flat never fires, non-firing = flat, history masses of each rule's
+prior (0.75, 0.98, 0.375, sgate's lambda), mix:log:0 / pmix:1 / wflat:0.02 fire where original fires, lam in [0, 1] and 0
+without H, mix:log:0 and pmix:1 = (1 - lam) flat + lam original (1e-9), est_rec = original's estimate (1-D), original's
+posterior = flat's where it does not fire, no stream twice, revisits exactly in H and P (1-D). Measures (v5.6 aggregation:
+early n <= 3, history-eligible queries, runs averaged within a seed, then seeds, then ratios) for every cell: early MAE first /
+rev / all, first ratio (also per seed), gain; paired differences of the veto minus flat, (0.45, 0.02) and (0.45, 0.25) (t
+interval, sign-flip p); NTR_0, NTR_0.02 (with events / queries), positive excess; firing by n and visit (with counts);
+per-level harm (PlantSim); coverage, mean PIT, PIT tails, width and sd (PlantSim, n <= 6, theta* < 30 and all levels; flat,
+(0.45, 0.25), veto, sgate:8). Veto: counts by visit and n (H, borrows, blocked, lost beneficial matches, avoided harm, ties,
+lam < 1/5, lam = 1/3), by level (PlantSim), lost and avoided MAE (net = MAE(veto) - MAE((0.45, 0.25))); history weights at early
+queries, first vs revisit, mean and share above 1/2 with counts, over eligible queries and over those with H: the veto's 0/1
+weight, its score h, lam of mix:log:0 and pmix:1, sgate:8's lambda. Readings 1-4 as the specification (`summarize_v58.LIMITS`,
+tolerance 1e-9, nan fails): 1 first ratio of the veto <= 1.02 in R4 R20 P4 P20; 2 gain >= (2/3) max(0, gain of (0.45, 0.02))
+in R4 R20; 3 mean first ratio over R4 and P4 <= that of (0.45, 0.25) - 0.01, and lower (by more than 1e-9) in at least two
+seeds (a seed's value the mean of its two ratios); 4 coverage (theta* < 30, all visits, n <= 6) >= that of (0.45, 0.25) - 0.02
+in R4 and R20. Keep the veto for PlantSim if all hold, else drop. General adoption: also reading 1 in the eight 1-D settings,
+reading 2 in H and P, and a lower eight-setting mean early MAE ratio (all visits) than (0.45, 0.25); it counts only with a
+PlantSim keep.
+
+**Checks.** `python -m calib.recall.test_v58 [test ...]` (110 checks, about 30 s; incl. the history-weight quartiles and the launcher refusing study split ids 400-429 in development runs): lam by exact filtering on a grid against
+the joint (component, theta) filter (Z(R) = (1 - W) Z(H) + W Z(U), lam = Z(R) / (Z(R) + Z(U)) >= W / (1 + W), the history mass
+1 - W Z(U) / Z(R), the three equivalent conditions for W = 0.25, 0.02, 0.1, 0.5, and at the cut with the evidence scaled to lam
+= 1/3 -+ 1e-7); lam in real 64-particle runs recomputed from the particle sets of both filters (PlantSim R4: every query, the
+R_n filter = original's; 1-D P: every record, after n = 6 too) and the cut equivalent on every query; the veto on those records
+by loops (errors, interval, PIT, coverage; 1-D frozen choice); common random numbers (with sgate:8 and pmix:1 every other number
+of a PlantSim and a 1-D run unchanged; wflat:0.02 of the W = 0.25 run = original of a W = 0.02 run); the precheck and its
+refusals; the launcher with a stand-in for python (the 204 command lines from the specification and the v5.2 jobs, parts, skip,
+MISSING / exit 1, development overrides all or none, study seeds and folder refused, precheck stderr shown); the summary by loops
+on made-up records (every measure, the veto counts, lost / avoided with net = MAE(veto) - MAE((0.45, 0.25)), the history
+weights, calibration, the readings and statement by hand, each stop); every reading at its limit (at, within and beyond the
+tolerance; nan; the seed count; a negative (0.45, 0.02) gain; the rules without a role; each statement). Smoke (seed 999, ids
+950-951, 20 runs, 2 workers, 1024 particles, 2 min): all ran (rc 0), the summary validates them (development set: one seed, so
+reading 3's seed count fails by construction). On it the PlantSim veto never borrowed at a first visit (H at 13 / 6 / 18 / 12
+early first-visit queries of R4 / R20 / P4 / P20, mean lam 0.20, i.e. h near 0, and lam < 1/5 at 25 of them) and borrowed at
+every revisit (lam about 0.85-0.89); sgate:8's lambda sat at 0.32-0.55 at both visits (its cap 0.55), pmix:1's lam near 1
+wherever H exists at both visits (P4 first visits 0.67).
