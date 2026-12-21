@@ -22,3 +22,11 @@ weight > 1/3, else flat); W 0.02 at eps 0.45 as the MAE reference.
 Claims: readings 1-2 met = a narrow negative-transfer mitigation claim under sharp likelihoods; the calibration-and-usefulness claim needs all v5.9 readings too.
 No threshold search, no rescue variants, no reversal of the l1k4 verdict. Report veto counts, harmful and beneficial matches blocked, score decomposition by setting,
 batch size and visit. Note (consultation 20, computed): an oracle choosing the better saved interval at first visits n = 1 reaches only 0.9528 x flat's overall score.
+
+## Amendment 1 (2026-12-21, before launch; consultation 21)
+- Reading 1's premise is a condition: S_fixed > S_flat + 1e-9, else reading 1 is not met (and no "share removed" is reported).
+- Reading 2: limit (2/3) x max(0, fixed gain). Where the veto blocks no revisit, veto and fixed gains are identical and reading 2 reduces to a nonnegative fixed gain:
+  equal negative gains are not met; a pass there is preservation by identical decisions, not an improvement by the veto.
+- Claims: decided in l0k0 (primary). Mitigation (readings 1-2) plus the veto's three v5.9 readings in l0k0 supports a calibration-and-usefulness claim limited to the
+  correct simulator; a claim spanning both configurations also needs them in l1k0. The fixed rule is a comparator only.
+- Pooled blocked-score tables are descriptive; claims use the equally weighted decomposition.

@@ -1400,3 +1400,41 @@ Keep the PlantSim veto and [3,600-row request](docs/notes/plantsim_data_request.
 No files changed or studies launched.
 
 **Action.** 1-D discrepancy-likelihood tuning stops; v5.11 (veto under sharp likelihoods, final 1-D screen) specified in docs/notes/v511_spec.md.
+
+
+## 21. code review of v5.11 (2026-12-21)
+
+### Question
+
+````
+Code review, read-only (no file changes; you may run `OMP_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/claude-501/s/202570774666/scratchpad/mpl .venv/Scripts/python -m calib.recall.test_v511`
+and read the smoke; never seeds 1120-1122).
+
+HEAD on recall-v5.2 implements docs/notes/v511_spec.md (your consultation 20): figs/recall/logs/s11_v511_run.sh (48 jobs: l0k0, l1k0 x 8 settings x 1120-1122; one
+configuration per arm with --borrow flat original wflat:0.02 mix:log:0, so W 0.02 has MAE only, no intervals), calib/recall/summarize_v511.py (veto via v5.8's compose),
+calib/recall/test_v511.py. Smoke seed 999: /private/tmp/claude-501/s/202570774666/scratchpad/v511_smoke, summary in v511_sum. An independent review recomputed everything
+from raw JSONs and found nothing serious. Points to rule on before launch:
+(a) In l0k0 the veto blocked 0 of 840 early revisits, so reading 2 there only tests the sign of the fixed rule's revisit gain (v5.10 seeds +0.0047, smoke -0.0015);
+equal negative gains -> not met (code: veto gain >= (2/3) max(0, fixed gain)). Confirm this interpretation, to be written into the spec as amendment 1 before launch.
+(b) Reading 1's premise S_fixed > S_flat made an explicit condition (not met if false).
+(c) Calibration claim uses the veto's v5.9 readings in l0k0 only; l1k0 reported. Lenient vs "both configurations".
+Find anything else that would make the screen wrong or misleading. Ranked list with file:line, or say ready to run. At most 350 words.
+````
+
+### Answer
+
+**Ready to run after Amendment 1.** No launch-blocking defect found. Ranked findings and rulings:
+
+1. **Claim scope (c)** — `docs/notes/v511_spec.md:20–22`, `calib/recall/summarize_v511.py:551–566`. Accept the primary-only interpretation because consultation 20 explicitly designated `l1k0` diagnostic. Freeze the distinction explicitly. Mitigation plus all three v5.9 veto readings in `l0k0` supports a calibration-and-usefulness claim **limited to the correct simulator**. A claim spanning both configurations requires `calibration_both`. Fixed remains a comparator. At lines 611–612, clarify that “also in l1k0” concerns the v5.9 readings alone.
+
+2. **Aggregation can reverse the apparent conclusion** — `summarize_v511.py:416–418,692–709`. The blocked-score table correctly pools queries, whereas the readings weight settings equally. In smoke `l1k0`, early first-visit veto-minus-fixed score is **−0.0011 pooled versus +0.0511 equally weighted**. Label the pooled net explicitly as descriptive. Use the decomposition for claims.
+
+3. **Revisit retention (a)** — `summarize_v511.py:506–516`. Confirmed. With zero blocks, reading 2 reduces to nonnegative fixed gain within tolerance. Equal gains of −0.001549 fail. Equal positive gains pass, as does zero. Describe a pass with zero blocks as preservation by identical decisions, without attributing an improvement to the veto.
+
+4. **Positive-excess premise (b)** — `summarize_v511.py:494–502`. Correct. Require `S_fixed > S_flat + 1e-9`. Suppress “share removed” when the premise fails. Currently a negative denominator can produce a misleading positive fraction.
+
+5. **Minor reporting issue** — `summarize_v511.py:601–603`. The smoke report says “three seeds” despite containing one. Derive this from `len(seeds)`.
+
+I independently recomputed interval metrics, MAEs, reading 4 quantities and score decompositions from all 16 smoke JSONs. They agree. Launcher syntax passed. The sandbox blocked the Python tests at Matplotlib initialization. No files changed or study seeds run.
+
+**Action.** Rulings written as amendment 1 of docs/notes/v511_spec.md before launch; reporting points 1, 2, 4, 5 fixed in the summary (no reading change).
