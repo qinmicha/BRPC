@@ -344,4 +344,83 @@ Drop the intercept if any condition fails. Report 5, 10 and 25 minutes separatel
 For an independent check, request **3,600 fresh rows minimum**, three independent 200-row panels per level at 5–30 minutes, randomized across the physical five-input box with balanced R coverage and disjoint 120/80 history/revisit partitions. For meaningful level-specific coverage assessment, prefer 36,000 rows, giving 30 independent twenty-row history entrances per level.
 
 No files changed or models run.
-**Action.** Coverage 0.781 and bias -0.385 min (original, A3) re-computed: match. Recommendation adopted as v5.4 (frozen emulator intercept; docs/notes/v54_spec.md), under the owner's instruction of 2026-12-21 to let these consultations settle decisions.
+**Action.** Coverage 0.781 and bias -0.385 min (original, A3) re-computed: match. Recommendation adopted as v5.4 (frozen emulator intercept; docs/notes/v54_spec.md), under the owner's instruction (2026-12-20 Chicago) to let these consultations settle decisions; withdrawn after consultation 6.
+
+
+## 6. run, amend or abandon v5.4 (2026-12-20)
+
+### Question
+
+````
+Decision question, read-only (change no file; small quadrature or JSON reads are fine; do not open figs/recall/s04 and do not run seeds 1040-1042).
+
+You recommended (consultation 5 in docs/notes/astra_consults.md) a frozen emulator intercept c estimated from the 24 held-out simulator rows in the physical box, tested with readings K1-K6 (docs/notes/v54_spec.md). It is implemented (uncommitted diff in calib/recall: dim_screen.lik_sim, dim_real.emu_intercept, summarize_v54.py) and an internal review found no code defect, but two problems with the design, BEFORE the 150 evaluation runs:
+
+1. c = +0.0224 with standard error about 0.021 (24 rows, RMS 0.103): the correction is not distinguishable from zero. In the synthetic arms c is drawn with sd 0.020, and at the upper levels a 0.02 shift in y moves theta by tenths of a minute. Smoke (seed 999, 9 splits, wflat:0.25): A4 Delta early MAE +0.142 (limit 0.02), coverage 0.973 -> 0.831; A6 +0.094, 0.989 -> 0.961. So K4 fails almost by construction.
+2. The bias is level dependent. Local projection bias b = g'r/g'g from the physical rows, minutes, without -> with c: 5 min -0.35 -> -0.64, 10 min -0.10 -> -0.14, 25 min -0.72 -> -0.24. Smoke A3 wflat:0.25: 5 min bias -0.63 -> -0.99, coverage 0.78 -> 0.47, early MAE 0.75 -> 1.07; 25 min -0.70 -> -0.24, coverage 0.66 -> 1.00, MAE 0.71 -> 0.24. Pooled K3 passes (-28 %) and K2 barely (0.1592 vs 0.1595) while 5 min gets clearly worse; smoke verdict overall: drop (K1 0.842, K4).
+
+Decide, concretely:
+A. Run v5.4 as specified (it will very likely read "drop"), amend the readings first (e.g. per-level no-harm), or abandon the frozen intercept before running? Note the owner wants few new methods, decisions settled by you, every amendment made before results are seen.
+B. If the emulator correction is still the right direction, what correction can be estimated well enough from simulator rows only (the npz in calib data: factory_aggregated.npz, train / test split in dim_real.PlantSimEmulator; only 24 test rows lie in the physical box; the emulator was trained on the rest), e.g. theta-dependent intercept, more rows from a wider box, refit? Or is the honest conclusion that this emulator's mismatch cannot be corrected from available simulator data, and the next step is variance-side (e.g. the width calibration you computed: multiplier 1.36-1.58) or new PlantSim output?
+C. If you recommend a run, give the exact spec change (readings with limits, arms, rules) so it can be implemented without further questions; if you recommend stopping, say what to record and what the next round should be instead.
+At most about 700 words; mark computed vs inferred.
+````
+
+### Answer
+
+##### A. Abandon v5.4 before the 150 runs.
+
+I withdraw my recommendation in consultation 5. I underestimated both the uncertainty of the estimated correction and the importance of the sign of the simulator derivative.
+
+**Computed.** I reproduced \(c=0.02240\), SE \(0.02094\), and the projection biases. The approximate 95% t interval for \(c\) is [−0.021, +0.066]. More importantly, the local projection biases as functions of the correction are
+
+| Level | \(b_\theta(c)\), minutes |
+|---|---:|
+| 5 | −0.353 − 12.99c |
+| 10 | −0.098 − 1.93c |
+| 15 | −0.288 + 12.01c |
+| 20 | −0.292 + 15.66c |
+| 25 | −0.719 + 21.19c |
+
+**Inference.** Zero is the only constant correction that avoids increasing absolute projection bias at both 5 and 25 minutes. Even knowing the global intercept perfectly would leave this conflict. K4 is a legitimate safeguard against calibration noise. Adding per-level safeguards would strengthen the verdict without rescuing the estimator.
+
+##### B. There is an estimable upper-level correction.
+
+**Computed from the NPZ test split**, with no training residuals used:
+
+| Simulator test rows | N | Mean residual | SE |
+|---|---:|---:|---:|
+| Inside, θ < 15 | 13 | +.0182 | .0391 |
+| Inside, θ ≥ 15 | 11 | +.0273 | .0057 |
+| Outside, θ ≥ 15 | 198 | +.0353 | .0021 |
+
+All 209 upper-level test rows have negative simulator derivatives. Applying the outside-box upper mean to the 11 inside-box upper rows reduces response RMS from .0327 to .0196. Conversely, leave-one-out RMS across the 24 inside rows is .1029 uncorrected, .1048 with an intercept and .1093 with a linear θ correction.
+
+**Inference.** Pooling across the wider box is defensible at high θ. The available evidence is insufficient for correcting low θ. I would skip a network refit and further discrepancy families.
+
+There is an important limit. **Computed from existing v5.3 JSONs**, A3 `wflat:0.25` coverage at 5 and 10 is .800 and .727. Holding those unchanged, perfect coverage at 15–25 gives **.8964 overall**, still below K1. An upper correction alone is unlikely to solve calibration.
+
+The 1.36 interval multiplier gives .9505 overall, but .853 at 10 and .997 overall synthetic. Mean width grows from 1.259 to 1.713 minutes. Keep this as a descriptive sensitivity analysis. Bias, PIT and MAE remain unchanged.
+
+##### C. Close this round and obtain independent output.
+
+Record v5.4 as **withdrawn after development smoke, before evaluation**. Preserve the original specification, supplied seed-999 results, projection calculation and reason for withdrawal. Record no formal K1–K6 verdict. Keep the correction disabled.
+
+For the next round, freeze **one** candidate now:
+
+\[
+d(\theta)=0.02815\,\mathrm{clip}((\theta-12)/3,0,1).
+\]
+
+The amplitude is the outside-box upper mean soft-thresholded by one synthetic-noise SE, \(0.10/\sqrt{198}\). Use candidate θ in minutes, never stream truth. Its synthetic null RMS is .00276, computed analytically. This is an exploratory design informed by the present diagnostics.
+
+- Obtain 3,600 fresh PlantSim rows, three independent 200-row panels per level, randomized over the physical box with balanced R.
+- Run paired baseline and corrected A3–A7, seeds 1050–1052, one panel per seed, ten redraws each. Retain v5.4's rules and primary `wflat:0.25`.
+- Synthetic correction uses the same soft threshold on 198 independent calibration errors per split. Allow identical paired results when the correction is zero.
+- Retain K1–K6 unchanged against the fresh baseline. Add K7 requiring, separately at each level in A3 and A5, early MAE deterioration ≤.02 minutes and coverage deterioration ≤.05 absolute (coverage excludes 30). Require all seven.
+
+Without fresh output, I would stop here. The existing evidence already supports reporting the calibration limitation.
+
+No files changed, evaluation seeds executed or excluded figures accessed.
+
+**Action.** v5.4 withdrawn before any evaluation run (docs/notes/v54_spec.md, last section). Projection-bias slopes and c's standard error match the internal review. The next round waits for new PlantSim output.

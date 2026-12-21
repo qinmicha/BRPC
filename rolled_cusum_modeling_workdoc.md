@@ -7764,3 +7764,55 @@ levels stand beside it without a verdict. The tables by position and by n are gi
 
 **Checks.** `python -m calib.recall.test_v53 [test ...]`: defaults against the code at commit 942ba24 bit for bit; permutations,
 responses, quantiles, PIT and the summary's numbers by loops; every branch of the readings; the launcher with a stand-in for python.
+
+### v5.4 frozen emulator intercept (PlantSim) (2026-12-20)
+
+One correction of the simulator, fixed before any run: `docs/notes/v54_spec.md` (binding). Code: `calib/recall/dim_real.py`
+(`emu_intercept`, `heldout_in_box`, `make_real_stream(..., intercept=)`), `dim_screen.py` (`lik_sim`, flag `--emu_intercept`),
+`dim_borrow.py` (every likelihood path through `lik_sim`), `summarize_v54.py` and `test_v54.py` (new),
+`figs/recall/logs/s04_v54_run.sh` (new, gitignored: `git add -f`). Opt-in: without the flag every batch, record and printed line is
+that of v5.3 (checked bit for bit against commit 2a0bbed).
+
+**The object.** A constant c added to the simulator wherever it enters a likelihood: y | x, theta ~ N(y_sim(x, theta) + c, s_t^2).
+c is frozen before the stream, from data outside it:
+
+- real responses: c = mean over the 24 npz test rows inside the physical x box of y_s - y_sim(x, theta) (`heldout_rms()['in_box']['mean']`,
+  +0.022399);
+- `--response emu`: the same 24 rows with synthetic calibration responses y = y_sim(x, theta) + 0.10 e, e from
+  `default_rng([55, K])` (K = the split id; the responses of the stream use [54, K]), c = mean(y - y_sim): sd about 0.02 over K.
+
+c acts in the fuser's log likelihood (`ThetaPF.loglik`, history, FFBSm smoother, carry), in min SSE (hence s_t^2 =
+max(0.1^2, minSSE/N)), and in every borrow likelihood or projection of `dim_borrow.py` (the filters' `_ll`, pred, pmix,
+mix, fc_se). It does not act in retrieval: the mean curves, their response scale and GP (`gp_fit`), ugate's draws,
+accum-pool's pooled curves, nor in the evaluation's true-curve distances. Hence the label, the stream number, the queries
+and every random number are those of the run without c. PF weighting stays discrepancy-free: c is a fixed shift of the
+simulator, not a learned discrepancy. The value is in `real_info['emu_intercept']` (c, rows, response, source, rng) and in the
+header line. The flag is refused without `--real` and with `--retrieval_only`.
+
+**Commands.** 150 runs: arms A3-A7 of v5.3, seeds 1040-1042 with split ids 0-9, 10-19, 20-29, settings of v5.3 plus `--emu_intercept`
+(BRPC_V54_WORKERS default 4, BRPC_V54_ARMS default "A3 A4 A5 A6 A7"). Then the summary, which needs all 150 runs and their 150 v5.3
+pairs:
+
+    bash tools/mac/job.sh start v54 -- bash figs/recall/logs/s04_v54_run.sh
+    .venv/Scripts/python -m calib.recall.summarize_v54     # --dir figs/recall/s04/v5.4 --base figs/recall/s03/v5.3 --out <dir>
+
+One run (about 5-13 s at M = 1024 on one thread):
+
+    .venv/Scripts/python -m calib.recall.dim_screen --real plant1-replay --real_batch 20 --row_split both --response real \
+        --split_id 900 --seeds 999 --s2 floor --particles 1024 --M_query 1024 --mc_scale auto --horizon 6 --sources flat \
+        --borrow original flat wflat:0.1 wflat:0.25 wflat:0.5 sgate:8 oracle-switch --calib --emu_intercept --json out.json
+
+Output `figs/recall/s04/v5.4/<arm>_s<seed>_k<K>.json` and `.txt`, `tables.md`, `summary.json`; log
+`figs/recall/logs/s04_v54_run.log` (DONE rc=, MISSING, ALLDONE; exit code 1 if a JSON is missing).
+
+**Summary.** Paired v5.4 - v5.3 per run (same rows, splits, random numbers), per level 5, 10, 25 min and overall: early MAE (all,
+revisit, first visit), revisit gain flat - rule, first-visit ratio rule / flat, and coverage, mean PIT, bias and sd of the
+posteriors and the entrance laws (theta* < 30). Beside it, the local projection bias per level: b = g'r / g'g (minutes),
+g = d y_sim / d theta at theta* (central difference 0.01 min), r = y_s - y_sim(x, theta*) over the level's 200 rows, and the
+same with r - c. Readings K1-K6 on wflat:0.25 (limits in `summarize_v54.LIMITS`, tolerance 1e-9): keep the intercept if all
+hold, else drop it; original, flat, wflat:0.1 and sgate:8 are given beside without a role.
+
+**Checks.** `python -m calib.recall.test_v54 [test ...]`: defaults against commit 2a0bbed bit for bit; c by loops (both responses);
+lik_sim in min SSE, loglik and the borrow filters by loops; a simulator with a known offset corrected by c = the unbiased run to
+1e-9 in every borrow path, flat and carry, and biased without c; retrieval unchanged by c; the summary's numbers by loops; every
+K branch, the limits through the aggregation; the launcher with a stand-in for python.

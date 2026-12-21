@@ -102,7 +102,12 @@ sources, with the same generators (default off: without --borrow nothing changes
 v5.2 "negative transfer" rules (borrow_rules.RULES_V52), which also record the segments without any candidate.
 v5.3 diagnostic (docs/notes/v53_spec.md; with --real): --row_split, --split_id and --response (other batches of the same
 rows, synthetic responses: dim_real.py), --calib (the posterior and entrance laws against the truth: dim_borrow.py).
-Checks: python -m calib.recall.test_dim_screen, test_dim_borrow, test_dim_borrow_v52, test_v53.  Summary: python -m
+v5.4 (docs/notes/v54_spec.md; PlantSim only): --emu_intercept, a frozen emulator intercept c (dim_real.emu_intercept, from
+simulator rows only): y_sim + c wherever the simulator enters a likelihood (lik_sim: ThetaPF.loglik, so the history filters,
+smoothers, queries and the carry filter; min SSE and so s_t^2; the borrow rules' filters, predictive values, projections and
+forecasts), never in the mean curves of retrieval (MeanCurves, response_S); c in real_info and the header.  The label, and so
+every random number, is that of the run without it.  Off (default): nothing changes.
+Checks: python -m calib.recall.test_dim_screen, test_dim_borrow, test_dim_borrow_v52, test_v53, test_v54.  Summary: python -m
 calib.recall.dim_summarize --dir <folder>; borrow rules: python -m calib.recall.dim_borrow_summarize --dir <folder>.
 """
 from __future__ import annotations
@@ -665,17 +670,31 @@ def systematic_pos(w: np.ndarray, v: np.ndarray) -> np.ndarray:
     return np.minimum(np.searchsorted(c, np.minimum(v, _U_MAX), side="right"), len(w) - 1)
 
 
+def lik_sim(prob, X, TH, f32: bool = False) -> np.ndarray:
+    """The simulator of every likelihood and of min SSE: y_sim(X, TH) + c [M, N], c = prob.intercept (v5.4
+    --emu_intercept; absent or 0: y_sim itself, number for number).  f32: prob.ysim32 (dtheta > 1).  The mean curves of
+    retrieval call prob.ysim, without c."""
+    ys = prob.ysim32(X, TH) if f32 else prob.ysim(X, TH)
+    c = float(getattr(prob, "intercept", 0.0))
+    if not c:
+        return ys
+    return ys + (np.float32(c) if f32 else c)
+
+
 def min_sse(prob, X, y, G: int = 1201, n_start: int = 512, n_best: int = 4) -> float:
-    """min over theta of SSE_t (module text)."""
+    """min over theta of SSE_t (module text), with the intercept of lik_sim."""
     if hasattr(prob, "min_sse"):
         return prob.min_sse(X, y)
     y = np.asarray(y, float).reshape(-1)
     lo, hi = float(prob.lo[0]), float(prob.hi[0])
     grid = np.linspace(lo, hi, G)
     if prob.dth == 1:
-        ys = prob.ysim(X, grid[:, None])
+        ys = lik_sim(prob, X, grid[:, None])
         return float(((y[None, :] - ys) ** 2).sum(1).min())
     P, trend = prob.parts(X, grid)
+    c = float(getattr(prob, "intercept", 0.0))
+    if c:
+        trend = trend + c
     st = np.minimum((sobol(prob.dth, n_start, SOBOL_START_SEED) * G).astype(int), G - 1)
     pred = trend[None, :] + sum(P[k][st[:, k]] for k in range(prob.dth))
     sse = ((y[None, :] - pred) ** 2).sum(1)
@@ -744,10 +763,10 @@ class ThetaPF:
             return np.zeros(len(th))
         x, y, s2, a = d
         if self.d > 1 and hasattr(self.prob, "ysim32"):    # float32 simulator (2-4x faster sines); sums in float64
-            r = y.astype(np.float32)[None, :] - self.prob.ysim32(x, th)
+            r = y.astype(np.float32)[None, :] - lik_sim(self.prob, x, th, f32=True)
             sse = (r * r).sum(1, dtype=np.float64)
             return (a * (-0.5 * sse / s2)) if a != 1.0 else (-0.5 * sse / s2)
-        r = y[None, :] - self.prob.ysim(x, th)
+        r = y[None, :] - lik_sim(self.prob, x, th)
         if a != 1.0:
             return a * (-0.5 * (r * r).sum(1) / s2)
         return -0.5 * (r * r).sum(1) / s2
@@ -1216,8 +1235,10 @@ def brief(rec: dict) -> str:
     k = np.array(Q["k"])
     mcs = rec.get("mc_scale", {})
     arm = rec.get("real_info") or {}
-    arm = (f" row split {arm['row_split']}, id {arm['split_id']}, response {arm['response']}"
-           + " [SYNTHETIC RESPONSE]" * arm["synthetic_response"]) if "row_split" in arm else ""
+    ei = arm.get("emu_intercept")
+    arm = ((f" row split {arm['row_split']}, id {arm['split_id']}, response {arm['response']}"
+            + " [SYNTHETIC RESPONSE]" * arm["synthetic_response"]) if "row_split" in arm else "") + (
+        f", emulator intercept c {ei['c']:+.6f} ({ei['source']})" if ei else "")
     lines = [f"{rec['label']} seed {rec['seed']} {rec['phase']}{arm}: T={rec['T']} segments={rec['n_segments']} queries={len(vis)} "
              f"(rev {int((vis == 'rev').sum())}); M history {rec['M']}, M query {rec.get('M_query', rec['M'])}; mean-curve "
              f"scale c {mcs.get('c', 1.0):.4f} (S {mcs.get('S_problem', float('nan')):.4f}, S_1D {mcs.get('S_1D', float('nan')):.4f}); "
@@ -1286,6 +1307,9 @@ def main(argv=None) -> int:
                     "[SYNTHETIC RESPONSE]; needs --split_id")
     ap.add_argument("--calib", action="store_true", help="v5.3, with --real and --borrow: record the rules' posteriors and "
                     "the entrance laws against the truth (record key borrow / calib); changes no estimate")
+    ap.add_argument("--emu_intercept", action="store_true", help="v5.4, PlantSim (--real) only: y_sim + c in every "
+                    "likelihood and in min SSE, c frozen from the npz test rows inside the physical x box (--response emu: "
+                    "from synthetic calibration errors of those rows, default_rng([55, K])); not in the mean curves")
     ap.add_argument("--tuned", default=TUNED)
     ap.add_argument("--json", default=None, help="write the record(s) here (atomic; one seed and phase per file)")
     ap.add_argument("--check_theta", action="store_true", help="theta* identifiability check only")
@@ -1303,6 +1327,10 @@ def main(argv=None) -> int:
         raise SystemExit("--row_split, --split_id and --response need --real")
     if a.calib and not (a.real and a.borrow):
         raise SystemExit("--calib needs --real and --borrow")
+    if a.emu_intercept and not a.real:
+        raise SystemExit("--emu_intercept is for the PlantSim streams only (--real plant0 | plant1 | plant1-replay)")
+    if a.emu_intercept and a.retrieval_only:
+        raise SystemExit("--emu_intercept acts on the fuser's likelihoods only: not with --retrieval_only")
     S = load_settings(a.tuned)
     if a.retrieval_only:
         a.s2 = []
@@ -1327,7 +1355,7 @@ def main(argv=None) -> int:
         cov = a.cov or ["none"]
         for seed in a.seeds:
             st = dim_real.make_real_stream(a.real, seed, batch=a.real_batch, row_split=a.row_split, split_id=a.split_id,
-                                           response=a.response)
+                                           response=a.response, intercept=a.emu_intercept)
             rec = screen_stream(st, S, M=a.particles, horizon=a.horizon, s2_modes=a.s2, cov_modes=cov, kappa=a.kappa,
                                 eval_kind="sobol", n_eval=a.n_eval, seed=seed, phase="real", sources=a.sources,
                                 M_query=m_query(st.fam.dth), mc_scale=a.mc_scale, borrow=borrow())

@@ -49,6 +49,12 @@ factory_aggregated.npz; the transforms of calib/run_plantSim_v3_std.py, init_pip
     --response emu y_s = y_sim(x_s, theta*_s) + 0.10 e, e from default_rng([54, split_id]), one per ROW: SYNTHETIC.
     The label, and so every random number of the filters, stays that of the stream without these options; split, id and
     response are in info (only where one of them is not the default).
+  Emulator intercept (v5.4, docs/notes/v54_spec.md; dim_screen --emu_intercept, any PlantSim stream; default off):
+    c = mean of y_s - y_sim(x, theta) over the 24 npz TEST rows inside the physical x box (heldout_rms()['in_box']['mean'],
+    +0.0224): simulator rows only, no physical row, no true theta of a stream.  --response emu: the same 24 rows with
+    synthetic responses y = y_sim(x, theta) + 0.10 e, e from default_rng([55, split_id]), c = the mean of their 24 errors
+    (sd about 0.02: the cost of correcting a bias that does not exist).  PlantProblem.intercept = c: dim_screen.lik_sim adds
+    it in every likelihood and in min SSE, not in the mean curves; info["emu_intercept"] records c, its rows and source.
   Noise sd sigma = 0.10 in the mean curve AND as the floor of s_t^2 (variant "floor"): the emulator's held-out error,
   RMS of y_s - y_sim(x, theta) over the npz TEST rows (the split above) inside the physical x box = 0.103 (24 rows;
   heldout_rms(); all 400 test rows: 0.189, most of them outside the box).  Not the misfit at the true theta of the
@@ -74,7 +80,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from .dim_screen import SOBOL_EVAL_SEED, sobol
+from .dim_screen import SOBOL_EVAL_SEED, lik_sim, sobol
 
 ROOT = Path(__file__).resolve().parents[2]
 REAL = ("plant0", "plant1", "plant1-replay")
@@ -84,6 +90,7 @@ X_COLS = ("W", "R", "M1", "M2", "Q")
 DESIGN_LO = np.array([10.0, 50.0, 1.0, 1.0, 50.0])      # physical x box (design ranges of W, R, M1, M2, Q)
 DESIGN_HI = np.array([15.0, 100.0, 3.0, 3.0, 100.0])
 SIGMA_PLANT = 0.10                                       # held-out emulator error inside the box (heldout_rms: 0.103)
+EMU_CAL_TAG = 55                                         # v5.4: default_rng([55, K]) of the synthetic calibration errors
 ROW_SPLITS = {"orig": (0, 0), "hist": (0, 120), "rev": (120, 200), "both": (0, 200)}       # positions of a level permuted
 RESPONSES = ("real", "emu")
 RCAM_REASON = ("RCAM wind jump is not suitable for the recall screen: y = Va + theta exactly (closed form, no "
@@ -166,6 +173,7 @@ class PlantProblem:
     """dim_screen problem: x = standardised (W, R, M1, M2, Q), theta = standardised arrival time (1-D)."""
     kind = "plant"
     unit = "min"
+    intercept = 0.0                                  # v5.4 emulator intercept c (make_real_stream(..., intercept=True))
 
     def __init__(self, prior_min=(3.0, 21.0), box=None):
         self.emu = emulator()
@@ -191,7 +199,7 @@ class PlantProblem:
 
     def min_sse(self, X, y, G: int = 1201):
         grid = np.linspace(self.lo[0], self.hi[0], G)
-        ys = self.ysim(X, grid[:, None])
+        ys = lik_sim(self, X, grid[:, None])
         return float(((np.asarray(y, float)[None, :] - ys) ** 2).sum(1).min())
 
 
@@ -224,6 +232,41 @@ def heldout_rms() -> dict:
         out[name] = dict(n=int(sel.sum()), rms=float(np.sqrt((r * r).mean())), mean=float(r.mean()))
     _HELD = out
     return out
+
+
+_HELD_SIM = None
+
+
+def heldout_in_box() -> tuple:
+    """The npz test rows inside the physical x box (those of heldout_rms): (x_s, y_s, theta_s, y_sim(x_s, theta_s)), the
+    simulator row by row as in heldout_rms."""
+    global _HELD_SIM
+    if _HELD_SIM is None:
+        emu = emulator()
+        X, y, th = emu.test
+        inb = np.all((X >= DESIGN_LO) & (X <= DESIGN_HI), 1)
+        xs, ys, ts = emu.x_s(X[inb]), emu.y_s(y[inb]), emu.theta_s(th[inb])
+        _HELD_SIM = (xs, ys, ts, np.array([emu.y_sim(xs[i:i + 1], ts[i:i + 1])[0, 0] for i in range(len(xs))]))
+    return _HELD_SIM
+
+
+def emu_intercept(response: str = "real", split_id=None) -> tuple:
+    """v5.4: the frozen emulator intercept c of a run and its record (module text).  real: c = heldout_rms()['in_box']['mean'];
+    emu: the same rows with y = y_sim(x, theta) + 0.10 e, e from default_rng([55, split_id]), c = the mean of y - y_sim."""
+    if response == "real":
+        h = heldout_rms()["in_box"]
+        return float(h["mean"]), dict(c=float(h["mean"]), rows=int(h["n"]), response="real",
+                                      source="mean of y_s - y_sim(x, theta), npz test rows inside the physical x box")
+    if response != "emu":
+        raise SystemExit(f"--response {response!r}: one of {', '.join(RESPONSES)}")
+    if split_id is None:
+        raise SystemExit("--emu_intercept with --response emu needs --split_id K (its synthetic calibration errors)")
+    f = heldout_in_box()[3]
+    y = f + SIGMA_PLANT * np.random.default_rng([EMU_CAL_TAG, int(split_id)]).standard_normal(len(f))
+    c = float((y - f).mean())
+    return c, dict(c=c, rows=int(len(f)), response="emu", rng=[EMU_CAL_TAG, int(split_id)],
+                   source=f"synthetic calibration errors of the npz test rows inside the box, default_rng([{EMU_CAL_TAG}, "
+                          f"{int(split_id)}])")
 
 
 def _batches(rows_idx, X_s, Y_s, TH_s, B, seg, reg, t0):
@@ -289,9 +332,10 @@ def emu_response(split_id: int, X_s, TH_s) -> np.ndarray:
     return f + SIGMA_PLANT * np.random.default_rng([54, int(split_id)]).standard_normal(len(X_s))
 
 
-def make_real_stream(name: str, seed: int, batch: int = 4, row_split: str = "orig", split_id=None, response: str = "real"):
+def make_real_stream(name: str, seed: int, batch: int = 4, row_split: str = "orig", split_id=None, response: str = "real",
+                     intercept: bool = False):
     """A dim_screen stream: batches (x, y, th, seg, reg, N), segments (tau, len, reg, revisit), fam = the problem.
-    row_split, split_id, response: the v5.3 redraws (module text)."""
+    row_split, split_id, response: the v5.3 redraws; intercept: the v5.4 emulator intercept on fam (module text)."""
     if name == "rcam":
         raise SystemExit(RCAM_REASON)
     if name not in REAL:
@@ -345,6 +389,8 @@ def make_real_stream(name: str, seed: int, batch: int = 4, row_split: str = "ori
                               "level changes at the segment boundaries"))
     if (row_split, response) != ("orig", "real"):
         info.update(row_split=row_split, split_id=int(split_id), response=response, synthetic_response=response == "emu")
+    if intercept:
+        prob.intercept, info["emu_intercept"] = emu_intercept(response, split_id)
     return SimpleNamespace(seed=int(seed), fam=prob, batches=batches, segments=segments,
                            label=name + ("[SEMI-SYNTHETIC]" if name == "plant1-replay" else "") + (f"[B{B}]" if B != 4 else ""),
                            semi_synthetic=(name == "plant1-replay"), info=info, th_info={})

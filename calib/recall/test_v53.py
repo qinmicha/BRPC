@@ -61,8 +61,13 @@ def cli(args: str) -> tuple:
 # ------------------------------------------------------------------------------------------------ old runs unchanged
 def t_defaults():
     """Without the new options: every batch, the JSON and the printed text of the code at BEFORE (run times apart)."""
-    jobs = [MAIN + " --borrow v52",
-            "--real plant1 --real_batch 20 --seeds 999 --s2 floor --particles 96 --M_query 96 --horizon 3"]
+    against(BEFORE, [MAIN + " --borrow v52",
+                     "--real plant1 --real_batch 20 --seeds 999 --s2 floor --particles 96 --M_query 96 --horizon 3"], "BRPC_V52_DIR")
+
+
+def against(before: str, jobs: list, env_dir: str) -> None:
+    """The command lines jobs and five streams of seed 998 with the code at commit before (a copy made with git archive, or
+    the folder named by the variable env_dir) and with this tree: batches, JSON and printed text equal (run times apart)."""
     code = ("import hashlib, json, sys\nfrom calib.recall import dim_real as R, dim_screen as D\nprint(D.__file__)\nh = []\n"
             "for n, b in (('plant0', 4), ('plant1', 4), ('plant1', 20), ('plant1-replay', 4), ('plant1-replay', 20)):\n"
             "    st = R.make_real_stream(n, 998, b)\n"
@@ -71,10 +76,10 @@ def t_defaults():
             "print(json.dumps(h))\n"
             "for i, a in enumerate(json.loads(sys.argv[1])):\n    print('job', i); D.main(a.split() + ['--json', f'r{i}.json'])")
     with tempfile.TemporaryDirectory() as td:
-        old = Path(os.environ["BRPC_V52_DIR"]) if os.environ.get("BRPC_V52_DIR") else Path(td) / "v52"
+        old = Path(os.environ[env_dir]) if os.environ.get(env_dir) else Path(td) / "tree"
         if not old.exists():
             old.mkdir()
-            tar = subprocess.run(["git", "-C", str(D.ROOT), "archive", BEFORE, "calib", D.TUNED, "physical_data.csv",
+            tar = subprocess.run(["git", "-C", str(D.ROOT), "archive", before, "calib", D.TUNED, "physical_data.csv",
                                   "factory_aggregated.npz", "nn_std.bundle.joblib"], stdout=subprocess.PIPE, check=True)
             subprocess.run(["tar", "-x", "-C", str(old)], input=tar.stdout, check=True)
         ps = []
@@ -91,12 +96,12 @@ def t_defaults():
         ok("both codes ran, each from its own tree", not any(p.returncode for p in ps)
            and old.resolve() != D.ROOT.resolve()
            and [Path(x[0]).resolve().parents[2] for x in L] == [old.resolve(), D.ROOT.resolve()])
-        ok(f"five streams: batches (x, y, theta, rows, labels), segments, label and info = the code at {BEFORE}, bit for bit",
+        ok(f"five streams: batches (x, y, theta, rows, labels), segments, label and info = the code at {before}, bit for bit",
            L[0][1] == L[1][1] and len(set(json.loads(L[0][1]))) == 5)
         for i, a in enumerate(jobs):
             x, y = (json.loads((Path(td) / w / f"r{i}.json").read_text(encoding="utf-8")) for w in ("old", "new"))
-            ok(f"JSON of a default run {'with --borrow v52' if 'borrow' in a else 'without --borrow'} = the code at {BEFORE}, key order "
-               "included", json.dumps(strip(x)) == json.dumps(strip(y)), f"{len(json.dumps(strip(x)))} characters")
+            ok(f"JSON of a default run ({' '.join(a.split()[:5])} ... {' '.join(a.split()[-4:])}) = the code at {before}, key "
+               "order included", json.dumps(strip(x)) == json.dumps(strip(y)), f"{len(json.dumps(strip(x)))} characters")
         txt = [re.sub(r"(seconds |; )[\d.]+( s\))?", r"\1T\2", "\n".join(x[2:])) for x in L]
         ok("... and the printed text", txt[0] == txt[1] and txt[0].count("MAE") > 20)
 
@@ -299,6 +304,22 @@ def t_calib_run():
 
 
 # ------------------------------------------------------------------------------------------------ launcher
+def sandbox(root: Path, launcher: Path):
+    """The launcher in a copy of the folders under root with a stand-in for python that writes its arguments as the JSON and
+    fails (exit 3) a run whose arguments hold $STUB_FAIL; returns go(fail, **env) -> the finished process."""
+    (root / "figs/recall/logs").mkdir(parents=True), (root / ".venv/Scripts").mkdir(parents=True)
+    shutil.copy(launcher, root / "figs/recall/logs")
+    py = root / ".venv/Scripts/python"
+    py.write_text('#!/bin/bash\n[ "$1" = -c ] && exit 0\ncase "$*" in *"$STUB_FAIL"*) exit 3 ;; esac\n'
+                  'for a in "$@"; do f=$a; done\necho "$*" > "$f"\n', encoding="utf-8")
+    py.chmod(0o755)
+
+    def go(fail="no such run", **env):
+        return subprocess.run(["/bin/bash", str(root / "figs/recall/logs" / launcher.name)], capture_output=True, text=True,
+                              env=dict(os.environ, STUB_FAIL=fail, **env))
+    return go
+
+
 def t_launcher():
     """The launcher in a copy of the folders with a stand-in for python that writes its arguments as the JSON."""
     if not LAUNCHER.is_file():
@@ -306,17 +327,7 @@ def t_launcher():
         return
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        (root / "figs/recall/logs").mkdir(parents=True), (root / ".venv/Scripts").mkdir(parents=True)
-        shutil.copy(LAUNCHER, root / "figs/recall/logs")
-        py = root / ".venv/Scripts/python"
-        py.write_text('#!/bin/bash\n[ "$1" = -c ] && exit 0\ncase "$*" in *"$STUB_FAIL"*) exit 3 ;; esac\n'
-                      'for a in "$@"; do f=$a; done\necho "$*" > "$f"\n', encoding="utf-8")
-        py.chmod(0o755)
-
-        def go(fail="no such run", **env):
-            return subprocess.run(["/bin/bash", str(root / "figs/recall/logs/s03_v53_run.sh")], capture_output=True,
-                                  text=True,
-                                  env=dict(os.environ, STUB_FAIL=fail, **env))
+        go = sandbox(root, LAUNCHER)
         out, log = root / Z.DIR, root / "figs/recall/logs/s03_v53_run.log"
         rc = go(fail="A2_s1041_k17.json", BRPC_V53_ARMS="A0 A2").returncode
         got = {p.stem for p in out.glob("*.json")}

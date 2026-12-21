@@ -928,3 +928,10 @@ Results (`figs/recall/s03/v5.3/tables.md`; seeds 1040-1042, 10 splits each; redr
    Reading: consistent with emulator mismatch making the posteriors overconfident. With real responses the entrance means are 0.14 to 0.70 min too low at 5 to 25 min
    (a shared bias), with emulator responses within 0.09 min. Emu also changes the noise, so this is not proof of a single cause.
 Open: independent PlantSim rows (needs new simulator output); no discrepancy term is in the theta filter, the natural place to act on 5.
+
+## v5.4: frozen emulator intercept, WITHDRAWN before evaluation (2026-12-20)
+Specification and the reason for withdrawal: docs/notes/v54_spec.md; the two consultations: docs/notes/astra_consults.md (5, 6). In short: the
+intercept estimable from the 24 simulator rows in the box (+0.022, SE 0.021) cannot be told from zero, and the emulator's bias has opposite projection
+on theta at low and high levels, so a constant correction would trade a gain at 15-30 min for a loss at 5-10 min. No run on the evaluation seeds. The
+code is on the branch, off by default. Next: new PlantSim output (at least 3600 rows) to test one frozen theta-dependent correction; until then the
+calibration limitation (coverage 0.78-0.87 at theta* < 30) is reported as it is.

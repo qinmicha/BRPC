@@ -1,6 +1,6 @@
 # v5.4 specification: a frozen emulator intercept (PlantSim)
 
-Status: written 2026-12-21 before any v5.4 run. Source: consultation 5 in docs/notes/astra_consults.md (recommendation adopted under the owner's
+Status: written 2026-12-20 (Chicago) before any v5.4 run. **WITHDRAWN before the evaluation runs (see the end).** Source: consultation 5 in docs/notes/astra_consults.md (recommendation adopted under the owner's
 instruction of 2026-12-21 to let those consultations settle decisions). A correction of the emulator within BRPC, not a new borrowing rule.
 
 ## Question
@@ -36,3 +36,14 @@ K6. Early first-visit ratio MAE(rule) / MAE(flat), both with the intercept, in A
 Keep the intercept if K1-K6 all hold; otherwise drop it. original, flat, wflat:0.1 and sgate:8 are reported beside, without a role.
 Screening evidence: overlapping redraws of one physical data set, the same seeds as v5.3, 3 seeds (smallest sign-flip p 0.25). An independent check
 needs new PlantSim output (consultation 5: at least 3600 rows, three independent 200-row panels per level).
+
+## Withdrawn (2026-12-20, before any run on seeds 1040-1042; no K1-K6 verdict)
+The internal code review found no defect but two design problems on development smoke runs (seed 999, split ids 950-958, wflat:0.25):
+c = +0.0224 has standard error 0.021 (24 rows), so the synthetic control draws c with sd 0.020 and K4 failed by construction (A4 early MAE +0.142,
+coverage 0.973 -> 0.831); and the bias depends on the level: the local projection bias b(c) is -0.353 - 12.99 c at 5 min but -0.719 + 21.19 c at 25 min,
+so any constant c > 0 helps 15-30 min and hurts 5-10 min (smoke A3: 5 min coverage 0.78 -> 0.47, 25 min 0.66 -> 1.00). Consultation 6
+(docs/notes/astra_consults.md) withdrew the recommendation: zero is the only constant correction that does not raise the bias at 5 or 25 min. The code
+(`--emu_intercept`, summarize_v54.py, test_v54.py) stays on the branch, off by default, internally reviewed, not externally reviewed and not used for any result.
+Next round (needs new PlantSim output, at least 3600 rows): one frozen theta-dependent correction d(theta) = 0.02815 clip((theta - 12) / 3, 0, 1), from the
+198 simulator test rows outside the box with theta >= 15; K1-K6 plus a per-level no-harm reading K7; seeds 1050-1052. Descriptive only, now: widening the
+intervals by 1.36 gives coverage 0.95 overall (0.85 at 10 min), width 1.26 -> 1.71 min, no change in MAE.

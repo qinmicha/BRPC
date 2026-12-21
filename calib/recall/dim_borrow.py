@@ -116,6 +116,11 @@ q025 <= theta* <= q975.  Minutes.
                  (laws: seg, reg = the level, pos = a - the segment's first batch, theta).
 The equal-tailed interval cannot hold a truth at the edge of the box (PlantSim: theta* = 30 min), whatever the law: the
 summary gives that level apart.
+
+Emulator intercept (v5.4, dim_screen --emu_intercept; dim_screen.lik_sim): y_sim + c in every place a rule evaluates the
+simulator against data: the filters' likelihoods (_ll, hence the predictive values of mix), pred's densities (the
+candidates' smoothed laws and the flat reference), pmix's projected errors and fc_se.  Not in the mean curves, their GP
+(gp_fit, ugate's draws, accum-pool's pooled curves) and the true-curve distances (evaluation): retrieval sees no c.
 """
 from __future__ import annotations
 
@@ -330,14 +335,14 @@ class Borrow:
     def ys_flat(self, c: int) -> np.ndarray:
         """y_sim of batch c's inputs on the flat theta law (the mean curve's theta set)."""
         if c not in self._ysTH:
-            self._ysTH[c] = self.prob.ysim(self.st.batches[c]["x"], self.mc.TH)
+            self._ysTH[c] = D.lik_sim(self.prob, self.st.batches[c]["x"], self.mc.TH)
         return self._ysTH[c]
 
     def cand_ys(self, name: str, pf, b: int, c: int) -> np.ndarray:
         """y_sim of batch c's inputs at the particles of batch b's smoothed law (cleared at every new segment)."""
         key = (name, b, c)
         if key not in self._cys:
-            self._cys[key] = self.prob.ysim(self.st.batches[c]["x"], pf.smo[b][0])
+            self._cys[key] = D.lik_sim(self.prob, self.st.batches[c]["x"], pf.smo[b][0])
         return self._cys[key]
 
     def draws(self, b: int) -> np.ndarray:
@@ -362,17 +367,18 @@ class Borrow:
     # ---- filters
     @staticmethod
     def _ll(pf, s: int, th: np.ndarray):
-        """pf.loglik(s, th) (the same arithmetic) and the simulator values (None for a batch without data)."""
+        """pf.loglik(s, th) (the same arithmetic) and the simulator values, intercept included (None for a batch without
+        data)."""
         d = pf.data[s]
         if d is None:
             return np.zeros(len(th)), None
         x, y, s2, a = d
         if pf.d > 1 and hasattr(pf.prob, "ysim32"):
-            ys = pf.prob.ysim32(x, th)
+            ys = D.lik_sim(pf.prob, x, th, f32=True)
             r = y.astype(np.float32)[None, :] - ys
             sse = (r * r).sum(1, dtype=np.float64)
             return ((a * (-0.5 * sse / s2)) if a != 1.0 else (-0.5 * sse / s2)), ys
-        ys = pf.prob.ysim(x, th)
+        ys = D.lik_sim(pf.prob, x, th)
         r = y[None, :] - ys
         if a != 1.0:
             return a * (-0.5 * (r * r).sum(1) / s2), ys
@@ -400,7 +406,7 @@ class Borrow:
         b, d = self.st.batches[s], pf.data[s]
         m = th.mean(0)
         y = np.asarray(b["y"], float)
-        L = float(((y - self.prob.ysim(b["x"], m[None, :])[0]) ** 2).mean())
+        L = float(((y - D.lik_sim(self.prob, b["x"], m[None, :])[0]) ** 2).mean())
         return m, (L, len(y)) + ((float("nan"), 0.0) if d is None else (float(d[2]), float(d[3])))
 
     def run(self, cache: dict, pf, a, w, flat_only: bool, tau: int, t: int, wf=None) -> dict:
@@ -713,7 +719,7 @@ class Borrow:
         """fc_se: sum_x (y_x - y_sim(x, est))^2 over batch b in the response's own units (nan without a batch)."""
         if b is None:
             return float("nan")
-        ys = self.prob.ysim(b["x"], np.asarray(est, float).reshape(1, -1))[0]
+        ys = D.lik_sim(self.prob, b["x"], np.asarray(est, float).reshape(1, -1))[0]
         return float(((np.asarray(b["y"], float) - ys) ** 2).sum())
 
     def _abs_err(self, est, th) -> np.ndarray:
