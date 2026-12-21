@@ -8325,3 +8325,102 @@ contribute 0. Partial-side at l1k0, n = 1 flat: left-only coverage 0.309 (below 
 mixed-side has no n = 1 query. Floor: per-stream median s_t^2 / 0.04 at lam 1 3.62-9.18, every stream's q05 above the floor
 (at it on at most about 5 % of the batches); at lam 0 1.00 in every stream (at the floor on about 50-75 % of the batches: q50 at
 it, q75 above); l1k4nf has l1k4's medians and every stream's q05 at or above 1 (under it on at most about 5 % of the batches).
+
+### v5.11 veto under sharp 1-D likelihoods (final 1-D screen) (2026-12-21)
+
+Fixed before any run: `docs/notes/v511_spec.md` (binding; design in consultation 20 of the consultation log in `docs/notes`:
+the last 1-D screen; no further tuning of the 1-D discrepancy likelihood). Code: `calib/recall/summarize_v511.py` and
+`test_v511.py` (new), `figs/recall/logs/s11_v511_run.sh` (new, gitignored: `git add -f`). No screen code: every rule and arm is
+an option the 1-D screen already has (no file under `calib` other than the two new ones changed). The launcher starts only if
+`summarize_v511.precheck` passes (v5.10's precheck, the two arms equal to v5.10's, lambda_0 1/2, the cut 1/3 at W = 0.25, and
+the rules below parsing to original, flat, wflat:0.02, mix:log:0 with mix:log:0 of share 0).
+
+**Runs.** The eight 1-D settings of v5.9 / v5.10 (`oned()` of s10, verbatim), 1024 particles, both phases, `--borrow_horizon 6
+--borrow_full --horizon 6 --steps --priors distance all flat --by_n --v44 --tuned figs/recall/s06/tuned_v56_wflat0.25.json
+--borrow flat original wflat:0.02 mix:log:0`, in v5.10's arms l0k0 (`--lam 0 --kappa cov-len:0 --s2 floor`, PRIMARY: correct
+simulator, no tempering) and l1k0 (`--lam 1 --kappa cov-len:0 --s2 floor`, diagnostic). Stream seeds 1120-1122: 48 runs.
+W = 0.25 and W = 0.02 are carried by the same runs, no paired configurations: the screen evaluates every listed borrow rule per
+run, original is the fixed rule (eps, W) = (0.45, 0.25) and wflat:0.02 is (0.45, 0.02) at the same eps. The screen records
+intervals (`streams[].steps`) only for the run's own W (distance = original's), so (0.45, 0.02) has MAE only; the specification
+uses it only as the MAE reference (reading 4), and v5.9's "score against (0.45, 0.02)" is reported as not available.
+
+**Cells** (interval queries t = tau + n - 1, as v5.9): flat = lo_local / hi_local; (0.45, 0.25) = distance's interval where
+original fires, else local; veto = the v5.8 veto unchanged: original's (distance's) interval where original fires and lam of
+mix:log:0 > 1/3 (= 2 W / (1 + 2 W) at W = 0.25; strictly, no tolerance, as v5.8's code), else flat's; at n > 6 the segment's
+n = 6 choice (frozen). The choice is composed per borrow record by v5.8's own `summarize_v58.compose` (through
+`summarize_v511.compose_veto`) and carried to the interval query of the same phase and t. Oracle (consultation 20, descriptive):
+at first-visit n = 1 the lower-scoring of the fixed rule's and flat's intervals, the fixed rule's elsewhere. MAE cells for
+reading 4: flat, (0.45, 0.02) = wflat:0.02, (0.45, 0.25) = original, veto (v5.8's composition).
+
+**Commands.** BRPC_V511_WORKERS default 5, BRPC_V511_PARTS default all eight settings (run longest first, then seeds, then
+arms); development only, both together and never the study seeds 1120-1122 (however written) or the study folder
+`figs/recall/s11/v5.11` (or inside it: symbolic links resolved, case ignored, and by identity when it exists; the guards are
+s10's verbatim): BRPC_V511_SEEDS, BRPC_V511_OUT (marked DEVELOPMENT in the START line, log in that folder). Then the summary,
+which needs all 48:
+
+    bash tools/mac/job.sh start v511 -- bash figs/recall/logs/s11_v511_run.sh
+    .venv/Scripts/python -m calib.recall.summarize_v511     # --dir figs/recall/s11/v5.11 --out <dir>
+
+Per run (1024 particles, one thread, 4 workers busy, from the smoke): H, P about 32 s, H_stairs80, P_stairs80 about 35 s,
+H_nr18w, P_nr18w about 10 s, H_nr10, P_nr10 about 6 s (alike in both arms). Smoke wall 85 s for 16 runs on 4 workers, so the
+study is about 4 min on 5 workers. Output `figs/recall/s11/v5.11/<setting>_s<seed>_<arm>.json` and `.txt`, `tables.md`,
+`summary.json`; log `figs/recall/logs/s11_v511_run.log` (START with date, commit, changed files under calib, counts, arms; DONE
+rc=, MISSING, ALLDONE; exit code 1 if a JSON is missing). A development set: `summarize_v511 --dir <runs> --seeds 999` (marked
+DEVELOPMENT SET; refused into the study folder or inside it).
+
+**Summary.** Validation (stops, naming the run): v5.10's description (`summarize_v510.check_run`) with v5.11's rules and
+lambda_0; v5.9's record checks (layout, borrow records of original and flat, interval records, matching); the extra rules as
+v5.8 checks them: wflat:0.02 fires exactly where original does, flat's error and estimate where it does not, history mass 0.98
+(mix:log:0 0.375) where it fires and 0 elsewhere, every error |estimate - theta*|, lam in [0, 1] and 0 where original does not
+fire, mix:log:0's estimate (1 - lam) flat + lam original, est_rec original's estimate where it fires, nan elsewhere; each
+interval record's N_t its borrow record's, and the design's (v5.10's rebuilt design and s_t^2 report checks); the two arms of a
+stream agree on the queries, N_t and truth; no stream twice; revisits exactly in H and P. Measures: v5.9's
+(`summarize_v59.block` / `combine`; per run phases pooled, seed means, settings weighted equally) for flat, (0.45, 0.25), veto and
+oracle, by arm x visit x n, per setting and aggregate, plus the H and P revisit aggregate. Readings (l0k0 decides; tolerance
+1e-9, nan fails; `summarize_v511.LIMITS`):
+1 mitigation, first visits n = 1, eight settings: premise S_fixed > S_flat (made explicit: without a positive excess there is
+nothing to mitigate and reading 1 is not met); a S_fixed - S_veto >= 0.5 (S_fixed - S_flat); b the veto's score below the fixed
+rule's (by more than 1e-9) in at least two seeds; c the veto's coverage >= 0.84.
+2 retention, revisits n <= 3, H and P combined: S_flat - S_veto >= (2/3) max(0, S_flat - S_fixed) (2/3 of the fixed rule's gain
+when positive, else >= 0; nan if the fixed gain is nan).
+3 v5.9's readings 1-3 unchanged (`summarize_v59.reading1/2/3`) on the veto and on the fixed rule, in both arms.
+4 v5.8's three 1-D MAE adoption checks (`summarize_v58.first_ratio_cond`, `gain_cond`; mean all-visit ratio of the veto below the
+fixed rule's), reported without a role.
+Claims: readings 1 and 2 in l0k0 = the narrow negative-transfer mitigation claim; the calibration-and-usefulness claim for the
+veto needs those and v5.9's readings 1-3 of the veto in l0k0; l1k0's readings are reported (and whether the veto meets v5.9's
+readings there too), no role. Reported besides: veto counts on the borrow records (`summarize_v58.counts`: borrows / blocked,
+blocked lost / avoided by MAE, lam < 1/5, lam = 1/3) by arm x setting x visit x n; blocked and borrowed matches by the interval
+score (d = S_fixed - S_flat per query: harmful d > 0 / beneficial d < 0 / ties; avoided, lost, net = S_veto - S_fixed) for
+n <= 6; the score decomposition of veto - fixed, veto - flat and fixed - flat in the scopes of readings 1, 2 and all n <= 3 (score
+= width + below penalty + above penalty; by setting with its contribution, batch size N_t, visit, and veto state borrows /
+blocked / not fired; every split adds up to the aggregate difference); the oracle against flat (consultation 20's 0.9528 x flat
+on v5.10's records); paired seed differences (`summarize_v52.agg`, descriptive); both arms' aggregate and per-setting tables.
+
+**Checks.** `python -m calib.recall.test_v511 [test ...]` (133 checks with the smoke, about 23 s; without it about 7 s;
+`BRPC_V511_SMOKE=<folder>` adds t_smoke): the veto by hand (lam exactly 1/3 does not borrow, 1/3 + 1e-12 does, n > 6 frozen at
+n = 6, no H no borrowing; lam > 1/3 <=> h > 1/2) and summarize_v511's constants equal to v5.8's; real 64-particle runs of both arms
+(every record check, the veto equal to v5.8's own `queries_1d` + `read_1d` and to the hand rule on every record, intervals,
+states, N_t and per-query measures by loops, a v5.10 record refused); v5.8's 24 1-D study records (30480 eligible queries): the
+veto equal to v5.8's, query for query; the summary on made-up records (48 runs, seeds 997-999, lam at and around 1/3) by loops
+(every measure, seed value, count and settings list per arm x visit x n x cell, readings 1-4 and v5.9's readings, veto counts,
+blocked by score, decomposition, oracle, table rows, each stop incl. the rules, lambda_0, the arms, the extra rules' identities and
+N_t; a development summary into the study folder refused); every reading at its limits (premise strict, a / c / 2 at, within
+1e-10, beyond 1e-6; b's two seeds incl. equal, within 1e-9 and nan; reading 2's two branches and nan; reading 3 per arm and cell;
+reading 4's limits; l1k0 without a role); the launcher with a stand-in for python (the 48 command lines from the specification,
+each = v5.10's command of the arm with wflat:0.02 mix:log:0 added, guards verbatim from s10, parts, skip, MISSING / exit 1, the
+commit and arms in START, order, development overrides both or none, study seeds 1120 / "999 1121" / 01122 refused and 1119 /
+1123 allowed, the study folder refused in twelve spellings incl. a symlink, other case and the firmlink path, and in other case
+before it exists, a folder beside it allowed, workers not a number refused, precheck stderr shown; precheck refusing an arm, the
+rules in another order or mix with a share).
+
+**Smoke** (seed 999, 16 runs, 4 workers, all rc 0; one seed, so every two-seed condition fails by construction). The summary
+validates every run; the veto equals v5.8's code on all 16 records and every interval, state and measure matches the loops over
+the raw records (t_smoke, 4416 queries per arm). l0k0: reading 1 premise met (first n = 1 score flat 0.1443, fixed 0.1741, veto
+0.1720), a not met (removed 0.0021 of the excess 0.0298, share 0.07), c not met (veto coverage 0.825; flat 0.902, fixed 0.832);
+reading 2 not met (fixed and veto gain -0.0015: in l0k0 the veto never blocks a revisit). l1k0: veto worse than fixed at first
+n = 1 (3.957 against 3.781, flat 3.678), reading 2 met (0.0439 >= 0.0296). v5.9's readings: none met for either cell in either arm
+(l0k0 veto early coverage 0.908, below 0.027 / above 0.065, score 0.1260 against flat's 0.1194; reading 2 24/26 conditions, fixed
+23/26; l1k0 1/26). Reading 4 not met in either arm (l0k0 first ratio 1.10 in H, 1.10 H_nr10, 1.12 P_nr10). Veto counts l0k0 first
+n = 1: 404 borrows, 29 blocked (12 lost / 16 avoided by MAE); none blocked in the stairs settings. Decomposition l0k0 first n = 1:
+veto - fixed -0.0021, all from the blocked queries (width -0.0033, below +0.0022, above -0.0010). Oracle: l0k0 0.946 x flat (fixed
+1.060, veto 1.055), l1k0 0.972.
