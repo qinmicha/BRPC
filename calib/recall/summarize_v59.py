@@ -29,8 +29,8 @@ Stops, naming the run, if one is missing or
   layout        the borrow records of a phase are not its batches t = 0..T-1 once each, in segments 0, 1, ... of n = 1..len
                 each (summarize_v56.layout_1d): a truncated phase stops;
   borrow        a record without a field, visits other than first / rev, flat fires, a rule fires without history, a rule
-                that does not fire is not the local estimate, original's history mass is not 1 - W where it fires (0
-                elsewhere), an error is not |estimate - theta*| (TOL);
+                that does not fire (flat: every record) has not the local estimate (its error, and the estimate itself: TOL),
+                original's history mass is not 1 - W where it fires (0 elsewhere), an error is not |estimate - theta*| (TOL);
   intervals     an interval record without a field or with a missing value; visits other than first / rev; n outside 1..6;
                 L > U; distance fires without its estimate and interval, or has an interval where it does not fire; the
                 flat source (trigger: the grid rule) does not fire exactly where distance does, or is not there the local
@@ -71,6 +71,12 @@ All pass: approximate early 90 % calibration on this generator (screening, 3 see
 16; the aids are descriptive): excess coverage with balanced tails = too wide; a persistent below-tail excess = location / shape
 error; failures shared by flat = the common likelihood / tempering; failures only where it fires = borrowing.  Avoid global
 narrowing when conditional undercoverage coexists; a score failure limits usefulness even if coverage passes.
+  Aids (aggregate, all visits, n = 1..3): a failure of reading 1's aggregate conditions has a direction (DIRS: under- or
+  over-coverage, a tail's excess above 0.08 or deficit below 0.02, an imbalance below > above or above > below beyond 0.03).
+  Shared by flat = the same direction failed by flat on all queries.  Where it fires = the same direction failed by (0.45, 0.25)
+  on the fired queries and not by flat on the same fired queries (paired: where nothing fires the two intervals are the same).
+  Also the paired fired-only differences (0.45, 0.25) minus flat of below, above and the signed tail difference below - above
+  (per seed, then mean, t interval, sign-flip p).
 """
 from __future__ import annotations
 
@@ -120,6 +126,8 @@ PAIRS = ((W25, FLAT), (W25, W02))
 LIMITS = dict(cov=(0.87, 0.93), tail=(0.02, 0.08), diff=0.03, seeds=2, het_cov=(0.84, 0.96), het_diff=0.06, score=0.95)
 TOL = Z.TOL
 NAN = float("nan")
+DIRS = ("under-coverage", "over-coverage", "below-tail excess", "below-tail deficit", "above-tail excess", "above-tail deficit",
+        "imbalance below > above", "imbalance above > below")    # the directions of reading 1's failures (aids)
 CLAIM = "approximate early 90 % calibration of the recall prior (eps 0.45, W 0.25) on this generator (screening evidence: 3 seeds)"
 NOCLAIM = "no calibration claim for the recall prior (eps 0.45, W 0.25)"
 KEY = ("excess coverage with balanced tails = too wide (dispersion)",
@@ -196,7 +204,10 @@ def borrow_checks(b: SimpleNamespace, W: float) -> list:
     e = b.elig
     bad = S6.identities(*({r: v[e] for r, v in y.items()} for y in (b.err, b.fired, b.hmass)), W)
     off = lambda err, est: not np.all(np.abs(err - np.abs(est - b.theta)) <= TOL)
-    return bad + [f"errors of {r} are not |estimate - theta*|" for r in RULES if off(b.err[r], b.est[r])] + (
+    # the estimates themselves (an error alone would pass an estimate reflected across theta*)
+    loc = [f"{r} does not fire and its estimate is not the local estimate" for r in RULES
+           if not np.all(np.abs(b.est[r] - b.est_loc)[~b.fired[r]] <= TOL)]
+    return bad + loc + [f"errors of {r} are not |estimate - theta*|" for r in RULES if off(b.err[r], b.est[r])] + (
         ["the local error is not |estimate - theta*|"] if off(b.loc, b.est_loc) else [])
 
 
@@ -506,34 +517,62 @@ def readings(M: dict) -> dict:
                 against_w02=w02)
 
 
+def directions(b: dict) -> list:
+    """The directions (DIRS, in that order) in which a block fails reading 1's four aggregate conditions (TOL; a nan value
+    fails without a direction: "<measure> nan")."""
+    L, d = LIMITS, b["below"] - b["above"]
+    tests = ((b["cov"], Z.lt(b["cov"], L["cov"][0]), Z.gt(b["cov"], L["cov"][1]), "coverage"),
+             (b["below"], Z.gt(b["below"], L["tail"][1]), Z.lt(b["below"], L["tail"][0]), "below-tail"),
+             (b["above"], Z.gt(b["above"], L["tail"][1]), Z.lt(b["above"], L["tail"][0]), "above-tail"),
+             (d, Z.gt(d, L["diff"]), Z.lt(d, -L["diff"]), "below - above"))
+    out = []
+    for i, (v, one, two, name) in enumerate(tests):
+        out += [DIRS[2 * i]] if one else []
+        out += [DIRS[2 * i + 1]] if two else []
+        out += [f"{name} nan"] if v != v else []
+    return out
+
+
 def aids(M: dict) -> dict:
-    """Interpretation aids (descriptive, no role; consultation 16): readings 1 and 2's conditions on flat and (0.45, 0.02);
-    reading 1's on (0.45, 0.25)'s fired-only and not-fired queries (aggregate, all visits, n = 1..3: not fired = flat's
-    intervals there); pattern flags of (0.45, 0.25): too wide = coverage above 0.93 with |below - above| <= 0.03 (aggregate);
-    below (above) excess = below - above above 0.03 (below -0.03) in the aggregate and in at least two seeds; shared by flat =
-    reading 1's aggregate conditions failed by (0.45, 0.25) that flat fails too; only where it fires = those that its
-    fired-only queries fail and its not-fired queries meet."""
-    out = {"cells": {}, "fired": {}}
+    """Interpretation aids (descriptive, no role; consultation 16; aggregate, all visits, n = 1..3): readings 1 and 2's
+    conditions on flat and (0.45, 0.02); reading 1's on the fired and not-fired queries of (0.45, 0.25) and of flat (not
+    fired: the same intervals); the failure directions of each (directions); pattern flags of (0.45, 0.25): too wide =
+    coverage above 0.93 with |below - above| <= 0.03; below (above) excess = below - above above 0.03 (below -0.03) in the
+    aggregate and in at least two seeds; shared by flat = its failure directions that flat has too (all queries); where it
+    fires (paired) = its failure directions that it has on the fired queries and flat on the same fired queries has not;
+    fired_paired = the paired fired-only differences (0.45, 0.25) minus flat of below, above and below - above (agg of the
+    per-seed differences, with both cells' values)."""
+    out = {"cells": {}, "fired": {}, "directions": {}}
     for c in (FLAT, W02, W25):
         r1, s1 = reading1(M["agg"]["all"][PRIMARY][c])
         r2 = reading2(M, c)
         out["cells"][c] = dict(r1=r1, r2=r2, r2_met=sum(x["met"] for x in r2), r2_n=len(r2))
+        out["directions"][c] = directions(M["agg"]["all"][PRIMARY][c])
     for f in FIRED:
-        out["fired"][f] = reading1(M["fired_agg"][f]["all"][PRIMARY][W25])[0]
+        for c in (W25, FLAT):
+            out["fired"][f"{c}, {f}"] = reading1(M["fired_agg"][f]["all"][PRIMARY][c])[0]
+            out["directions"][f"{c}, {f}"] = directions(M["fired_agg"][f]["all"][PRIMARY][c])
     A = M["agg"]["all"][PRIMARY][W25]
     d = A["below"] - A["above"]
     ds = {s: A["seeds"]["below"][s] - A["seeds"]["above"][s] for s in A["seeds"]["below"]}
-    fails = lambda cs: {c["what"] for c in cs[:4] if not c["met"]}
-    mine, flat = fails(out["cells"][W25]["r1"]), fails(out["cells"][FLAT]["r1"])
-    fired, notf = fails(out["fired"]["fired"]), fails(out["fired"]["not fired"])
+    mine, dr = out["directions"][W25], out["directions"]
     out["flags"] = {
         "too wide (coverage above 0.93, balanced tails)": bool(Z.gt(A["cov"], LIMITS["cov"][1]) and Z.le(abs(d), LIMITS["diff"])),
         "below-tail excess (aggregate and >= 2 seeds)": bool(Z.gt(d, LIMITS["diff"])
                                                              and sum(Z.gt(v, LIMITS["diff"]) for v in ds.values()) >= 2),
         "above-tail excess (aggregate and >= 2 seeds)": bool(Z.lt(d, -LIMITS["diff"])
                                                              and sum(Z.lt(v, -LIMITS["diff"]) for v in ds.values()) >= 2),
-        "reading 1 failures shared by flat": sorted(mine & flat),
-        "reading 1 failures only where it fires": sorted(mine & fired - notf)}
+        "reading 1 failures shared by flat (same direction)": [x for x in mine if x in dr[FLAT]],
+        "reading 1 failures where it fires (paired: flat on the same fired queries does not fail so)":
+            [x for x in mine if x in dr[f"{W25}, fired"] and x not in dr[f"{FLAT}, fired"]]}
+    R, F = (M["fired_agg"]["fired"]["all"][PRIMARY][c] for c in (W25, FLAT))
+    sv = lambda b, k: ({s: b["seeds"]["below"][s] - b["seeds"]["above"][s] for s in b["seeds"]["below"]} if k == "diff"
+                       else b["seeds"][k])
+    out["fired_paired"] = {}
+    for k in ("below", "above", "diff"):
+        r, f = sv(R, k), sv(F, k)
+        out["fired_paired"][k] = dict(agg({s: float(untie(r[s] - f[s])) for s in r}), rule=R["below"] - R["above"] if k == "diff"
+                                      else R[k], flat=F["below"] - F["above"] if k == "diff" else F[k])
     return out
 
 
@@ -592,15 +631,23 @@ def tables(M: dict, R: dict, AI: dict, dev: str, nruns: int, seeds: Sequence[int
     md += ["## Interpretation aids (descriptive, no role)", "", "Consultation 16: " + "; ".join(KEY) + ".", ""]
     md += table(["pattern of (0.45, 0.25) (module text, aids)", "value"],
                 [[k, (", ".join(v) or "none") if isinstance(v, list) else yn[v]] for k, v in AI["flags"].items()])
+    fp = AI["fired_paired"]
+    md += ["Paired on the fired queries (aggregate, all visits, n = 1..3), (0.45, 0.25) minus flat: "
+           + "; ".join(f"{w} {sd4(fp[k]['mean'])} ((0.45, 0.25) {sd4(fp[k]['rule'])}, flat {sd4(fp[k]['flat'])}; 95 % t "
+                       f"[{sd4(fp[k]['lo'])}, {sd4(fp[k]['hi'])}], sign-flip p {f4(fp[k]['p'])})"
+                       for k, w in (("diff", "below - above"), ("below", "below"), ("above", "above"))) + ".", ""]
     rows = []
     for c, x in AI["cells"].items():
-        rows.append([c, "all queries"] + [f"{val(z)} ({yn[z['met']]})" for z in x["r1"]] + [f"{x['r2_met']}/{x['r2_n']}"])
+        rows.append([c, "all queries"] + [f"{val(z)} ({yn[z['met']]})" for z in x["r1"]] + [f"{x['r2_met']}/{x['r2_n']}",
+                                                                                            ", ".join(AI["directions"][c]) or "none"])
     for f, cs in AI["fired"].items():
-        rows.append([W25, f"{f} only"] + [f"{val(z)} ({yn[z['met']]})" for z in cs] + ["-"])
-    md += ["Readings 1 and 2's conditions on other cells and on (0.45, 0.25)'s fired / not fired queries (aggregate, n = 1..3; "
-           "not fired = flat's intervals on those queries):"]
+        c, q = f.rsplit(", ", 1)
+        rows.append([c, f"{q} only"] + [f"{val(z)} ({yn[z['met']]})" for z in cs]
+                    + ["-", ", ".join(AI["directions"][f]) or "none"])
+    md += ["Readings 1 and 2's conditions on other cells and on the fired / not fired queries (aggregate, n = 1..3; not fired: "
+           "(0.45, 0.25)'s intervals are flat's), with the directions of reading 1's failures:"]
     md += table(["cell", "queries", "coverage", "below", "above", "abs(below - above)", "seeds (all four)",
-                 "reading 2 conditions met"], rows)
+                 "reading 2 conditions met", "failure directions"], rows)
     md += ["## Aggregate: eight settings weighted equally", "",
            "Per cell: settings with such queries, queries (fired) pooled, the measures (seed means of the settings, then their "
            "mean), coverage and score per seed. rev: H and P only."]

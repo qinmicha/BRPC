@@ -8186,7 +8186,7 @@ calibration on this generator (screening, 3 seeds). The score against (0.45, 0.0
 interpretation aids (too wide, a tail excess in the aggregate and two seeds, reading 1 failures shared by flat or only where it
 fires) are descriptive.
 
-**Checks.** `python -m calib.recall.test_v59 [test ...]` (113 checks, about 7 s; `BRPC_V59_SMOKE=<folder>` adds t_smoke): a
+**Checks.** `python -m calib.recall.test_v59 [test ...]` (119 checks, about 8 s; interpretation flags direction-matched and paired on fired queries after consultation 17; `BRPC_V59_SMOKE=<folder>` adds t_smoke): a
 hand-built record (every interval, per-query measure and block mean by hand, truth on L or U covered; each disagreement stops it,
 named, also within / beyond the tolerance; the pair catches flat endpoints, retrieval and truth that pass a run's own checks);
 real 64-particle runs (seed 999, H, eight segments: matching exact, every interval and measure by loops, fired / not fired,

@@ -975,3 +975,14 @@ figs/recall/s08/v5.8/{tables.md, summary.json}. Veto = original (eps 0.45, W 0.2
 - Caveat: 97 % of reading 3's improvement comes from theta* = 30 (91 % from its first batch); with 30 min excluded the margin is +0.0015 (diagnostic).
 - 1-D: readings 1-2 pass in all settings, but the eight-setting mean early ratio 0.5835 is not below (0.45, 0.25)'s 0.5788: veto for PlantSim only.
 Screening evidence (reused PlantSim rows, 3 seeds).
+
+## v5.9 (2026-12-21): calibration audit of the 1-D recall prior (eps 0.45, W 0.25) - no calibration claim (readings 1, 2 fail; 3 passes)
+Spec docs/notes/v59_spec.md (consultation 16), code 95f6b82 (+ summary-only fixes after consultation 17), 48 runs, seeds 1100-1102, figs/recall/s09/v5.9/{tables.md, summary.json}.
+Early (n <= 3) central 90 % intervals, eight settings equally weighted:
+- (0.45, 0.25): coverage 0.949, below-tail 0.044, above-tail 0.007 (reading 1 fails: too much coverage, no upper misses; 0 of 3 seeds). Reading 2: 19 / 26 conditions
+  (over-coverage in H rev, H_nr10, stairs; below-side imbalance in P first, P_nr10, P_nr18w). Reading 3 passes: width 0.645 vs flat 1.245, score 0.757 vs 1.370 (3 of 3 seeds).
+- flat: coverage 0.978, tails 0.017 / 0.005: the common filter over-covers; recall's over-coverage and missing upper tail are shared with flat.
+- Where it fires (paired with flat on the same queries): below - above +0.045 above flat's: borrowing adds misses below (estimates too high).
+- (0.45, 0.02): coverage 0.920 but below 0.068 / above 0.013; n = 1 first visits 0.843.
+- n = 4..6: all rules 0.957-0.965, above-tail ~0.001: the over-coverage and one-sided misses persist after the first batches.
+Reading: intervals are useful (half flat's width, score -45 %) but not calibrated: too wide overall (from the shared filter) and one-sided (truth almost never above).

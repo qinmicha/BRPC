@@ -347,6 +347,25 @@ def t_hand():
        "(1e-8), k_grid, window, visit, a query without an interval record, an interval record without a query, one twice, L > U "
        "(local and distance's), an interval where distance does not fire, none where it does, the flat source off the local "
        "interval or firing elsewhere, n = 7, a missing truth; a borrow error or history mass off", not bad, "; ".join(bad[:3]))
+    def reflect(rule, t, e=None):    # the estimate of rule at reset's batch t reflected across theta* (its error unchanged)
+        def f(j):
+            r = bo(j, "reset")[t]
+            r[rule]["est"] = 2.0 * r["theta_star"] - r[rule]["est"] if e is None else r[rule]["est"] + e
+        return f
+
+    def bc(edit, c="w25"):
+        j = copy.deepcopy(J[c])
+        edit(j)
+        return S.borrow_checks(S.borrow_1d(j), S.CFGS[c]["wflat"])
+    ok("borrow records: an estimate of a rule that does not fire reflected across theta* (its error unchanged) stops it: "
+       "original at a query, at a batch without history, flat where original fires; within 1e-10 it passes (where original "
+       "fires its estimate is the matching's: distance's)",
+       bc(reflect("original", 2)) == ["original does not fire and its estimate is not the local estimate"]
+       and bc(reflect("original", 0), "w02") == ["original does not fire and its estimate is not the local estimate"]
+       and bc(reflect("flat", 3)) == ["flat does not fire and its estimate is not the local estimate"]
+       and bc(reflect("flat", 3, 1e-10)) == [] and bc(reflect("original", 4)) == []
+       and any("estimate where it fires" in z for z in (lambda j: S.match(S.steps_1d(j), S.borrow_1d(j)))(
+           (lambda j: (reflect("original", 4)(j), j)[1])(copy.deepcopy(J["w25"])))))
     ok("... within the tolerance 1e-9 (1e-10 on the local estimate and on distance's estimate) it passes",
        stops("w02", setp("random", 1, "est_local", lambda v: v + 1e-10)) and stops("w02", setp("reset", 1, "est", lambda v: v + 1e-10, "distance")))
 
@@ -574,6 +593,35 @@ def t_summary():
            and RR["statement"] == (S.CLAIM if every else f"{S.NOCLAIM}: reading{'s' * (len(off) > 1)} {', '.join(off)} not met")
            and [c["scope"] for c in RR["conditions"]][5:27:2] == [f"{k} {v}" for k in S.SET1 for v in (
                ("first", "rev") if k in S.RECUR1 else ("first",))] + ["n = 1"])
+        def dirs(c, b, a):
+            out = []
+            for v, lo, hi, nm in ((c, 0.87, 0.93, "coverage"), (b, 0.02, 0.08, "below-tail"), (a, 0.02, 0.08, "above-tail"),
+                                  (b - a, -0.03, 0.03, "imbalance")):
+                if nm == "coverage":
+                    out += ["under-coverage"] * (v < lo - 1e-9) + ["over-coverage"] * (v > hi + 1e-9)
+                elif nm == "imbalance":
+                    out += ["imbalance below > above"] * (v > hi + 1e-9) + ["imbalance above > below"] * (v < lo - 1e-9)
+                else:
+                    out += [f"{nm} excess"] * (v > hi + 1e-9) + [f"{nm} deficit"] * (v < lo - 1e-9)
+            return out
+        dl = lambda cell, f=None: dirs(*(aggv(Q, cell, m, "1-3", fired=f)[0] for m in ("cov", "below", "above")))
+        mine = dl(B_)
+        AI, fl = X["aids"], list(X["aids"]["flags"])
+        ok(f"aids by loops: failure directions of (0.45, 0.25) {mine}, flat {dl(F_)}, on the fired queries "
+           f"{dl(B_, 'fired')} / flat {dl(F_, 'fired')}; shared by flat and where it fires (paired) from them",
+           AI["directions"][B_] == mine and AI["directions"][F_] == dl(F_) and AI["directions"][f"{B_}, fired"] == dl(B_, "fired")
+           and AI["directions"][f"{F_}, fired"] == dl(F_, "fired") and AI["directions"][f"{B_}, not fired"] == dl(B_, "not fired")
+           and AI["flags"][fl[3]] == [x for x in mine if x in dl(F_)]
+           and AI["flags"][fl[4]] == [x for x in mine if x in dl(B_, "fired") and x not in dl(F_, "fired")] and mine)
+        r_, f_ = aggv(Q, B_, "diff", "1-3", fired="fired"), aggv(Q, F_, "diff", "1-3", fired="fired")
+        dd = [0.0 if abs(r_[1][s] - f_[1][s]) < 1e-9 else r_[1][s] - f_[1][s] for s in DEV]
+        fp = AI["fired_paired"]["diff"]
+        sd_ = math.sqrt(sum((z - mean(dd)) ** 2 for z in dd) / 2)
+        ok("... the paired fired-only signed tail difference (0.45, 0.25) minus flat by loops: per seed, mean, t interval, "
+           "sign-flip p, both cells' values", all(abs(a - b) <= 1e-9 for a, b in (
+               (fp["mean"], mean(dd)), (fp["lo"], mean(dd) - TQ2 * sd_ / math.sqrt(3)), (fp["hi"], mean(dd) + TQ2 * sd_ / math.sqrt(3)),
+               (fp["p"], flip(dd)), (fp["rule"], r_[0]), (fp["flat"], f_[0])))
+           and all(abs(fp["v"][str(s)] - z) <= 1e-12 for s, z in zip(DEV, dd)) and "Paired on the fired queries" in md)
         ok("... the score against (0.45, 0.02): reported (ratio and per seed), no role",
            abs(RR["against_w02"]["ratio"] - A["score"] / aggv(Q, A_, "score", "1-3")[0]) < 1e-12
            and RR["against_w02"]["role"] == "reported, no role")
@@ -663,6 +711,12 @@ def t_summary():
             ([("P_nr18w", 999, "w25")], lambda r: bo(r, "random").pop(), ["phase random"]),
             ([("H", 999, "w02")], lambda r: bf(r, False)["flat"].__setitem__("fired", True), ["flat fires"]),
             ([("P", 997, "w25")], lambda r: bf(r, False)["original"].__setitem__("err", 9.0), ["original does not fire"]),
+            ([("P", 998, "w25")], lambda r: bf(r, False)["original"].__setitem__("est", 2 * bf(r, False)["theta_star"]
+                                                                                 - bf(r, False)["original"]["est"]),
+             ["original does not fire and its estimate is not the local estimate"]),
+            ([("H", 999, "w25")], lambda r: bf(r, True)["flat"].__setitem__("est", 2 * bf(r, True)["theta_star"]
+                                                                            - bf(r, True)["flat"]["est"]),
+             ["flat does not fire and its estimate is not the local estimate"]),
             ([("H_nr10", 998, "w25")], lambda r: bf(r, True)["original"].__setitem__("hmass", 0.98), ["history mass"]),
             ([("P_nr10", 999, "w02")], lambda r: bf(r, True)["original"].__setitem__("est", bf(r, True)["original"]["est"] + 0.01),
              ["errors of original are not"]),
@@ -684,8 +738,8 @@ def t_summary():
         ]
         bad = [f"{keys[0]} {w}" for keys, f, w in cases if not tamper(keys, f, *w)]
         ok("stops, naming the run: settings (horizon 3, the priors, particles, W, the tuned file, rules, the setting, v4.2, no "
-           "interval records), a truncated phase, the borrow records (flat fires, a non-firing rule not local, history mass, an "
-           "error), the interval records (one missing, truth, local estimate, firing, estimate where it fires, an interval where "
+           "interval records), a truncated phase, the borrow records (flat fires, a non-firing rule not local: its error, or its "
+           "estimate reflected across theta*; history mass, an error), the interval records (one missing, truth, local estimate, firing, estimate where it fires, an interval where "
            "distance does not fire, L > U, the flat source, a field missing), the pair (flat's endpoints, retrieval, truth), "
            "revisits outside H and P", not bad, "; ".join(bad[:3]))
         ok("... within the tolerance it passes (the local estimate moved by 1e-10)", tamper([("H_stairs80", 997, "w02")], de(1e-10)))
@@ -705,9 +759,15 @@ def t_summary():
         p_.write_text(keep, encoding="utf-8")
         ok("... every file restored: the summary passes again", refused(lambda: S.main(args)) is False)
         rel = ["figs/recall/s09/v5.9", "FIGS/recall/S09/V5.9", "figs/recall/s09/V5.9/dev", "./figs/recall/s09/../s09/v5.9"]
-        ok("a development summary (--seeds) whose --out is the study folder (no such folder here; case ignored): refused, "
-           "nothing written", all(refused(lambda o=o: S.main(args + ["--out", o]), "may not write to the study folder")
-                                  for o in rel) and not (D.ROOT / "figs/recall/s09").exists())
+        sf = D.ROOT / S.DIR                         # the study folder of this tree, there or not (its runs may be going on)
+        snap = lambda: (sf.parent.is_dir(), sf.is_dir(), sorted(p.name for p in sf.parent.iterdir()) if sf.parent.is_dir() else [],
+                        [(p.stat().st_mtime_ns if p.exists() else None) for p in (sf / "summary.json", sf / "tables.md",
+                                                                                  sf / "dev" / "summary.json")])
+        before = snap()
+        ok(f"a development summary (--seeds) whose --out is the study folder ({'there' if sf.is_dir() else 'not there'}; case "
+           "ignored): refused before anything is read or written", all(refused(lambda o=o: S.main(args + ["--out", o]),
+                                                                              "may not write to the study folder") for o in rel)
+           and snap() == before)
         keep_dir = S.DIR
         try:
             study = d / "study"                     # an existing study folder (S.DIR made absolute for the check)
@@ -861,12 +921,47 @@ def t_readings():
        and not ag(run_m(M0, lambda M: setb(A(M), below=0.07, above=0.02, seeds=dict(below=(0.07, 0.04, 0.04),
                                                                                     above=(0.02,) * 3))))[fl[1]]
        and ag(run_m(M0, lambda M: setb(A(M), below=0.01, above=0.07)))[fl[2]])
-    m1 = run_m(M0, lambda M: (setb(A(M), cov=0.95), setb(M["agg"]["all"][S.PRIMARY][F_], cov=0.98),
-                              setb(M["fired_agg"]["fired"]["all"][S.PRIMARY][B_], cov=0.95)))
-    m2 = run_m(M0, lambda M: (setb(A(M), cov=0.95), setb(M["agg"]["all"][S.PRIMARY][F_], cov=0.90),
-                              setb(M["fired_agg"]["not fired"]["all"][S.PRIMARY][B_], cov=0.95)))
-    ok("aids: a reading 1 failure shared by flat; one only where it fires (the not-fired queries meet it)",
-       ag(m1)[fl[3]] == ["coverage"] and ag(m1)[fl[4]] == ["coverage"] and ag(m2)[fl[3]] == [] and ag(m2)[fl[4]] == [])
+    D_ = S.DIRS
+    lim = [(dict(cov=0.87 - e), D_[0]) for e in eps] + [(dict(cov=0.93 + e), D_[1]) for e in eps]
+    lim += [(dict(below=0.08 + e, above=0.06), D_[2]) for e in eps] + [(dict(below=0.02 - e, above=0.03), D_[3]) for e in eps]
+    lim += [(dict(above=0.08 + e, below=0.06), D_[4]) for e in eps] + [(dict(above=0.02 - e, below=0.03), D_[5]) for e in eps]
+    lim += [(dict(below=0.065 + e, above=0.035), D_[6]) for e in eps] + [(dict(below=0.035, above=0.065 + e), D_[7]) for e in eps]
+    got = [S.directions(dict(blk(), **kv, diff=0.0)) for kv, _ in lim]
+    ok("aids, the direction of a reading 1 failure: each of the eight (under- / over-coverage, below / above-tail excess / "
+       "deficit, imbalance either way) at the limit none, within 1e-10 none, 1e-6 beyond that one alone; a nan coverage fails "
+       "without a direction ('coverage nan')",
+       got == [w for _, d in lim[::3] for w in ([], [], [d])] and S.directions(blk(cov=math.nan)) == ["coverage nan"]
+       and S.directions(blk(0.95, 0.10, 0.01)) == [D_[1], D_[2], D_[5], D_[6]], str(got))
+    FA = lambda M, c, f="fired": M["fired_agg"][f]["all"][S.PRIMARY][c]
+    AF = lambda M: M["agg"]["all"][S.PRIMARY][F_]
+    sh, wf = fl[3], fl[4]
+    m = [run_m(M0, lambda M: setb(A(M), cov=0.95)),                                              # flat over-covers too (0.98)
+         run_m(M0, lambda M: setb(A(M), cov=0.85)),                                              # under against flat's over
+         run_m(M0, lambda M: setb(A(M), below=0.09, above=0.05)),                                # below excess, flat's deficit
+         run_m(M0, lambda M: setb(A(M), below=0.04, above=0.01))]                                # above deficit like flat's
+    ok("aids, shared by flat = the same direction: over-coverage with flat over-covering yes; under-coverage against flat's "
+       "over-coverage no (the same measure, the other direction); a below-tail excess against flat's deficit no; an above-tail "
+       "deficit like flat's yes", [ag(z)[sh] for z in m] == [[D_[1]], [], [], [D_[5]]]
+       and S.aids(m[1])["directions"][F_] == [D_[1], D_[3], D_[5]])
+    m = [run_m(M0, lambda M: (setb(A(M), cov=0.85), setb(FA(M, B_), cov=0.85))),                  # flat on the fired: 0.98
+         run_m(M0, lambda M: (setb(A(M), cov=0.85), setb(FA(M, B_), cov=0.85), setb(FA(M, F_), cov=0.86))),
+         run_m(M0, lambda M: (setb(A(M), cov=0.85), setb(FA(M, B_), cov=0.85), setb(FA(M, F_), cov=0.86),
+                              setb(FA(M, B_, "not fired"), cov=0.90), setb(FA(M, F_, "not fired"), cov=0.90))),
+         run_m(M0, lambda M: (setb(A(M), cov=0.85), setb(FA(M, F_), cov=0.86))),                 # the fired ones meet it
+         run_m(M0, lambda M: (setb(A(M), cov=0.85), setb(FA(M, B_), cov=0.95), setb(FA(M, F_), cov=0.95)))]
+    ok("aids, where it fires = paired on the fired queries: under-coverage there with flat on the same queries covering yes; "
+       "with flat under-covering the same queries no (also when the not-fired queries meet it: populations are not compared); "
+       "the fired queries meeting it no; over-coverage on them (another direction) no", [ag(z)[wf] for z in m] == [[D_[0]], [], [], [], []])
+    sd = dict(below=(0.10, 0.08, 0.06), above=(0.01, 0.02, 0.03))
+    mp = run_m(M0, lambda M: (setb(FA(M, B_), below=0.08, above=0.02, seeds=sd), setb(FA(M, F_), below=0.02, above=0.01)))
+    fp = S.aids(mp)["fired_paired"]
+    h = TQ2 * 0.03 / math.sqrt(3)
+    ok("aids, paired fired-only differences (0.45, 0.25) minus flat, per seed then over the seeds: below - above (0.08, 0.05, "
+       "0.02): mean 0.05, t interval +- 4.303 x 0.03 / sqrt 3, sign-flip p 0.25, with both cells' values; below, above",
+       all(abs(a - b) < 1e-9 for a, b in ((fp["diff"]["mean"], 0.05), (fp["diff"]["lo"], 0.05 - h), (fp["diff"]["hi"], 0.05 + h),
+                                           (fp["diff"]["p"], 0.25), (fp["diff"]["rule"], 0.06), (fp["diff"]["flat"], 0.01),
+                                           (fp["below"]["mean"], 0.06), (fp["above"]["mean"], 0.01), (fp["above"]["flat"], 0.01)))
+       and [round(v, 12) for v in fp["diff"]["v"].values()] == [0.08, 0.05, 0.02])
     ok("the limits, cells and runs of the specification", S.LIMITS == dict(cov=(0.87, 0.93), tail=(0.02, 0.08), diff=0.03, seeds=2,
                                                                          het_cov=(0.84, 0.96), het_diff=0.06, score=0.95)
        and S.TOL == 1e-9 and S.PEN == 20.0 and S.SEEDS == (1100, 1101, 1102) and S.DIR == "figs/recall/s09/v5.9"
