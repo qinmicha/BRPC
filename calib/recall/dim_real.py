@@ -82,6 +82,21 @@ factory_aggregated.npz; the transforms of calib/run_plantSim_v3_std.py, init_pip
     the number and s_L the sample sd (ddof 1) of the residuals of level L, a = sign(b) max(|b| - tau, 0) (v57_estimate).
     info["emu_corr"]: version, form "v57", shape, response, levels, the block, a, b, tau, S, N, per level (minutes) n, s and
     h, rows (ids, sorted); V0: no rows, a = 0 (no correction).
+  Fresh panels (v5.12, docs/notes/v512_spec.md; --row_split v512 --panels CSV --split_id K, stream seed s; opt-in: without
+    v512 nothing here changes): the rows are those of the panel of seed s in a panel file verified against its manifest
+    (calib/recall/panels_v512.py: load, guard; the delivered file only with the study's seeds 1090-1092 and split ids 500-529,
+    a development file never with them), not physical_data.csv, and no row is discarded (no historical duplicate).  Row id
+    = position in the panel sorted by CustomerLbd_min then t (level index l holds 200 l .. 200 l + 199).  v512_rows: each
+    level's 200 ids permuted by default_rng([56, s, l]); at 15-30 min block j = K mod 10 (20 rows) is the calibration block and
+    the other 180 are screened; at 5 and 10 min the first 180 of the permutation are screened; screening order
+    default_rng([53, K, l]) of the sorted screening ids (v5.5's rule on 200 ids).  Chunks (V512_CHUNKS): v5.5's, and plant1
+    at 20 rows all 180 (9 batches per level: the cross-fitted monotone P20).  Responses: real, or emu = y_sim(x, theta*) +
+    0.10 e with e from default_rng([54, K]) indexed by the panel's row id (emu_response).  Residuals y_s - y_sim(x, theta*)
+    cached per panel file (sha256), seed, response and K (panel_residuals).  --emu_corr VERSION needs --emu_corr_form v57:
+    v5.7's estimator on the panel's calibration rows of the version's levels (emu_corr_v512).  Label, and so the random
+    numbers, as v5.5's streams (plant1-replay[SEMI-SYNTHETIC][B20] ...).  info: row_split v512, split_id, response,
+    v512 (panel file, sha256, kind, panel id, seed; block, chunks, per level calibration and screening ids, the batches' row
+    ids), emu_corr (as v5.7's with panel, panels_sha256).
   Noise sd sigma = 0.10 in the mean curve AND as the floor of s_t^2 (variant "floor"): the emulator's held-out error,
   RMS of y_s - y_sim(x, theta) over the npz TEST rows (the split above) inside the physical x box = 0.103 (24 rows;
   heldout_rms(); all 400 test rows: 0.189, most of them outside the box).  Not the misfit at the true theta of the
@@ -137,6 +152,8 @@ CORR_FORMS = ("v55", "v57")                              # --emu_corr_form: v5.5
 V57_SCALE = 20.0                                         # v5.7: h(theta) = (theta / 20) clip((theta - 12) / 3, 0, 1), minutes
 CORR_SHAPE_V57 = ("d(theta) = a h(theta), h(theta) = (theta / 20) clip((theta - 12) / 3, 0, 1), theta in minutes, at each "
                   "particle's theta")
+V512 = "v512"                                            # --row_split v512: the fresh panels of v5.12 (module text)
+V512_CHUNKS = {**V55_CHUNKS, ("plant1", 20): [(0, 180)]}              # v5.5's chunks and the cross-fitted monotone P20
 RCAM_REASON = ("RCAM wind jump is not suitable for the recall screen: y = Va + theta exactly (closed form, no "
                "discrepancy), so theta = y - x on every row; no theta level is revisited (closest pair 2.5 m/s apart); "
                "rows 3000-5999 hold theta = 0 (an artifact of the generator).")
@@ -539,16 +556,163 @@ def emu_corr_v57(version: str, seed: int, split_id, response: str = "real") -> t
     return e["a"], dict(rec, **e, rows=[int(r) for r in rows])
 
 
+def v512_rows(seed: int, split_id) -> dict:
+    """v5.12 (module text): {level index l: (calibration ids, sorted; screening ids, in screening order)} of the panel of stream
+    seed s for split id K, row ids 0..1199 of the panel (200 per level, none discarded).  Asserts the disjointness of the two
+    and 180 screened ids per level."""
+    j, out = v55_block(split_id), {}
+    for l in range(6):
+        perm = np.random.default_rng([V55_CAL_TAG, int(seed), l]).permutation(np.arange(200 * l, 200 * l + 200))
+        if l in V55_UPPER:
+            blk = np.arange(V55_BLOCK * j, V55_BLOCK * (j + 1))
+            cal, scr = perm[blk], np.delete(perm, blk)
+        else:
+            cal, scr = perm[:0], perm[:V55_SCREEN]
+        order = np.random.default_rng([V55_ORDER_TAG, int(split_id), l]).permutation(np.sort(scr))
+        if len(order) != V55_SCREEN or len(set(order.tolist())) != V55_SCREEN or np.intersect1d(cal, order).size:
+            raise AssertionError(f"v5.12 rows of level {l}: calibration and screening ids not disjoint")
+        out[l] = (np.sort(cal), order)
+    return out
+
+
+def panels_of(panels, seed: int, split_id):
+    """v5.12: the verified panels of a file (panels_v512.load) after panels_v512.guard of the seed and split id."""
+    from . import panels_v512 as PV
+    if panels is None:
+        raise SystemExit(f"--row_split {V512} needs --panels CSV (the panel file, verified against its manifest)")
+    P = PV.load(panels)
+    PV.guard(P, seed, split_id)
+    return P
+
+
+_PRES: dict = {}
+
+
+def panel_arrays(P, seed: int) -> tuple:
+    """(X_s, TH minutes, TH_s, y_s real) of the rows of the panel of a seed (row ids 0..1199)."""
+    emu, d = emulator(), P.frame(seed)
+    TH = d["CustomerLbd_min"].to_numpy(float)
+    return emu.x_s(d[list(X_COLS)].to_numpy(float)), TH, emu.theta_s(TH), emu.y_s(d["NetRevenue"].to_numpy(float))
+
+
+def panel_residuals(panels, seed: int, response: str = "real", split_id=None) -> np.ndarray:
+    """v5.12: y_s - y_sim(x, theta*) of every row of the panel of a seed (index = row id): the real responses, or (emu) the
+    synthetic ones of split K (emu_response); cached per panel file (sha256), seed, response and K."""
+    from . import panels_v512 as PV
+    if response not in RESPONSES:
+        raise SystemExit(f"--response {response!r}: one of {', '.join(RESPONSES)}")
+    if response == "emu" and split_id is None:
+        raise SystemExit("--response emu needs --split_id K")
+    P = panels if isinstance(panels, SimpleNamespace) else PV.load(panels)
+    key = (P.key, int(seed), response, None if response == "real" else int(split_id))
+    if key not in _PRES:
+        X_s, _, TH_s, Y_s = panel_arrays(P, seed)
+        th, lev = np.unique(TH_s, return_inverse=True)
+        f = emulator().y_sim(X_s, th)[lev, np.arange(len(X_s))]
+        _PRES[key] = (Y_s if response == "real" else emu_response(split_id, X_s, TH_s)) - f
+    return _PRES[key].copy()
+
+
+def emu_corr_v512(version: str, panels, seed: int, split_id, response: str = "real") -> tuple:
+    """v5.12: (a, record) of v5.7's correction d(theta) = a h(theta) from the calibration rows (v512_rows) of the version's
+    levels in the panel of the seed, their residuals under the run's responses (panel_residuals) and theta* (v57_estimate).
+    V0: no rows, a = 0 (no correction)."""
+    from . import panels_v512 as PV
+    if version not in EMU_CORR:
+        raise SystemExit(f"--emu_corr {version!r}: one of {', '.join(EMU_CORR)}")
+    if response not in RESPONSES:
+        raise SystemExit(f"--response {response!r}: one of {', '.join(RESPONSES)}")
+    if split_id is None:
+        raise SystemExit("--emu_corr needs --split_id K (the calibration block)")
+    P = panels if isinstance(panels, SimpleNamespace) else PV.load(panels)
+    levels = EMU_CORR[version]
+    rec = dict(version=version, form="v57", shape=CORR_SHAPE_V57, response=response, levels=list(levels),
+               cal_block=v55_block(split_id), panel=P.panel(seed), panels_sha256=P.key)
+    if response == "emu":
+        rec["rng"] = [54, int(split_id)]
+    if not levels:
+        return 0.0, dict(rec, a=0.0, b=None, tau=None, S=0.0, N=0, per_level={}, rows=[])
+    cal = v512_rows(seed, split_id)
+    rows = np.sort(np.concatenate([cal[lv // 5 - 1][0] for lv in levels]))
+    e = v57_estimate(panel_residuals(P, seed, response, split_id)[rows], panel_arrays(P, seed)[1][rows])
+    return e["a"], dict(rec, **e, rows=[int(r) for r in rows])
+
+
+def make_panel_stream(name: str, seed: int, batch: int = 4, split_id=None, response: str = "real", corr=None,
+                      corr_form: str = "v55", panels=None):
+    """v5.12 (module text): the stream of the panel of a seed, --row_split v512; corr needs corr_form v57."""
+    B = int(batch)
+    if (name, B) not in V512_CHUNKS:
+        raise SystemExit(f"--row_split {V512} is for plant1-replay at 20 or 4 rows per batch and plant1 at 4 or 20, not {name} "
+                         f"at {B}")
+    if response not in RESPONSES:
+        raise SystemExit(f"--response {response!r}: one of {', '.join(RESPONSES)}")
+    if split_id is None or int(split_id) < 0:
+        raise SystemExit(f"--row_split {V512} needs --split_id K >= 0")
+    if corr_form not in CORR_FORMS:
+        raise SystemExit(f"--emu_corr_form {corr_form!r}: one of {', '.join(CORR_FORMS)}")
+    if corr is None and corr_form != "v55":
+        raise SystemExit(f"--emu_corr_form {corr_form} needs --emu_corr VERSION")
+    if corr is not None and corr not in EMU_CORR:
+        raise SystemExit(f"--emu_corr {corr!r}: one of {', '.join(EMU_CORR)}")
+    if corr is not None and corr_form != "v57":
+        raise SystemExit(f"--row_split {V512} --emu_corr: v5.12 uses v5.7's estimator (--emu_corr_form v57)")
+    P = panels_of(panels, seed, split_id)
+    emu, box = emulator(), _box()
+    prob = PlantProblem((1.0, 30.0), box)
+    X_s, _, TH_s, Y_s = panel_arrays(P, seed)
+    if response == "emu":
+        Y_s = emu_response(split_id, X_s, TH_s)
+    v12, chunks = v512_rows(seed, split_id), V512_CHUNKS[(name, B)]
+    plan = []
+    for lev, ch in ([(l, 0) for l in range(6)] if name == "plant1" else replay_order(seed, n_chunks=len(chunks))):
+        p0, n = chunks[ch]
+        plan.append((v12[lev][1][p0:p0 + n], lev))
+    batches, segments, seen = [], [], set()
+    for k, (rows, lab) in enumerate(plan):
+        bs = _batches(rows, X_s, Y_s, TH_s, B, k, lab, len(batches))
+        segments.append(dict(reg=lab, s0=0, len=len(bs), tau=len(batches), revisit=lab in seen))
+        seen.add(lab)
+        batches.extend(bs)
+    used = [r for b in batches for r in b["rows"]]
+    cal = np.concatenate([c for c, _ in v12.values()])
+    if len(used) != len(set(used)) or np.intersect1d(np.asarray(used, int), cal).size:
+        raise AssertionError("v5.12: a row used twice, or a calibration row in a batch")
+    info = dict(name=name, role=ROLE[name], semi_synthetic=(name == "plant1-replay"), rows=len(used), batch=B,
+                n_batches=len(batches), n_segments=len(segments), labels=[s["reg"] for s in segments],
+                prior_min=list(prob.prior_min), sd_y_s=float(np.std(Y_s)), sigma=prob.sigma, sigma_floor=prob.sigma_floor,
+                x_box=dict(lo=DESIGN_LO.tolist(), hi=DESIGN_HI.tolist()), heldout=heldout_rms(),
+                changepoints="level changes at the segment boundaries", row_split=V512, split_id=int(split_id),
+                response=response, synthetic_response=response == "emu",
+                v512=dict(panels=dict(file=P.rel, sha256=P.key, kind=P.kind, panel_id=P.panel(seed), seed=int(seed)),
+                          cal_block=v55_block(split_id), chunks=[list(c) for c in chunks],
+                          levels={str(5 * (l + 1)): dict(cal=c.tolist(), screen=s.tolist()) for l, (c, s) in v12.items()},
+                          rows=[int(r) for r in used]))
+    if corr is not None:
+        prob.corr_form = "v57"
+        prob.corr_a, info["emu_corr"] = emu_corr_v512(corr, P, seed, split_id, response)
+    return SimpleNamespace(seed=int(seed), fam=prob, batches=batches, segments=segments,
+                           label=name + ("[SEMI-SYNTHETIC]" if name == "plant1-replay" else "") + (f"[B{B}]" if B != 4 else ""),
+                           semi_synthetic=(name == "plant1-replay"), info=info, th_info={})
+
+
 def make_real_stream(name: str, seed: int, batch: int = 4, row_split: str = "orig", split_id=None, response: str = "real",
-                     intercept: bool = False, corr=None, corr_form: str = "v55"):
+                     intercept: bool = False, corr=None, corr_form: str = "v55", panels=None):
     """A dim_screen stream: batches (x, y, th, seg, reg, N), segments (tau, len, reg, revisit), fam = the problem.
     row_split, split_id, response: the v5.3 redraws (row_split v55: the v5.5 cross-fitting rows); intercept: the v5.4
     emulator intercept on fam; corr: the version of the v5.5 correction d(theta) on fam, None = off; corr_form: its shape and
-    estimator, v55 (default) or v57 (needs corr; module text)."""
+    estimator, v55 (default) or v57 (needs corr; module text); row_split v512 with panels: the v5.12 panel streams
+    (make_panel_stream)."""
     if name == "rcam":
         raise SystemExit(RCAM_REASON)
     if name not in REAL:
         raise SystemExit(f"--real {name!r}: one of {', '.join(REAL)} (rcam: refused)")
+    if row_split == V512:
+        if intercept:
+            raise SystemExit(f"--row_split {V512} with --emu_intercept: v5.12 keeps the intercept off")
+        return make_panel_stream(name, seed, batch, split_id, response, corr, corr_form, panels)
+    if panels is not None:
+        raise SystemExit(f"--panels is for --row_split {V512} only")
     if corr_form not in CORR_FORMS:
         raise SystemExit(f"--emu_corr_form {corr_form!r}: one of {', '.join(CORR_FORMS)}")
     if corr_form != "v55" and corr is None:

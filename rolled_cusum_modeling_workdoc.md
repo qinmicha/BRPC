@@ -8437,3 +8437,112 @@ veto - fixed -0.0021, all from the blocked queries (width -0.0033, below +0.0022
 reading, limit or run changed): the premise and share, reading 2's identical-decisions case, the claim scope and the pooled
 tables as above; the header's "three seeds" now follows the number of seeds (the smoke says "one seed"). On the smoke: l0k0 blocks
 0 of 840 early revisits (so its reading 2 is the fixed rule's revisit gain, -0.0015: not met), l1k0 7 of 840.
+
+### v5.12 preparation: joint correction x veto evaluation on fresh PlantSim panels (2026-12-21)
+
+Fixed before any code: `docs/notes/v512_spec.md` (binding; design in consultation 22 of the consultation log in `docs/notes`;
+the data request `docs/notes/plantsim_data_request.md`). This entry is the preparation (deliverables 1-4); the study waits for
+the delivered panels and runs only on them. Code: `calib/recall/panels_v512.py`, `summarize_v512.py` and `test_v512.py` (new),
+`figs/recall/logs/s12_v512_run.sh` (new, gitignored: `git add -f`); opt-in additions to `dim_real.py` (`V512`, `V512_CHUNKS`,
+`v512_rows`, `panels_of`, `panel_arrays`, `panel_residuals`, `emu_corr_v512`, `make_panel_stream`; `make_real_stream(...,
+panels=None)` dispatches only for `row_split="v512"`) and `dim_screen.py` (`--panels CSV`, `--row_split v512`, `--emu_corr` also
+with v512 and its refusal texts naming v512, one header fragment only for v512 runs); `summarize_v57.estimate(..., res=None)`
+and `summarize_v58.contents_plant(..., design=None)` take an optional argument (defaults unchanged).
+
+**Opt-in proof.** Four existing configurations at 1024 particles (dev seed 999, ids 950 / 951: v5.7 B3 = plant1-replay 20
+`--row_split v55` real V25 v57; v5.7 B6 = replay 4 emu Vall v57; v5.8 R4 and P20 = `--row_split both` with v5.8's tuned file and
+rules) run with the code of a3d65a8 (git archive) and with this tree: JSON (run times and the `--json` path apart, key order
+included) and printed text equal for all four. `test_v512 t_defaults` repeats this at 64 particles against 9d92925 (v5.7 real
+and synthetic correction runs, v5.8 R4 and P20, a default plant1 run, five streams of seed 998 bit for bit).
+
+**Panels (deliverable 1, `panels_v512.py`).** Delivered file `data/plantsim_v512/panels.csv`, manifest beside it
+(`panels.manifest.json`). Checks: schema (columns, empties, numbers, whole t / mode / W / R / M1 / M2 / Q, finite responses,
+mode 1, levels 5-30, sec = 60 min, (panel_id, CustomerLbd_min, t) unique so t may run over the panel or restart at each level,
+row_id unique if there), design (3 panels, 200 rows per level per panel, the physical box, R balanced per panel and level: 51
+values, four three times, 47 four times), isolation ((W, R, M1, M2, Q) distinct within a level over all panels and none equal to
+a physical_data.csv row at the same level, of ANY mode: stricter than the request's mode-1 wording). In the delivered file the
+panel ids in numeric (else text) order are the panels of seeds 1090, 1091, 1092; a development panel's seed is that of its id
+DEV<seed>. Rows sorted by level then t are row ids 0..1199 (the same order under either t numbering). `freeze` (once, on
+delivery) writes the manifest (sha256, bytes, per-panel digests and seeds, the facts of the checks, physical_data.csv's sha256,
+commit, time), never overwrites; `verify` re-checks everything; `guard`: the delivered file gives only the study streams (seed s
+with K = 500 + 10 (s - 1090) + j), development files never a study seed or id. `generate` writes development panels with the
+same schema and design from the emulator (`default_rng([512, s])`, panel ids DEV<s>, y_s = y_sim + A h57(theta) + 0.10 e, A =
+`--inject`, `--noise`), with a development manifest; refused for study seeds and inside `data/plantsim_v512/`.
+
+    .venv/Scripts/python -m calib.recall.panels_v512 freeze                           # on delivery, once
+    .venv/Scripts/python -m calib.recall.panels_v512 verify --study
+    .venv/Scripts/python -m calib.recall.panels_v512 generate <dir>/panels.csv --seeds 1190 1191 1192 [--inject 0.05] [--noise 0.03]
+
+**Freeze procedure (on delivery, before any run).** (1) Add `.gitattributes` with `data/plantsim_v512/* -text` (no line-ending
+conversion, so the sha256 stays the delivered bytes). (2) Commit the code as it stands and tag it (the frozen code; the launcher
+refuses the study from a tree with changed or new files under calib). (3) Put the file at `data/plantsim_v512/panels.csv`, run
+`panels_v512 freeze`, then `verify --study`. (4) Commit the CSV and its manifest together; if the data may not be pushed, commit
+the manifest only and write the CSV's sha256 into this workdoc. (5) If freeze fails (any check), return the delivery to its
+provider with the failing checks: no code change, no threshold change, no run.
+
+**Streams (deliverable 2).** `--row_split v512 --panels CSV --split_id K`: v5.5's cross-fitting geometry on the panel of the
+seed with no discard (200 ids per level): `default_rng([56, s, l])` permutation, calibration block j = K mod 10 (20 rows) at
+15-30 min, the other 180 screened; 5 and 10 min the first 180 (the other 20 rows of those levels are never read, by design: the
+same 180 screened rows per level everywhere); screening order `default_rng([53, K, l])`; v5.5's chunks (R20 120 + 60, R4 4 x 44,
+P4 180) and P20 = plant1 at 20 rows, all 180 screened rows of a level in 9 batches (cross-fitted monotone). Residuals cached per
+(file sha256, seed, response, K); the correction (v5.7's estimator only: `--emu_corr V --emu_corr_form v57`) from the panel's
+own calibration rows (`real_info.emu_corr` records panel, file sha256, rows, a, b, tau, S, per level). Synthetic responses (E
+arms): v5.5's `default_rng([54, K])` over the panel's rows. Labels as v5.5's, so the versions of a run share every random
+number.
+
+**Launcher (deliverable 3).** 1,080 jobs = 6 arms (R4 R20 P4 P20 E4 E20) x 3 panels x 10 splits x 6 versions (V0 V15 V20 V25 V30
+Vall); fixed retrieval, the veto, flat and W 0.02 are rules within each run (v5.8's configuration `--tuned
+figs/recall/s06/tuned_v56_wflat0.25.json --borrow flat original wflat:0.02 mix:log:0 sgate:8 pmix:1`), so the 2 x 2 of
+correction and retrieval adds no runs: the specification's count, by construction (`s12_v512_run.sh --count` prints the
+derivation). The study is refused unless `data/plantsim_v512/panels.csv` and its manifest exist and `panels_v512 verify --study`
+and `summarize_v512.precheck` pass, and only from committed code (no changed or new file under calib). BRPC_V512_WORKERS
+(default 4), _ARMS, _VERSIONS; development only, all four together: BRPC_V512_SEEDS, _IDS, _OUT, _PANELS (never study seeds
+1090-1092, ids 500-529; the output never in the study folder or the delivered folder; the panels never in the delivered folder,
+verified as development panels). A development summary refuses --dir / --out in either folder (real paths without case, and by
+identity).
+
+    bash tools/mac/job.sh start v512 -- bash figs/recall/logs/s12_v512_run.sh
+    .venv/Scripts/python -m calib.recall.summarize_v512                    # --dir figs/recall/s12/v5.12 --out <dir>
+    BRPC_V512_SEEDS="1190 1191 1192" BRPC_V512_IDS=950 BRPC_V512_OUT=<dir> BRPC_V512_PANELS=<dev panels.csv> \
+        bash figs/recall/logs/s12_v512_run.sh                              # a development set
+    .venv/Scripts/python -m calib.recall.summarize_v512 --dir <dir> --seeds 1190 1191 1192 --ids 950 --panels <dev panels.csv>
+
+**Summary (`summarize_v512.py`).** Validation per run (stops at the first problem): settings (v5.8's, with split v512, K,
+version, form v57, particles), contents and identities (summarize_v58's, with the v5.12 design), layout (panel sha256 / kind /
+id / seed, block, chunks, calibration and screening ids per level, batch row ids recomputed from the specification; no
+calibration row screened), the correction recomputed from the panel's residuals (`summarize_v57.estimate`), v5.5's version
+checks, a equal between arms of the same responses. The veto is composed per record (evidence under each correction) and
+assembled with the errors (corrected = V15-V30 held out, Vall at 5 and 10 min; baseline V0). Decision = K1-K7 of the veto,
+corrected against uncorrected (`summarize_v55.kread`; B3 = R20, B4 = E20, B5 = R4, B6 = E4, B7 = P4), and v5.8's readings 1-4 on
+the corrected assembly (reading 1 over R4 R20 P4 P20, P20 the cross-fitted monotone stream); all must pass. Broad first-visit
+claim: also reading 3 without 30 min. K2's precision flag as v5.7 (`summarize_v57.BORDER` 7.5e-7: within it the six-decimal PITs
+do not decide K2; reported with the verdict K2 the other way). Beside: correction x veto interaction per arm and visit (paired),
+absolute first-visit excess with ratio and its paired change, levelwise calibration 5-25 min (coverage, PIT, tails, width, sd;
+cancellation |PIT - 0.5|), b / tau / a per version, v5.8's tables for both assemblies, the secondary assembly's K1-K7.
+
+**Development smokes (deliverable 4; dev panels only).** Verdicts on development panels test the code, not the method: they
+carry no expectation for the study. Set 1 (noise 0.10, the model's sigma): panels seeds 1190-1192, A = 0 and A = 0.05, K = 950,
+1024 particles, the launcher at 4 workers: 108 runs each in 4 min 13 s (zero) and 4 min 14 s (injected); summaries in 3 s.
+Injected: a > 0 in every real run and version (V15-Vall means +0.031 to +0.036, b +0.041 to +0.049, tau 0.009 to 0.013),
+synthetic-response arms a about 0; K3 (R20 early MAE reduction) 0.56, decision fail on K2 and reading 1 R4 (one split,
+development data). Zero: real a mostly 0 (means -0.003 to 0), K3 -0.006 (fail), decision fail on K3, K7, reading 1 R4. Screen
+seconds per run at 1024 particles (4 busy workers): R4 9.3, R20 7.6, P4 4.3, P20 6.0, E4 9.3, E20 7.8, plus about 2 s start-up:
+the study's 1,080 runs take about 42 min on 4 workers (about 34 min on 5), the summary well under a minute. Set 2 (noise 0.03, A
+= 0.025: about the residual sd and a of physical_data.csv in v5.7): panels seeds 1390-1392, K = 950, 108 runs (7.6 min on 2
+workers): tau 0.0028-0.0036 per version (v5.7's real data 0.0025-0.0035), a +0.021 to +0.022 in every real run and version, K3
+0.59; the decision passes end to end (K1-K7 and readings 1-4; reading 3 without 30 min not met, so no broad claim). On all three
+sets (3 panels each) the independent recomputation of `test_v512` (`hand`: from the JSONs alone) gives every K1-K7 and reading
+condition's value, limit and met of the summary, and the same decision.
+
+**Checks.** `python -m calib.recall.test_v512` (about 2 min): loader checks (each schema / design / balance / repeat / physical
+overlap problem found; row order irrelevant; t over the panel or per level), manifest (missing, changed file, changed manifest,
+kind rules, never overwritten, delivered freeze with a temporary DELIVERED, guard's ids, development seeds from the ids in
+non-ascending and different-digit orders), rows (= specification, blocks partition each upper level, disjoint, pairing of arms
+and versions, P20 9 batches per level, job count), isolation (another panel's change leaves a panel's stream, residuals and
+correction unchanged), correction (= v5.7's estimator by loops; injected detected, synthetic and zero not), CLI refusals,
+launcher (stand-in python: study refused without the delivered file and manifest, the 1,080 command lines, development refusals
+including output in the delivered folder, a dirty tree in study mode; real verification refuses a changed development file),
+decision truth table, K2 precision flag, the independent hand recomputation of every condition on the small runs, and 2 x 36
+small runs end to end with tampering stops and the development summary's folder refusals. Unchanged and passing: test_v55
+t_geometry t_value t_paths t_v0 t_cli, test_v57 all but t_launcher and t_defaults, test_v58 all but t_launcher and
+t_lambda_real.

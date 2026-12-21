@@ -118,7 +118,11 @@ for number): d(theta) = a h(theta), h(theta) = (theta / 20) clip((theta - 12) / 
 the same paths as v5.5's d (lik_sim through PlantProblem.corr); a = sign(b) max(|b| - tau, 0) from the same calibration rows
 (dim_real.v57_estimate: b the least-squares coefficient of h, tau from the per-level residual sd).  real_info emu_corr: form
 v57, a, b, tau, S, N, per level n, s, h, rows.
-Checks: python -m calib.recall.test_dim_screen, test_dim_borrow, test_dim_borrow_v52, test_v53, test_v54, test_v55, test_v57.  Summary: python -m
+v5.12 (docs/notes/v512_spec.md; PlantSim only): --row_split v512 --panels CSV (the fresh panels: dim_real.make_panel_stream,
+calib/recall/panels_v512.py; the stream seed picks the panel, the delivered file only with the study's seeds and split ids);
+--emu_corr VERSION with it needs --emu_corr_form v57 (v5.7's estimator on the panel's calibration rows).  Without --row_split
+v512 nothing changes (--panels alone is refused).  real_info: v512 (panel, rows) and emu_corr.
+Checks: python -m calib.recall.test_dim_screen, test_dim_borrow, test_dim_borrow_v52, test_v53, test_v54, test_v55, test_v57, test_v512.  Summary: python -m
 calib.recall.dim_summarize --dir <folder>; borrow rules: python -m calib.recall.dim_borrow_summarize --dir <folder>.
 """
 from __future__ import annotations
@@ -1256,10 +1260,13 @@ def brief(rec: dict) -> str:
     mcs = rec.get("mc_scale", {})
     arm = rec.get("real_info") or {}
     ei, ec, v5 = arm.get("emu_intercept"), arm.get("emu_corr"), arm.get("v55")
+    v12 = arm.get("v512")
     arm = ((f" row split {arm['row_split']}, id {arm['split_id']}, response {arm['response']}"
             + " [SYNTHETIC RESPONSE]" * arm["synthetic_response"]) if "row_split" in arm else "") + (
         f", emulator intercept c {ei['c']:+.6f} ({ei['source']})" if ei else "") + (
         f", calibration block {v5['cal_block']}" if v5 else "") + (
+        f", panel {v12['panels']['panel_id']} ({v12['panels']['kind']}, sha256 {v12['panels']['sha256'][:12]}), calibration block "
+        f"{v12['cal_block']}" if v12 else "") + (
         (f", emulator correction {ec['version']} (form v57): " + (
             f"a {ec['a']:+.6f} (b {ec['b']:+.6f}, tau {ec['tau']:.6f}, S {ec['S']:.4f}, N {ec['N']}, levels "
             f"{' '.join(map(str, ec['levels']))} min; {ec['shape']})" if ec["N"] else "none (a = 0)"))
@@ -1330,7 +1337,8 @@ def main(argv=None) -> int:
     ap.add_argument("--real_batch", type=int, default=4, help="PlantSim rows per batch (the runner's default 4)")
     ap.add_argument("--row_split", default="orig", help="v5.3, plant1 and plant1-replay: the batches from permuted rows of "
                     "each level: orig (off), hist, rev (plant1-replay at 20 rows), both; v5.5: v55 = the cross-fitting rows "
-                    "(calibration block K mod 10, screening order of K, chunks of the v5.5 arms); needs --split_id")
+                    "(calibration block K mod 10, screening order of K, chunks of the v5.5 arms); v5.12: v512 = the fresh panels "
+                    "(needs --panels); needs --split_id")
     ap.add_argument("--split_id", type=int, default=None, metavar="K", help="number of the row permutation / synthetic noise")
     ap.add_argument("--response", default="real", help="v5.3: real, or emu = y_sim at the true theta + 0.10 N(0, 1) "
                     "[SYNTHETIC RESPONSE]; needs --split_id")
@@ -1347,6 +1355,9 @@ def main(argv=None) -> int:
     ap.add_argument("--emu_corr_form", default="v55", metavar="FORM",
                     help="v5.7, with --emu_corr only: v55 (default, the v5.5 correction) or v57 = d(theta) = a h(theta), "
                          "h = (theta / 20) clip((theta - 12) / 3, 0, 1), a = sign(b) max(|b| - tau, 0) (dim_real.v57_estimate)")
+    ap.add_argument("--panels", default=None, metavar="CSV",
+                    help="v5.12, with --row_split v512 only: the panel file (verified against its manifest beside it; "
+                         "calib/recall/panels_v512.py); the stream seed picks the panel")
     ap.add_argument("--tuned", default=TUNED)
     ap.add_argument("--json", default=None, help="write the record(s) here (atomic; one seed and phase per file)")
     ap.add_argument("--check_theta", action="store_true", help="theta* identifiability check only")
@@ -1368,13 +1379,15 @@ def main(argv=None) -> int:
         raise SystemExit("--emu_intercept is for the PlantSim streams only (--real plant0 | plant1 | plant1-replay)")
     if a.emu_intercept and a.retrieval_only:
         raise SystemExit("--emu_intercept acts on the fuser's likelihoods only: not with --retrieval_only")
+    if a.panels is not None and a.row_split != "v512":
+        raise SystemExit("--panels is for --row_split v512 only (v5.12)")
     if a.emu_corr is not None:
         if not a.real:
-            raise SystemExit("--emu_corr is for the PlantSim streams only (--real plant1 | plant1-replay --row_split v55)")
-        if a.row_split != "v55":
-            raise SystemExit(f"--emu_corr needs --row_split v55 (its calibration rows), not {a.row_split}")
+            raise SystemExit("--emu_corr is for the PlantSim streams only (--real plant1 | plant1-replay --row_split v55 | v512)")
+        if a.row_split not in ("v55", "v512"):
+            raise SystemExit(f"--emu_corr needs --row_split v55 or v512 (their calibration rows), not {a.row_split}")
         if a.emu_intercept:
-            raise SystemExit("--emu_corr with --emu_intercept: v5.5 keeps the intercept off")
+            raise SystemExit("--emu_corr with --emu_intercept: v5.5 and v5.12 keep the intercept off")
         if a.retrieval_only:
             raise SystemExit("--emu_corr acts on the fuser's likelihoods only: not with --retrieval_only")
     if a.emu_corr_form != "v55":
@@ -1408,7 +1421,7 @@ def main(argv=None) -> int:
         for seed in a.seeds:
             st = dim_real.make_real_stream(a.real, seed, batch=a.real_batch, row_split=a.row_split, split_id=a.split_id,
                                            response=a.response, intercept=a.emu_intercept, corr=a.emu_corr,
-                                           corr_form=a.emu_corr_form)
+                                           corr_form=a.emu_corr_form, panels=a.panels)
             rec = screen_stream(st, S, M=a.particles, horizon=a.horizon, s2_modes=a.s2, cov_modes=cov, kappa=a.kappa,
                                 eval_kind="sobol", n_eval=a.n_eval, seed=seed, phase="real", sources=a.sources,
                                 M_query=m_query(st.fam.dth), mc_scale=a.mc_scale, borrow=borrow())

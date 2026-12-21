@@ -250,9 +250,10 @@ def check_plant(rec: dict, arm: str, seed: int, K: int) -> list:
     return [f"{k} {got[k]} (expected {want[k]})" for k in want if got[k] != want[k]]
 
 
-def contents_plant(rec: dict, arm: str, seed: int) -> list:
-    """What a record lacks of its stream's design, and its impossible values (named without the values)."""
-    w, bo, Q = S6.design(arm, seed), rec["borrow"], rec["queries"]
+def contents_plant(rec: dict, arm: str, seed: int, design: SimpleNamespace = None) -> list:
+    """What a record lacks of its stream's design, and its impossible values (named without the values); design: the stream's
+    design (labels, queries, laws), default summarize_v56.design(arm, seed) (v5.12 passes its own chunks')."""
+    w, bo, Q = S6.design(arm, seed) if design is None else design, rec["borrow"], rec["queries"]
     cal = bo["calib"]
     nq, nl = len(w.queries), len(w.laws)
     bad = []

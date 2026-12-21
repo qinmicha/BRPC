@@ -111,13 +111,14 @@ def h(L: float) -> float:
     return L / 20.0 * min(max((L - 12.0) / 3.0, 0.0), 1.0)
 
 
-def estimate(rows, response: str, K: int) -> dict:
+def estimate(rows, response: str, K: int, res=None) -> dict:
     """The correction of calibration rows (ids of mode 1) recomputed from the specification (module text): a, b, tau, S, N and
-    per level (minutes, as strings) n, s, h; no rows: a = 0, b and tau none, S = 0."""
+    per level (minutes, as strings) n, s, h; no rows: a = 0, b and tau none, S = 0.  res: the residuals of every row (index =
+    row id, 200 rows per level), default dim_real.cal_residuals(response, K) (v5.12 passes a panel's)."""
     rows = [int(x) for x in rows]
     if not rows:
         return dict(a=0.0, b=None, tau=None, S=0.0, N=0, per_level={})
-    r = R.cal_residuals(response, K)[np.asarray(rows, int)]
+    r = (R.cal_residuals(response, K) if res is None else np.asarray(res, float))[np.asarray(rows, int)]
     lev = np.array([LEVELS[x // 200] for x in rows], float)          # theta* of a row: its level (200 rows per level)
     hs = np.array([h(L) for L in lev])
     S = float(np.sum(hs * hs))
