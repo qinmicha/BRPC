@@ -8378,25 +8378,30 @@ stream agree on the queries, N_t and truth; no stream twice; revisits exactly in
 (`summarize_v59.block` / `combine`; per run phases pooled, seed means, settings weighted equally) for flat, (0.45, 0.25), veto and
 oracle, by arm x visit x n, per setting and aggregate, plus the H and P revisit aggregate. Readings (l0k0 decides; tolerance
 1e-9, nan fails; `summarize_v511.LIMITS`):
-1 mitigation, first visits n = 1, eight settings: premise S_fixed > S_flat (made explicit: without a positive excess there is
-nothing to mitigate and reading 1 is not met); a S_fixed - S_veto >= 0.5 (S_fixed - S_flat); b the veto's score below the fixed
-rule's (by more than 1e-9) in at least two seeds; c the veto's coverage >= 0.84.
+1 mitigation, first visits n = 1, eight settings: premise S_fixed > S_flat + 1e-9 (a condition, Amendment 1: without a positive
+excess there is nothing to mitigate, reading 1 is not met and no share removed is reported); a S_fixed - S_veto >= 0.5 (S_fixed -
+S_flat); b the veto's score below the fixed rule's (by more than 1e-9) in at least two seeds; c the veto's coverage >= 0.84.
 2 retention, revisits n <= 3, H and P combined: S_flat - S_veto >= (2/3) max(0, S_flat - S_fixed) (2/3 of the fixed rule's gain
-when positive, else >= 0; nan if the fixed gain is nan).
+when positive, else >= 0; nan if the fixed gain is nan). The blocked revisits of this scope are counted and printed; where the
+veto blocks none, veto and fixed decisions there are identical, reading 2 reduces to a nonnegative fixed gain (equal negative
+gains are not met), and a pass is named preservation by identical decisions, not an improvement by the veto (Amendment 1).
 3 v5.9's readings 1-3 unchanged (`summarize_v59.reading1/2/3`) on the veto and on the fixed rule, in both arms.
 4 v5.8's three 1-D MAE adoption checks (`summarize_v58.first_ratio_cond`, `gain_cond`; mean all-visit ratio of the veto below the
 fixed rule's), reported without a role.
-Claims: readings 1 and 2 in l0k0 = the narrow negative-transfer mitigation claim; the calibration-and-usefulness claim for the
-veto needs those and v5.9's readings 1-3 of the veto in l0k0; l1k0's readings are reported (and whether the veto meets v5.9's
-readings there too), no role. Reported besides: veto counts on the borrow records (`summarize_v58.counts`: borrows / blocked,
+Claims (Amendment 1): readings 1 and 2 in l0k0 = the narrow negative-transfer mitigation claim; those and v5.9's readings 1-3
+of the veto, all in l0k0, = a calibration-and-usefulness claim for the veto limited to the correct simulator; a claim spanning
+both configurations also needs v5.9's readings 1-3 of the veto in l1k0 (`calibration_both`; the table's l1k0 line concerns
+those v5.9 readings alone; l1k0's readings 1 and 2 have no role); the fixed rule is a comparator only. Reported besides: veto counts on the borrow records (`summarize_v58.counts`: borrows / blocked,
 blocked lost / avoided by MAE, lam < 1/5, lam = 1/3) by arm x setting x visit x n; blocked and borrowed matches by the interval
 score (d = S_fixed - S_flat per query: harmful d > 0 / beneficial d < 0 / ties; avoided, lost, net = S_veto - S_fixed) for
-n <= 6; the score decomposition of veto - fixed, veto - flat and fixed - flat in the scopes of readings 1, 2 and all n <= 3 (score
+n <= 6, pooled over seeds and settings and so descriptive only (Amendment 1), with the equally weighted S_veto - S_fixed of the
+same queries beside each row and its decomposition (by setting, by the veto's state) per visit and n (on the smoke, l1k0
+first-visit n <= 3: pooled -0.0011, equally weighted +0.0511); the score decomposition of veto - fixed, veto - flat and fixed - flat in the scopes of readings 1, 2 and all n <= 3 (score
 = width + below penalty + above penalty; by setting with its contribution, batch size N_t, visit, and veto state borrows /
 blocked / not fired; every split adds up to the aggregate difference); the oracle against flat (consultation 20's 0.9528 x flat
 on v5.10's records); paired seed differences (`summarize_v52.agg`, descriptive); both arms' aggregate and per-setting tables.
 
-**Checks.** `python -m calib.recall.test_v511 [test ...]` (133 checks with the smoke, about 23 s; without it about 7 s;
+**Checks.** `python -m calib.recall.test_v511 [test ...]` (149 checks with the smoke, about 25 s; without it about 7 s;
 `BRPC_V511_SMOKE=<folder>` adds t_smoke): the veto by hand (lam exactly 1/3 does not borrow, 1/3 + 1e-12 does, n > 6 frozen at
 n = 6, no H no borrowing; lam > 1/3 <=> h > 1/2) and summarize_v511's constants equal to v5.8's; real 64-particle runs of both arms
 (every record check, the veto equal to v5.8's own `queries_1d` + `read_1d` and to the hand rule on every record, intervals,
@@ -8406,7 +8411,10 @@ veto equal to v5.8's, query for query; the summary on made-up records (48 runs, 
 blocked by score, decomposition, oracle, table rows, each stop incl. the rules, lambda_0, the arms, the extra rules' identities and
 N_t; a development summary into the study folder refused); every reading at its limits (premise strict, a / c / 2 at, within
 1e-10, beyond 1e-6; b's two seeds incl. equal, within 1e-9 and nan; reading 2's two branches and nan; reading 3 per arm and cell;
-reading 4's limits; l1k0 without a role); the launcher with a stand-in for python (the 48 command lines from the specification,
+reading 4's limits; l1k0 without a role; Amendment 1: no share without the premise, incl. a negative excess; reading 2 with
+no blocked revisit: equal positive and zero gains met and named preservation, equal negative gains not met; the l1k0 line and
+the both-configurations statement; blocked revisits, the equally weighted values beside the pooled net and their decomposition
+by loops; the seeds' wording from their number); the launcher with a stand-in for python (the 48 command lines from the specification,
 each = v5.10's command of the arm with wflat:0.02 mix:log:0 added, guards verbatim from s10, parts, skip, MISSING / exit 1, the
 commit and arms in START, order, development overrides both or none, study seeds 1120 / "999 1121" / 01122 refused and 1119 /
 1123 allowed, the study folder refused in twelve spellings incl. a symlink, other case and the firmlink path, and in other case
@@ -8424,3 +8432,8 @@ n = 1 (3.957 against 3.781, flat 3.678), reading 2 met (0.0439 >= 0.0296). v5.9'
 n = 1: 404 borrows, 29 blocked (12 lost / 16 avoided by MAE); none blocked in the stairs settings. Decomposition l0k0 first n = 1:
 veto - fixed -0.0021, all from the blocked queries (width -0.0033, below +0.0022, above -0.0010). Oracle: l0k0 0.946 x flat (fixed
 1.060, veto 1.055), l1k0 0.972.
+
+**Amendment 1** (consultation 21, the code review; written into `docs/notes/v511_spec.md` before launch; summary-only, no
+reading, limit or run changed): the premise and share, reading 2's identical-decisions case, the claim scope and the pooled
+tables as above; the header's "three seeds" now follows the number of seeds (the smoke says "one seed"). On the smoke: l0k0 blocks
+0 of 840 early revisits (so its reading 2 is the fixed rule's revisit gain, -0.0015: not met), l1k0 7 of 840.

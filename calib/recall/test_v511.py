@@ -501,6 +501,46 @@ def t_summary():
                                  "## Paired seed differences", "## l0k0: aggregate", "## l1k0: by setting"))
            and not T10.md_rows(md), str(T10.md_rows(md)[:2]))
 
+        # Amendment 1: blocked revisits, the equally weighted veto - fixed beside the pooled net, the seeds' wording
+        bad = []
+        for a in S.ARMS:
+            z = [q for k in S.RECUR1 for s in DEV for q in Q[a][k, s] if q["visit"] == "rev" and q["n"] <= 3]
+            d2 = R["arms"][a]["d2"]
+            if (d2["blocked"], d2["rev_queries"], d2["rev_H"], d2["identical"]) != (
+                    sum(q["state"] == "blocked" for q in z), len(z), sum(q["fired"] for q in z), not any(q["state"] == "blocked" for q in z)):
+                bad.append(f"{a} blocked revisits")
+            for k in list(S.SET1) + ["all"]:
+                for vis in ("first", "rev"):
+                    for n in S.NS:
+                        ng = "1-3" if n == "early" else n
+                        QQ = Q[a] if k == "all" else {key: v for key, v in Q[a].items() if key[0] == k}
+                        x, _ = T9.aggv(QQ, V_, "score", ng, vis)
+                        y, _ = T9.aggv(QQ, X_, "score", ng, vis)
+                        close(bad, f"{a} {k} {vis} {n} ew", SB[a][k][vis][n]["ew"], x - y if SB[a][k][vis][n]["queries"] else math.nan,
+                              1e-10)
+                        if k == "all":
+                            e = SB[a]["ew_decomposition"][vis][n]
+                            close(bad, f"{a} {vis} {n} ew decomposition total", e["total"]["score"], SB[a][k][vis][n]["ew"], 1e-10)
+                            close(bad, f"{a} {vis} {n} ew blocked part", e["state"]["blocked"]["value"]["score"], e["total"]["score"],
+                                  1e-10)
+                            close(bad, f"{a} {vis} {n} ew settings", sum(w["contribution"]["score"] for w in e["settings"].values()
+                                                                     if math.isfinite(w["contribution"]["score"])),
+                                  e["total"]["score"], 1e-10)
+        ok("Amendment 1 by loops: blocked revisits of reading 2's scope (count, queries, H, identical); beside each pooled row of "
+           "the blocked-by-score table the equally weighted S_veto - S_fixed (a setting: seed mean; all: settings weighted "
+           "equally), its decomposition (total = that value, all of it from the blocked queries, settings adding up)",
+           not bad, "; ".join(bad[:3]))
+        signs = sum((SB[a]["all"][v][n]["net"] > 1e-9) != (SB[a]["all"][v][n]["ew"] > 1e-9) for a in S.ARMS for v in ("first", "rev")
+                    for n in S.NS if SB[a]["all"][v][n]["queries"])
+        ok(f"... the pooled net and the equally weighted value are different numbers on these records ({signs} rows differ in "
+           "sign); the table says the pooled one is descriptive",
+           any(abs(SB[a]["all"]["first"]["early"]["net"] - SB[a]["all"]["first"]["early"]["ew"]) > 1e-6 for a in S.ARMS)
+           and "(interval queries, n <= 6; pooled, descriptive)" in md and "| net (pooled) | veto - fixed (equally weighted) |" in md)
+        txt = {n: S.tables(M, M1, R, VR, SB, DC, "x", 48, DEV[:n]) for n in (1, 2, 3)}
+        ok("the seeds' wording from the number of seeds (Amendment 1 review): one seed / two seeds / three seeds of one generator",
+           "Screening evidence: three seeds of one generator." in md and all(
+               f"Screening evidence: {w} of one generator." in txt[n] and sum(f"{v} of one generator" in txt[n] for v in S.NWORD.values()) == 1
+               for n, w in S.NWORD.items()))
         # the checks stop the summary
         def tamper(keys, f, *words):
             keep = {}
@@ -605,7 +645,7 @@ def comfortable() -> tuple:
         ag["first"]["1"] = {F_: blk(score=1.0), X_: blk(score=1.2), V_: blk(score=1.0, cov=0.88), S.ORACLE: blk()}
         hp = {ng: {c: blk(**good) for c in S.CELLS + (S.ORACLE,)} for ng in S.NGS}
         hp["1-3"] = {F_: blk(score=1.0), X_: blk(score=0.7), V_: blk(score=0.7), S.ORACLE: blk()}
-        return dict(sv=sv, agg=ag, rev_hp=hp)
+        return dict(sv=sv, agg=ag, rev_hp=hp, rev_hp_blocked=dict(queries=100, H=90, blocked=5))
 
     def marm():
         m = lambda first, rev, all_, gain: dict(first=dict(ratio=first, ratio_seeds={s: first for s in S.SEEDS}),
@@ -622,7 +662,9 @@ def t_readings():
        "arms; both claims; 4 + 1 conditions", R["mitigation"] and R["calibration"] and R["calibration_both"]
        and all(R["arms"][a]["met1"] and R["arms"][a]["met2"] and R["arms"][a]["r4"]["met"] and R["arms"][a]["v59"][c]["all"]
                for a in S.ARMS for c in (V_, X_)) and [len(R["arms"]["l0k0"][r]) for r in ("r1", "r2")] == [4, 1]
-       and R["statements"][0] == S.CLAIM1 and R["statements"][1].startswith(S.CLAIM2) and "in l1k0 too" in R["statements"][1])
+       and R["statements"][0] == S.CLAIM1 and R["statements"][1] == S.CLAIM2 + "; a claim spanning both configurations is "
+       "supported too: the veto also meets v5.9's readings 1-3 in l1k0" and R["v59_diag"]
+       and "limited to the correct simulator" in S.CLAIM2 and not R["arms"]["l0k0"]["d2"]["identical"])
 
     def run(edit, a="l0k0"):
         M, N = copy.deepcopy(M0), copy.deepcopy(N0)
@@ -665,6 +707,36 @@ def t_readings():
         ok(f"reading 2 ({what}): gains fixed {gf!r}, veto {gv!r} -> {'met' if want else 'not met'}",
            r["arms"]["l0k0"]["r2"][0]["met"] == want and r["arms"]["l0k0"]["met2"] == want
            and r["mitigation"] == want)
+    # Amendment 1: no share removed without the premise (S_fixed > S_flat + 1e-9)
+    for sf, sv, want in ((1.2, 1.1, 0.5), (1.0 + 2e-9, 1.0, 1.0), (1.0 + 1e-9, 1.0, None), (1.0, 1.0, None), (0.9, 1.0, None),
+                         (0.9, 0.95, None)):
+        r = run(lambda M, N, sf=sf, sv=sv: (setb(first(M, X_), score=sf), setb(first(M, V_), score=sv)))
+        d = r["arms"]["l0k0"]["d1"]
+        got = d["share"]
+        ok(f"share removed (Amendment 1): S_flat 1.0, S_fixed {sf!r}, S_veto {sv!r} -> "
+           f"{'share ' + format(want, 'g') if want is not None else 'premise not met: no share (nan, shown as -)'}",
+           (abs(got - want) < 1e-6 if want is not None else math.isnan(got)) and d["premise"] == (want is not None)
+           and d["premise"] == c1(r, 0) and abs(d["removed"] - (sf - sv)) < 1e-15, f"share {got}")
+    # Amendment 1: reading 2 where the veto blocks no revisit (veto and fixed gains identical)
+    hpb = lambda M, n: M["rev_hp_blocked"].__setitem__("blocked", n)
+    for g, nb, want, what in ((0.3, 0, True, "equal positive gains"), (0.0, 0, True, "equal zero gains"),
+                              (-1e-10, 0, True, "equal gains -1e-10 (within the tolerance)"),
+                              (-0.0015, 0, False, "equal negative gains (the smoke's -0.0015)"),
+                              (0.3, 3, True, "equal gains, 3 blocked revisits")):
+        r = run(lambda M, N, g=g, nb=nb: (setb(hp(M, X_), score=1.0 - g), setb(hp(M, V_), score=1.0 - g), hpb(M, nb)))
+        d = r["arms"]["l0k0"]["d2"]
+        note = S.IDENT.format(q=100)
+        ok(f"reading 2 with {what}: {'met' if want else 'not met'}; blocked revisits {nb} reported"
+           + ("; the pass named preservation by identical decisions (table note and the mitigation statement)" if want and not nb
+              else ""),
+           r["arms"]["l0k0"]["met2"] == want and d["blocked"] == nb and d["rev_queries"] == 100 and d["identical"] == (nb == 0)
+           and d["note"] == (note if nb == 0 else "")
+           and r["statements"][0] == ((S.CLAIM1 + f" (reading 2: {note})" if nb == 0 else S.CLAIM1) if want
+                                      else "no mitigation claim: reading 2 not met in l0k0")
+           and "preservation by identical decisions, not an improvement by the veto" in note, r["statements"][0])
+    r = run(lambda M, N: hpb(M, 0), a="l1k0")
+    ok("... l1k0 blocking no revisit changes no statement (no role)", r["statements"][0] == S.CLAIM1
+       and r["arms"]["l1k0"]["d2"]["identical"])
     # reading 3: v5.9's readings on the right blocks
     r = run(lambda M, N: setb(M["agg"]["all"]["1-3"][V_], cov=0.95))
     ok("reading 3: the veto's coverage 0.95 in l0k0 -> v5.9's reading 1 of the veto not met (the fixed rule's still met); "
@@ -679,7 +751,8 @@ def t_readings():
     ok("reading 3: the veto's score just above 0.95 x flat's -> v5.9's reading 3 not met", not r["arms"]["l0k0"]["v59"][V_]["passed"]["3"])
     r = run(lambda M, N: setb(M["agg"]["all"]["1-3"][V_], cov=0.5), a="l1k0")
     ok("reading 3 in l1k0 (diagnostic): the veto fails v5.9's reading 1 there -> the claim stands (l0k0), reported as not in l1k0",
-       r["calibration"] and not r["calibration_both"] and "in l1k0, the diagnostic configuration, the veto does not meet" in r["statements"][1])
+       r["calibration"] and not r["calibration_both"] and not r["v59_diag"] and r["statements"][1] == S.CLAIM2
+       + "; not a claim spanning both configurations: in l1k0, the diagnostic configuration, the veto does not meet v5.9's reading 1")
     r = run(lambda M, N: setb(first(M, V_), cov=0.5), a="l1k0")
     ok("readings 1-2 in l1k0 have no role: l1k0's reading 1 not met, the claims stand", r["mitigation"] and r["calibration"]
        and not r["arms"]["l1k0"]["met1"] and r["arms"]["l1k0"]["role"].startswith("reported"))
@@ -865,6 +938,13 @@ def t_smoke():
        "; ".join(bad[:3]) + f" ({time.perf_counter() - t0:.0f} s)")
     md = S.tables(M, M1, R, VR, SB, DC, "smoke", 16, (999,))
     P = R["arms"]["l0k0"]
+    e1 = {a: (SB[a]["all"]["first"]["early"]["net"], SB[a]["all"]["first"]["early"]["ew"]) for a in S.ARMS}
+    ok(f"... Amendment 1 on the smoke: l0k0 blocks {P['d2']['blocked']} of {P['d2']['rev_queries']} early revisits (the table and "
+       f"the note say a pass would be preservation by identical decisions); l1k0 blocks {R['arms']['l1k0']['d2']['blocked']}; "
+       f"first-visit early veto - fixed pooled / equally weighted: l0k0 {e1['l0k0'][0]:+.4f} / {e1['l0k0'][1]:+.4f}, l1k0 "
+       f"{e1['l1k0'][0]:+.4f} / {e1['l1k0'][1]:+.4f}; one seed of one generator",
+       P["d2"]["identical"] and P["d2"]["blocked"] == 0 and P["d2"]["note"] in md and "| 0 of 840 (840 H) |" in md
+       and "Screening evidence: one seed of one generator." in md and "three seeds" not in md and e1["l1k0"][0] < 0 < e1["l1k0"][1])
     ok(f"... readings on the smoke (one seed: every two-seed condition fails by construction): l0k0 first n = 1 score flat "
        f"{f4(P['d1']['S_flat'])} / fixed {f4(P['d1']['S_fixed'])} / veto {f4(P['d1']['S_veto'])}, veto coverage "
        f"{f4(P['d1']['cov'][V_])}; tables whole", not T10.md_rows(md) and not P["r1"][2]["met"], str(T10.md_rows(md)[:2]))

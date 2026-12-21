@@ -50,22 +50,27 @@ record with history).
 Readings (fixed before the runs; tolerance TOL = 1e-9 of summarize_v53: "<=" is <= x + TOL, ">=" is >= x - TOL, "<" is < x -
 TOL, ">" is > x + TOL, "in [a, b]" both; nan fails).  Readings 1 and 2 on l0k0 (primary) decide; on l1k0 reported, no role:
   1  mitigation, first visits n = 1, the aggregate over all eight settings (v5.9 aggregation), 90 % interval score:
-     premise  S_fixed > S_flat (a positive excess to mitigate; without it reading 1 is not met: nothing to mitigate);
+     premise  S_fixed > S_flat + 1e-9 (a positive excess to mitigate; without it reading 1 is not met: nothing to mitigate,
+              and no share removed is reported: Amendment 1);
      a  (S_fixed - S_veto) >= 0.5 (S_fixed - S_flat);
      b  the veto's score below (<) the fixed rule's in at least two seeds' aggregates;
      c  the veto's coverage >= 0.84.
   2  revisit retention, H and P combined (the mean of the two settings' values: v5.9 aggregation), early n <= 3, revisits:
      gain = S_flat - S_cell; gain(veto) >= (2/3) max(0, gain(fixed)) (the fixed rule's gain positive: two thirds of it; else
-     the veto's gain >= 0).
+     the veto's gain >= 0).  The number of blocked revisits in this scope is reported: where the veto blocks none, its decisions
+     there are the fixed rule's, the two gains are identical, and reading 2 reduces to a nonnegative fixed gain (equal negative
+     gains are not met); a pass there is preservation by identical decisions, not an improvement by the veto (Amendment 1).
   3  calibration and usefulness: v5.9's readings 1-3 (summarize_v59.reading1 / reading2 / reading3, unchanged: n = 1..3, all
      visits) on the veto and on the fixed rule, against flat, in both arms.  v5.9's "score against (0.45, 0.02)" is not
      available (no W = 0.02 interval: above).
   4  v5.8's 1-D MAE adoption checks (summarize_v58.first_ratio_cond, gain_cond and its eight-setting condition), reported, in
      both arms: first ratio of the veto <= 1.02 in each setting; revisit gain of the veto >= (2/3) max(0, gain of (0.45, 0.02))
      in H and P; mean over the eight settings of the early MAE ratio (all visits) of the veto below (<) that of (0.45, 0.25).
-Claims (l0k0): readings 1 and 2 met = a narrow negative-transfer mitigation claim under sharp likelihoods.  The
-calibration-and-usefulness claim needs readings 1 and 2 and v5.9's readings 1-3 of the veto in l0k0 too (the primary
-configuration; whether the veto also meets them in l1k0, the diagnostic one, is reported beside it).
+Claims (decided in l0k0, the primary configuration; Amendment 1): readings 1 and 2 met = a narrow negative-transfer
+mitigation claim under sharp likelihoods.  Readings 1 and 2 and v5.9's readings 1-3 of the veto, all in l0k0, support a
+calibration-and-usefulness claim for the veto limited to the correct simulator (l0k0).  A claim spanning both configurations
+also needs v5.9's readings 1-3 of the veto in l1k0 (calibration_both; l1k0's readings 1 and 2 have no role).  The fixed rule is
+a comparator only.
 Reported, no role:
   veto counts     per arm, setting (and pooled), visit and n = 1..6 / early (summarize_v58.counts): eligible, H (original
                   fires), borrows, blocked (H and lam <= 1/3) and of the blocked lost (beneficial match blocked: original's error
@@ -74,6 +79,9 @@ Reported, no role:
   blocked by score  the same on the interval queries (n <= 6) by the interval score: of the blocked, harmful (S_fixed > S_flat
                   by more than 1e-9: blocking helped), beneficial (S_fixed < S_flat: blocking hurt), ties; of the borrowed alike;
                   and the score changes of the veto against the fixed rule they carry (mean over the queries, pooled).
+                  Pooled over seeds and settings, so descriptive only (Amendment 1): beside each row the equally weighted veto -
+                  fixed (v5.9 aggregation), and the equally weighted decomposition of veto - fixed per visit and n (by setting,
+                  by the veto's state); the claims use the equally weighted aggregates.
   decomposition   the aggregate differences veto - fixed, veto - flat and fixed - flat of the score in a scope (first visits n =
                   1; revisits n <= 3 in H and P; all visits n <= 3), split additively by setting (its difference / the number of
                   settings with such queries), by batch size N_t of the query's batch, by visit, by borrow state (veto borrows /
@@ -137,7 +145,11 @@ SCOPES = {"first, n = 1": dict(vis="first", ns=(1,), settings=SET1),
 STATES = ("borrows", "blocked", "not fired")     # the veto's state at a query: borrows; original fires, lam <= 1/3; no H
 NS = S8.NS                                       # "1".."6", "early"
 CLAIM1 = "a narrow negative-transfer mitigation claim under sharp likelihoods (l0k0: the veto at first visits, retention at revisits)"
-CLAIM2 = "the calibration-and-usefulness claim for the veto (l0k0)"
+CLAIM2 = "the calibration-and-usefulness claim for the veto, limited to the correct simulator (l0k0)"
+IDENT = ("the veto blocks none of the {q} early revisits in H and P: there its decisions are the fixed rule's and the two gains "
+         "identical, so reading 2 reduces to a nonnegative fixed gain; a pass is preservation by identical decisions, not an "
+         "improvement by the veto")
+NWORD = {1: "one seed", 2: "two seeds", 3: "three seeds"}
 
 
 def _fail(msg: str) -> None:
@@ -356,7 +368,16 @@ def measures(X: Dict[str, Dict[int, SimpleNamespace]]) -> dict:
     hp = {ng: {c: S9.combine({k: sv[k]["rev"][ng][c] for k in RECUR1}) for c in cells} for ng in NGS}
     pairs = {f"{a} - {b}": {sc: S9.paired_seeds(blk_of(sv, ag, hp, sc, a), blk_of(sv, ag, hp, sc, b)) for sc in SCOPES}
              for a, b in PAIRS}
-    return dict(sv={k: {v: sv[k][v] for v in S9.visits(k)} for k in SET1}, agg=ag, rev_hp=hp, pairs=pairs)
+    return dict(sv={k: {v: sv[k][v] for v in S9.visits(k)} for k in SET1}, agg=ag, rev_hp=hp, pairs=pairs,
+                rev_hp_blocked=rev_blocked(X))
+
+
+def rev_blocked(X: Dict[str, Dict[int, SimpleNamespace]]) -> dict:
+    """Reading 2's scope (revisits n <= 3 in H and P), pooled over the seeds: queries, H (original fires) and the queries the
+    veto blocks (original fires, lam <= 1/3)."""
+    m = [(q, (q.n <= EARLY) & q.rev) for k in RECUR1 for q in X[k].values()]
+    return dict(queries=sum(int(z.sum()) for _, z in m), H=sum(int((z & q.fired).sum()) for q, z in m),
+                blocked=sum(int((z & (q.state == STATES[1])).sum()) for q, z in m))
 
 
 def blk_of(sv, ag, hp, scope: str, c: str) -> dict:
@@ -387,11 +408,13 @@ def _nmask(q: SimpleNamespace, n: str) -> np.ndarray:
     return q.n <= EARLY if n == "early" else q.n == int(n)
 
 
-def score_blocks(X: Dict[str, Dict[int, SimpleNamespace]]) -> dict:
+def score_blocks(X: Dict[str, Dict[int, SimpleNamespace]], M: dict) -> dict:
     """One arm (module text, "blocked by score"): {setting or "all": {visit: {n: counts}}} pooled over the seeds (and settings):
     queries, H, borrows, blocked; of the blocked harmful / beneficial / ties by the interval score (d = S_fixed - S_flat, ties
     |d| < 1e-9), of the borrowed alike; mean over the queries of [blocked] max(d, 0) (avoided), of [blocked] max(-d, 0) (lost);
-    net = lost - avoided = mean S_veto - mean S_fixed over the queries."""
+    net = lost - avoided = mean S_veto - mean S_fixed over the queries (pooled: descriptive).  Beside it ew = the equally
+    weighted S_veto - S_fixed of the same queries from the arm's measures M (a setting: its seed mean; all: settings weighted
+    equally); the decomposition of ew by setting and state per visit and n: "ew_decomposition" (decompose)."""
     keys = ("queries", "H", "borrows", "blocked", "blocked_harmful", "blocked_beneficial", "blocked_tie", "borrow_harmful",
             "borrow_beneficial", "borrow_tie")
     out = {}
@@ -414,9 +437,19 @@ def score_blocks(X: Dict[str, Dict[int, SimpleNamespace]]) -> dict:
                         av += float(np.sum(np.maximum(d, 0.0)[bl]))
                         ls += float(np.sum(np.maximum(-d, 0.0)[bl]))
                 nq = c["queries"]
+                ng = PRIMARY if n == "early" else n
+                B = M["agg"][vis][ng] if k == "all" else M["sv"][k].get(vis, {}).get(ng)
                 out[k][vis][n] = dict(c, avoided=av / nq if nq else NAN, lost=ls / nq if nq else NAN,
-                                      net=(ls - av) / nq if nq else NAN)
+                                      net=(ls - av) / nq if nq else NAN,
+                                      ew=B[VETO]["score"] - B[FIXED]["score"] if B and nq else NAN)
+    out["ew_decomposition"] = {vis: {n: decompose(X, f"{vis}, n {n}", VETO, FIXED, sc=bscope(vis, n)) for n in NS}
+                               for vis in ("first", "rev")}
     return out
+
+
+def bscope(vis: str, n: str) -> dict:
+    """The scope of a row of the blocked-by-score table pooled over the settings (decompose's sc)."""
+    return dict(vis=vis, ns=tuple(range(1, EARLY + 1)) if n == "early" else (int(n),), settings=SET1 if vis == "first" else RECUR1)
 
 
 def components(q: SimpleNamespace, c: str) -> dict:
@@ -425,12 +458,13 @@ def components(q: SimpleNamespace, c: str) -> dict:
     return dict(score=q.v[c]["score"], width=hi - lo, below=S9.PEN * np.maximum(lo - x, 0.0), above=S9.PEN * np.maximum(x - hi, 0.0))
 
 
-def decompose(X: Dict[str, Dict[int, SimpleNamespace]], scope: str, a: str, b: str) -> dict:
+def decompose(X: Dict[str, Dict[int, SimpleNamespace]], scope: str, a: str, b: str, sc: dict = None) -> dict:
     """One arm (module text, "decomposition"): the aggregate difference a - b of the score and its parts (COMP) in a scope of
     SCOPES, and its additive split by setting, batch size N_t, visit and the veto's state: per run the sum over the part's
     queries over the run's number of queries in the scope (nan without one), the mean over the seeds with such queries, the mean
-    over the settings with such queries; by setting: the setting's value over the number of those settings.  Queries pooled."""
-    sc = SCOPES[scope]
+    over the settings with such queries; by setting: the setting's value over the number of those settings.  Queries pooled.
+    sc: the scope itself (vis, ns, settings) instead of SCOPES[scope] (scope is then its name)."""
+    sc = sc or SCOPES[scope]
     Ns = sorted({int(v) for k in sc["settings"] for q in X[k].values() for v in q.N[np.isin(q.n, sc["ns"]) & S6.vmask(q, sc["vis"])]})
     groups = dict(N=[str(v) for v in Ns], visit=["first", "rev"], state=list(STATES))
     gkey = dict(N=lambda q: q.N.astype(str), visit=lambda q: np.where(q.rev, "rev", "first"), state=lambda q: q.state)
@@ -491,15 +525,16 @@ def reading1(M: dict, r: str = "1") -> tuple:
     sf, sv, sl = A[FIXED]["score"], A[VETO]["score"], A[FLAT]["score"]
     per = {s: dict(fixed=A[FIXED]["seeds"]["score"][s], veto=A[VETO]["seeds"]["score"][s], flat=A[FLAT]["seeds"]["score"][s],
                    lower=Z.lt(A[VETO]["seeds"]["score"][s], A[FIXED]["seeds"]["score"][s])) for s in A[VETO]["seeds"]["score"]}
-    cs = [cond(r, "aggregate", "premise: score of (0.45, 0.25) above flat's (a positive excess to mitigate)", sf, ">", sl),
+    cs = [cond(r, "aggregate", "premise: score of (0.45, 0.25) above flat's by more than 1e-9 (a positive excess to mitigate)",
+               sf, ">", sl),
           cond(r, "aggregate", "a: score removed by the veto, S_fixed - S_veto, against half the excess, 0.5 (S_fixed - S_flat)",
                sf - sv, ">=", LIMITS["share"] * (sf - sl)),
           cond(r, "seeds", "b: seeds whose veto score is below (<) the fixed rule's", sum(x["lower"] for x in per.values()), ">=",
                LIMITS["seeds"]),
           cond(r, "aggregate", "c: coverage of the veto", A[VETO]["cov"], ">=", LIMITS["cov"])]
-    det = dict(S_fixed=sf, S_veto=sv, S_flat=sl, excess=sf - sl, removed=sf - sv,
-               share=(sf - sv) / (sf - sl) if (sf - sl) and math.isfinite(sf - sl) else NAN,
-               cov={c: A[c]["cov"] for c in CELLS}, seeds=per)
+    pre = cs[0]["met"]                           # S_fixed > S_flat + 1e-9; else no share (Amendment 1)
+    det = dict(S_fixed=sf, S_veto=sv, S_flat=sl, excess=sf - sl, removed=sf - sv, premise=pre,
+               share=(sf - sv) / (sf - sl) if pre else NAN, cov={c: A[c]["cov"] for c in CELLS}, seeds=per)
     return cs, det
 
 
@@ -511,9 +546,12 @@ def reading2(M: dict, r: str = "2") -> tuple:
     lim = LIMITS["gain"] * max(0.0, g[FIXED]) if math.isfinite(g[FIXED]) else NAN
     cs = [cond(r, "H and P", "revisit gain of the veto (S_flat - S_veto) against (2/3) max(0, gain of (0.45, 0.25))", g[VETO],
                ">=", lim)]
+    bl = M["rev_hp_blocked"]
+    same = bl["blocked"] == 0
     return cs, dict(gain=g, seeds=gs, branch="fixed gain positive: 2/3 of it" if Z.gt(g[FIXED], 0.0) else
                     "fixed gain not positive: the veto's gain >= 0", queries={c: B[c]["queries"] for c in CELLS},
-                    score={c: B[c]["score"] for c in CELLS})
+                    score={c: B[c]["score"] for c in CELLS}, blocked=bl["blocked"], rev_queries=bl["queries"], rev_H=bl["H"],
+                    identical=same, note=IDENT.format(q=bl["queries"]) if same else "")
 
 
 def readings59(M: dict, cell: str) -> dict:
@@ -553,17 +591,22 @@ def readings(M: Dict[str, dict], M1: Dict[str, dict]) -> dict:
     cal = mit and P["v59"][VETO]["all"]
     off = [r for r, m in (("1", P["met1"]), ("2", P["met2"])) if not m]
     s1 = CLAIM1 if mit else f"no mitigation claim: reading{'s' * (len(off) > 1)} {', '.join(off)} not met in {PRIM}"
+    if mit and P["d2"]["identical"]:
+        s1 += f" (reading 2: {P['d2']['note']})"
     if cal:
-        s2 = CLAIM2 + (" (the veto meets v5.9's readings in l1k0 too)" if Dg["v59"][VETO]["all"] else
-                       " (in l1k0, the diagnostic configuration, the veto does not meet v5.9's readings: "
-                       + ", ".join(k for k, v in Dg["v59"][VETO]["passed"].items() if not v) + " not met)")
+        off9 = [k for k, v in Dg["v59"][VETO]["passed"].items() if not v]
+        s2 = CLAIM2 + ("; a claim spanning both configurations is supported too: the veto also meets v5.9's readings 1-3 in "
+                       f"{DIAG}" if not off9 else
+                       f"; not a claim spanning both configurations: in {DIAG}, the diagnostic configuration, the veto does not "
+                       f"meet v5.9's reading{'s' * (len(off9) > 1)} {', '.join(off9)}")
     else:
         why = (["the mitigation readings"] if not mit else []) + (
             [f"v5.9's reading{'s' * (sum(not v for v in P['v59'][VETO]['passed'].values()) > 1)} "
              + ", ".join(k for k, v in P["v59"][VETO]["passed"].items() if not v) + " of the veto"]
             if not P["v59"][VETO]["all"] else [])
         s2 = f"no calibration-and-usefulness claim for the veto: {' and '.join(why)} not met in {PRIM}"
-    return dict(arms=out, mitigation=mit, calibration=cal, calibration_both=cal and Dg["v59"][VETO]["all"], statements=[s1, s2],
+    return dict(arms=out, mitigation=mit, calibration=cal, calibration_both=cal and Dg["v59"][VETO]["all"],
+                v59_diag=Dg["v59"][VETO]["all"], statements=[s1, s2],
                 failed=[f"{a} {c['reading']} {c['scope']}: {c['what']}" for a in ARMS for c in out[a]["r1"] + out[a]["r2"]
                         if not c["met"]])
 
@@ -599,8 +642,8 @@ def tables(M: dict, M1: dict, R: dict, VR: dict, SB: dict, DC: dict, dev: str, n
           "threshold search, no rescue variants, no reversal of the l1k4 verdict. Interval [L, U] = the central 90 % filtered theta "
           "interval after batch t; x = theta* at batch t. Every history-eligible query; n = 1..6 (intervals), early n <= 3. Seeds: "
           "phases pooled; settings weighted equally (v5.9 aggregation). Score S = (U - L) + 20 [(L - x)+ + (x - U)+]. W = 0.02 is "
-          "the MAE reference only (same runs; the screen records intervals of the run's W only). Screening evidence: three seeds "
-          "of one generator.", ""]
+          "the MAE reference only (same runs; the screen records intervals of the run's W only). Screening evidence: "
+          f"{NWORD.get(len(seeds), f'{len(seeds)} seeds')} of one generator.", ""]
     md += mdtable(["cell", "interval / value", "role"],
                   [[FLAT, "lo_local / hi_local; flat", ROLE[FLAT]],
                    [FIXED, "distance.lo / hi where original fires, else local; original", ROLE[FIXED]],
@@ -608,9 +651,11 @@ def tables(M: dict, M1: dict, R: dict, VR: dict, SB: dict, DC: dict, dev: str, n
                    [W02, "wflat:0.02 (MAE only)", ROLE[W02]]])
     md += mdtable(["arm", "lam", "kappa", "s2", "what"], [[a, f"{x['lam']:g}", x["kappa"], x["s2"], LABEL[a]] for a, x in ARMS.items()])
     md += ["## Claims (l0k0)", ""] + [f"- **{s}**" for s in R["statements"]] + [
-        "", f"Mitigation (readings 1 and 2, l0k0): {YN[R['mitigation']]}. Calibration and usefulness (and v5.9's readings 1-3 of "
-        f"the veto, l0k0): {YN[R['calibration']]}; also in l1k0: {YN[R['calibration_both']]}. Reading 4 is reported without a role.",
-        ""]
+        "", f"Mitigation (readings 1 and 2, l0k0): {YN[R['mitigation']]}. Calibration and usefulness, limited to the correct "
+        f"simulator (readings 1 and 2 and v5.9's readings 1-3 of the veto, all in l0k0): {YN[R['calibration']]}. v5.9's readings "
+        f"1-3 of the veto in l1k0 (those readings alone; l1k0's readings 1 and 2 have no role): {YN[R['v59_diag']]}. A claim "
+        f"spanning both configurations (the l0k0 claim and those readings in l1k0): {YN[R['calibration_both']]}. The fixed rule is "
+        "a comparator only. Reading 4 is reported without a role (Amendment 1).", ""]
     md += ["## Readings 1 and 2 (l0k0 decides; l1k0 reported, no role)", ""]
     rows = []
     for a in ARMS:
@@ -625,7 +670,8 @@ def tables(M: dict, M1: dict, R: dict, VR: dict, SB: dict, DC: dict, dev: str, n
                      "; ".join(f"{s}: {f4(x['flat'])} / {f4(x['fixed'])} / {f4(x['veto'])} ({'yes' if x['lower'] else 'no'})"
                                for s, x in d["seeds"].items())])
     md += ["Reading 1 (first visits, n = 1, eight settings): scores, the excess S_fixed - S_flat, the part removed S_fixed - S_veto "
-           "and its share of the excess, coverage, and per seed flat / fixed / veto (veto below fixed?):"]
+           "and its share of the excess ('-' where the premise S_fixed > S_flat + 1e-9 is not met: no excess to share), coverage, "
+           "and per seed flat / fixed / veto (veto below fixed?):"]
     md += mdtable(["arm", "S_flat", "S_fixed", "S_veto", "excess", "removed", "share removed", "coverage flat / fixed / veto",
                    "per seed"], rows)
     rows = []
@@ -633,10 +679,13 @@ def tables(M: dict, M1: dict, R: dict, VR: dict, SB: dict, DC: dict, dev: str, n
         d = R["arms"][a]["d2"]
         rows.append([a, " / ".join(f4(d["score"][c]) for c in CELLS), sd4(d["gain"][FIXED]), sd4(d["gain"][VETO]), d["branch"],
                      "; ".join(f"{s}: {sd4(d['seeds'][FIXED][s])} / {sd4(d['seeds'][VETO][s])}" for s in d["seeds"][VETO]),
-                     str(d["queries"][FLAT])])
-    md += ["Reading 2 (revisits, n <= 3, H and P combined): scores flat / fixed / veto, gains over flat, and per seed fixed / veto "
-           "gains:"]
-    md += mdtable(["arm", "score flat / fixed / veto", "gain fixed", "gain veto", "branch", "per seed (fixed / veto)", "queries"], rows)
+                     str(d["queries"][FLAT]), f"{d['blocked']} of {d['rev_queries']} ({d['rev_H']} H)"])
+    md += ["Reading 2 (revisits, n <= 3, H and P combined): scores flat / fixed / veto, gains over flat, per seed fixed / veto "
+           "gains, and the revisits the veto blocks (of the queries; H = original fires):"]
+    md += mdtable(["arm", "score flat / fixed / veto", "gain fixed", "gain veto", "branch", "per seed (fixed / veto)", "queries",
+                   "blocked revisits"], rows)
+    md += [f"- {a}: {R['arms'][a]['d2']['note']}." for a in ARMS if R["arms"][a]["d2"]["identical"]]
+    md += [""] if any(R["arms"][a]["d2"]["identical"] for a in ARMS) else []
     md += ["## Reading 3: v5.9's readings 1-3 on the veto and the fixed rule (both arms)", "",
            "n = 1..3, all visits, all eight settings (summarize_v59.reading1, reading2, reading3 unchanged: 1 marginal calibration, "
            "2 heterogeneity, 3 usefulness against flat). v5.9's score against (0.45, 0.02): not available (no W = 0.02 interval)."]
@@ -689,10 +738,14 @@ def tables(M: dict, M1: dict, R: dict, VR: dict, SB: dict, DC: dict, dev: str, n
            "avoided early MAE (summarize_v58.lost: seed means; net = MAE(veto) - MAE((0.45, 0.25)))."]
     md += mdtable(["arm", "setting", "visit", "queries", "H", "borrows", "blocked", "lost", "avoided", "ties", "lam < 1/5",
                    "lam = 1/3", "lost MAE", "avoided MAE", "net"], rows)
-    md += ["## Harmful and beneficial matches blocked, by the interval score (interval queries, n <= 6)", "",
-           "d = S_fixed - S_flat per query (|d| < 1e-9 a tie). Blocked (original fires, lam <= 1/3): harmful (d > 0: blocking "
-           "helped) / beneficial (d < 0: blocking hurt) / ties; borrowed alike. avoided / lost = the sums of d+ / d- over the "
-           "blocked over the queries (pooled over seeds and settings); net = lost - avoided = mean S_veto - mean S_fixed."]
+    md += ["## Harmful and beneficial matches blocked, by the interval score (interval queries, n <= 6; pooled, descriptive)", "",
+           "Descriptive only (Amendment 1): the counts and the net pool the queries over the seeds and settings, so settings with "
+           "many queries weigh more; the claims use the equally weighted aggregates (v5.9 aggregation), shown beside the net and "
+           "decomposed below; the two can differ in sign. d = S_fixed - S_flat per query (|d| < 1e-9 a tie). Blocked (original "
+           "fires, lam <= 1/3): harmful (d > 0: blocking helped) / beneficial (d < 0: blocking hurt) / ties; borrowed alike. "
+           "avoided / lost = the sums of d+ / d- over the blocked over the queries (pooled); net (pooled) = lost - avoided = mean "
+           "S_veto - mean S_fixed over the pooled queries; veto - fixed (equally weighted) = S_veto - S_fixed of the same queries "
+           "per run, seed mean, settings weighted equally (a setting: its seed mean)."]
     rows = []
     for a in ARMS:
         for k in list(SET1) + ["all"]:
@@ -704,9 +757,25 @@ def tables(M: dict, M1: dict, R: dict, VR: dict, SB: dict, DC: dict, dev: str, n
                     rows.append([a, k, v, n, str(x["queries"]), str(x["H"]), str(x["borrows"]),
                                  f"{x['blocked']} ({x['blocked_harmful']} / {x['blocked_beneficial']} / {x['blocked_tie']})",
                                  f"{x['borrow_harmful']} / {x['borrow_beneficial']} / {x['borrow_tie']}", f4(x["avoided"]),
-                                 f4(x["lost"]), sd4(x["net"])])
+                                 f4(x["lost"]), sd4(x["net"]), sd4(x["ew"])])
     md += mdtable(["arm", "setting", "visit", "n", "queries", "H", "borrows", "blocked (harmful / beneficial / ties)",
-                   "borrowed harmful / beneficial / ties", "avoided", "lost", "net"], rows)
+                   "borrowed harmful / beneficial / ties", "avoided", "lost", "net (pooled)", "veto - fixed (equally weighted)"], rows)
+    md += ["Equally weighted veto - (0.45, 0.25) beside the pooled net (summarize_v511.decompose over all settings with such "
+           "queries; first visits: eight settings, revisits: H and P): total score (width / below / above), its contribution by "
+           "setting and by the veto's state (veto and fixed differ only where the veto blocks)."]
+    rows = []
+    for a in ARMS:
+        for v in ("first", "rev"):
+            for n in NS:
+                x, y = SB[a]["ew_decomposition"][v][n], SB[a]["all"][v][n]
+                if not y["queries"]:
+                    continue
+                rows.append([a, v, n, sd4(y["net"]), comp_txt(x["total"]),
+                             "; ".join(f"{k} {sd4(z['contribution']['score'])}" for k, z in x["settings"].items()
+                                       if math.isfinite(z["contribution"]["score"])),
+                             " / ".join(sd4(x["state"][s]["value"]["score"]) for s in STATES)])
+    md += mdtable(["arm", "visit", "n", "net (pooled)", "veto - fixed, equally weighted: score (width / below / above)",
+                   "by setting (contribution)", "by state: borrows / blocked / not fired"], rows)
     md += ["## Score decomposition", "",
            "The aggregate difference of the score in a scope, split additively (module text): by setting (contribution = the "
            "setting's difference / the settings with such queries), by batch size N_t of the query's batch, by visit, by the "
@@ -771,7 +840,7 @@ def summarize(X: dict, Xm: dict) -> tuple:
     M1 = {a: mae_measures(Xm[a]) for a in ARMS}
     R = readings(M, M1)
     VR = {a: veto_report(Xm[a]) for a in ARMS}
-    SB = {a: score_blocks(X[a]) for a in ARMS}
+    SB = {a: score_blocks(X[a], M[a]) for a in ARMS}
     DC = {a: decompositions(X[a]) for a in ARMS}
     return M, M1, R, VR, SB, DC
 
