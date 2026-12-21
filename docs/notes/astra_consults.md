@@ -1319,3 +1319,84 @@ Find anything that would make the audit wrong or misleading relative to your des
 I independently reproduced all 400 all-visit smoke aggregates and ten aggregate conditions. The test module was blocked by Matplotlib’s writable-cache requirement. No files changed or study seeds run.
 
 **Action.** Study launched from 26c2b4b unchanged; the four reporting points fixed in the summary only (no reading changes).
+
+
+## 20. after v5.10 (2026-12-21)
+
+### Question
+
+````
+Decision question, read-only (no file changes; reading JSONs and small computations fine; no new study runs).
+
+v5.10 (your consultation 18 design; figs/recall/s10/v5.10/tables.md, summary.json; entry in docs/notes/recall_versions.md): all three explanatory readings met.
+Tempering removal narrows partial-only flat intervals 76-79 %; at lam 1 coverage collapses (0.969 -> 0.519), at lam 0 only 1.000 -> 0.935. Discrepancy removal (cov-len:0)
+cuts full-window n = 1 excess coverage 0.096 -> 0.039 and partial-mid imbalance +0.676 -> -0.030. Floor negligible. (0.45, 0.25) early: l0k0 coverage 0.898, tails
+0.048 / 0.054, but its score 0.131 is worse than flat's 0.116; l1k4 (v5.9 config) 0.952, 0.044 / 0.005, score 0.72 vs flat 1.27.
+
+So tempering is compensating for discrepancy-driven projection shift, and with discrepancy the target theta* (full-domain projection) is not what a partial window
+estimates. Decide the next round of the loop concretely:
+1. Is there a principled fix for discrepant partial windows (e.g. window-specific discrepancy variance / a modular or power likelihood calibrated by a criterion fixed in
+   advance, a known-projection-shift correction, or redefining the target per window), testable as a pre-specified round on fresh seeds (1120-1122) with frozen readings
+   against v5.9's criteria? Or is the honest conclusion to report intervals as conservative under discrepancy and stop tuning 1-D?
+2. Why does recall lose to flat on score at l0k0 (correct simulator, no tempering)? Is borrowing miscalibrated there (W 0.25 too strong once the likelihood is sharp),
+   and does that matter for the method's claim?
+3. Does this change anything for PlantSim (real data, discrepancy present, half windows?) or the data request?
+Give a frozen design for the recommended round (arms, seeds, readings, limits, what it can claim), or a stop. At most about 700 words; mark computed vs inferred.
+
+My own diagnosis for question 2 (computed from figs/recall/s10/v5.10/tables.md, l0k0 aggregate by window/visit/n): recall's score loss is concentrated at FIRST visits,
+n = 1: coverage 0.824 vs flat 0.930, score 0.186 vs 0.138, misses above 185 vs 61 (pooled). At n = 2 it is almost gone (0.108 vs 0.106), n = 4..6 identical; revisits
+recall wins (0.115 vs 0.119). So it looks like first-visit wrong borrowing (the problem v5.8's veto targets) showing up once the likelihood is sharp. Consider whether the
+v5.8 veto should be part of the next 1-D round under l0k0 / l1k0 (it narrowly failed 1-D adoption under the v5.9 configuration l1k4).
+````
+
+### Answer
+
+**Decision — stop tuning the 1-D discrepancy likelihood. Authorize one final, frozen v5.11 screen of the v5.8 veto under sharp likelihoods.** Keep the existing 1-D default and PlantSim data request unchanged.
+
+##### 1. Discrepant partial windows
+
+**Computed.** Under `l1k4`, early recall coverage is .982 with a full window, .921 on partial-middle windows and .997 on right-only windows. Partial-middle misses are 159 below versus 1 above. Under `l1k0`, left-only flat coverage is .284 versus .906 right-only.
+
+There is also relevant prior evidence. The [v4.3 held-out experiment](docs/notes/recall_versions.md#L540) already tested a history-estimated projection-bias likelihood weight. It improved MAE in six of seven conditions but worsened `pw25`, with substantial individual first-visit failures.
+
+**Inferred.** A window-specific variance or power can accommodate uncertainty about projection bias. It cannot generally correct its signed location error. Two physical curves identical on the observed window can have different full-domain projections. Recovering the latter requires assumptions or information about the unobserved domain.
+
+A principled extension would model the **signed, correlated projection shifts** across windows using independent full-domain calibration data. The generator supplies an oracle version, whose success would establish little about operational feasibility. Redefining \(\theta^*\) per window changes the scientific target and complicates historical borrowing.
+
+Report `l1k4` as **useful, marginally conservative, conditionally heterogeneous and directionally miscalibrated**. Retain the full-domain target. The discrepancy intervention changes residual dispersion and projection bias together, so their individual contributions remain unidentified.
+
+##### 2. Why `l0k0` loses
+
+**Computed from the saved v5.10 JSONs**, using v5.9 aggregation. Your first-visit diagnosis holds, with an important refinement.
+
+| First visits, \(n=1\) | Flat score | Recall score |
+|---|---:|---:|
+| Four no-reuse settings | .1341 | .2321 |
+| Two staircases | .1437 | .1371 |
+| All eight settings | .1379 | .1860 |
+
+The staircases account for **105 of 124 additional upper misses**, yet improve mean score. The four no-reuse settings account for 112% of the aggregate early score deterioration, offset by gains elsewhere. Their six-observation first batches alone account for 65% of the total deterioration.
+
+Across first visits at \(n=1\), borrowing saves .0136 in width but adds .0617 in miss penalties.
+
+**Inferred.** This supports harmful borrowing when history is misleading and the batch is small. W=.25 assigns 75% prior mass to history. The evidence implicates that borrowing design, without identifying W itself as the cause. The revisit benefit survives. The defensible claim is conditional benefit from recurrence, with a negative-transfer risk under novelty.
+
+One caution about the veto's prospects. **Computed:** even an oracle choosing the lower-scoring saved interval at every first-visit \(n=1\) query, leaving everything else unchanged, achieves .9528 times flat's overall score, narrowly failing v5.9's .95 requirement. At `l1k0`, an oracle choosing whichever interval covers truth achieves at most .648 coverage.
+
+##### 3. Frozen v5.11 design
+
+- **Runs:** seeds 1120–1122, eight settings, both phases, 1024 particles, floor, horizon six. `l0k0` primary, `l1k0` diagnostic. **48 jobs.**
+- **Rules:** flat, fixed (.45, .25), unchanged v5.8 veto (`mix:log:0` weight strictly above ⅓), W=.02 MAE reference.
+- **Primary mitigation reading:** at first visits \(n=1\), eliminate at least half the fixed rule's positive aggregate score excess over flat, improve upon fixed in at least two seeds, and achieve coverage ≥.84. Retain at least two-thirds of fixed's positive early revisit score gain in H/P combined, otherwise require nonnegative gain.
+- **Calibration and usefulness:** apply [v5.9 readings 1–3](docs/notes/v59_spec.md) unchanged to both configurations. Report veto counts, harmful and beneficial matches blocked, score decomposition by setting, batch size and visit. Preserve v5.8's MAE adoption checks.
+- **Limit:** mitigation alone supports a narrow negative-transfer claim. All v5.9 readings are required for the calibration-and-usefulness claim. No threshold search, rescue variants or reversal of the original `l1k4` verdict. Stop afterward.
+
+##### 4. PlantSim
+
+**Verified:** [dim_real.py](calib/recall/dim_real.py#L89) uses no input windows, \(\alpha_t=1\). Its target is labelled CustomerLbd. Emulator discrepancy remains relevant, but the synthetic half-window mechanism does not directly transfer.
+
+Keep the PlantSim veto and [3,600-row request](docs/notes/plantsim_data_request.md). Reserve fresh panels for the joint correction × veto evaluation. Preserve v5.7's stopping rule on existing rows.
+
+No files changed or studies launched.
+
+**Action.** 1-D discrepancy-likelihood tuning stops; v5.11 (veto under sharp likelihoods, final 1-D screen) specified in docs/notes/v511_spec.md.
