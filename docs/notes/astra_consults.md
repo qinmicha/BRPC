@@ -818,3 +818,105 @@ A pass justifies requesting 3,600 independent PlantSim rows, three 200-row panel
 No files changed or model runs launched.
 
 **Action.** v5.7 to be specified as above after v5.6's verdict (its eps), as the last correction screen on the existing rows.
+
+
+## 12. a data-adaptive distance threshold (2026-12-21)
+
+The owner proposed a data-point-adaptive distance / threshold after v5.6.
+
+### Question
+
+````
+Decision question, read-only (no file changes; reading JSONs and small computations fine; no new study runs).
+
+v5.6 (consultation 8 design, docs/notes/v56_spec.md) is done: figs/recall/s06/v5.6/{tables.md, summary.json}, raw JSONs figs/recall/s06/v5.6/*.json, entry in
+docs/notes/recall_versions.md. Verdict drop: (0.20, 0.25) P4 first ratio 1.0207 > 1.02; R20 revisit gain 0.0234 < 0.0274 (original 0.0411); 1-D eight-setting mean early
+ratio 0.754 vs 0.553 for (0.45, 0.25) (1-D first visits benefit from borrowing, e.g. stairs80 0.29 with 0.45 vs 0.58 with 0.20). eps 0.45 stays. Consultation 11 (in
+docs/notes/astra_consults.md) froze a v5.7 correction screen to use v5.6's eps (so 0.45, W 0.25).
+
+The owner now proposes a data-point-adaptive distance / threshold: the same eps cannot be right for 4-row and 20-row batches (noise in D_n differs) or for the
+1-D vs PlantSim response geometry. Candidates I see: (a) eps_n from the within-regime (same-level) null distribution of D_n at that batch size / n, e.g. a quantile,
+calibrated on something other than the test rows (the history itself? simulated from the emulator at the candidate's fitted theta with the noise floor?); (b) a
+standardised distance D_n / se(D_n) with se from the batch size, x coverage and the fitted curves' uncertainty, compared to a fixed chi-square-type cutoff;
+(c) a predictive-density test (the earlier pred / pred-chi rules exist: calib/recall/borrow_rules.py, results in v4.6-v4.8 entries of docs/notes/recall_versions.md);
+(d) a theta-space distance (candidate's theta law vs current local posterior) instead of y-space. Note PlantSim's problem is that different theta levels have similar
+y curves (scaled distance 20-25 min 0.39, 25-30 0.31), so a y-space test with its own null may still accept them.
+
+Decide concretely:
+1. Is a data-adaptive threshold sound here, and which form (one primary, frozen), with its calibration fixed without using the v5.3-v5.6 test rows? Note which
+   existing code / rules already implement something close (pred-chi, ugate, ...), so we do not re-invent.
+2. A test design (v5.8, after v5.7) with readings and limits fixed in advance, across PlantSim 4 / 20 rows and the 1-D settings, seeds, cost; and how it relates
+   to v5.7 (run v5.7 first unchanged? or fold?).
+3. Anything in v5.6 that changes consultation 11's v5.7 plan.
+At most about 800 words; mark computed vs inferred.
+````
+
+### Answer
+
+**Decision — run v5.7 unchanged. Freeze one v5.8 challenger combining the existing ε=.45 retrieval with a predictive-evidence veto on borrowing.** Keep \(W=.25\). I would pursue adaptivity, but would not estimate a new ε from the same-level distance distribution.
+
+##### 1. Mechanism and choice
+
+**Computed from the v5.6 raw JSONs**, early history-eligible queries:
+
+- P4 at (.20,.25) fired 12/450 times. Eleven were at \(n=1\), accounting for **99.9% of the net excess MAE**. At (.45,.25), batch one still accounts for 96.5%.
+- R20 loses .0152 minutes of revisit gain going from .45 to .20 at fixed W=.25. The five-minute level accounts for 78% of that loss, ten minutes for 23%.
+- R4 revisits have 14 same-level candidate entrances on average, R20 exactly one. Their nearest-distance distributions therefore differ even apart from observation noise.
+
+The synthetic control exposes a problem with emulator-based null calibration. Median early same-level \(D_n\) at R20, where there is exactly one such candidate:
+
+| θ (min) | Real | Emulator + noise |
+|---|---:|---:|
+| 5 | .179 | .223 |
+| 10 | .328 | .205 |
+| 20 | .035 | .205 |
+| 25 | .026 | .213 |
+| 30 | .035 | .221 |
+
+**Inference.** A same-level quantile controls rejection of genuine matches. It offers no corresponding guarantee against accepting different levels. The emulator null also misses substantial level-dependent variation. Historical calibration has few independent windows and, in 1-D, segments need not be stationary. A scalar \(D_n/\mathrm{se}(D_n)\) has no obvious chi-square law given correlated grid errors, nonlinear fitting and candidate selection.
+
+The existing [borrow rules](calib/recall/borrow_rules.py) already explore much of this territory. In the [v4.5 PlantSim results](figs/recall/s02/v4.5/real/summary.md), `pred-chi:0.9` and `:sig` fired on 82% of plant1 four-row queries, `ugate:0.9` on none. `pred:nodelta` is closer to the desired test.
+
+###### Frozen primary — predictive-evidence veto
+
+Let \(H_n\) be the existing .45-selected, distance-weighted entrance law, \(U\) flat, and \(R_n=.75H_n+.25U\). Let \(Z_n(P)\) be the prefix normalizing constant under prior \(P\), using the fuser's existing transitions, whole-batch likelihoods, coverage tempering and floor.
+
+**Use the recalled posterior iff**
+\[
+H_n\text{ exists and }\quad
+\log Z_n(R_n)-\log Z_n(U)>\log(1/2).
+\]
+Otherwise use the flat posterior. Refresh through \(n=6\), then freeze the choice.
+
+The cutoff follows analytically from requiring majority posterior history mass. Conditional on the selected history, that mass under exact filtering is \(1-.25Z_n(U)/Z_n(R_n)\). No additional calibration rows or fitted constants are needed.
+
+The score adapts to row count, input design, identification and θ-law uncertainty. Weak evidence preserves potentially useful borrowing. Strong conflict vetoes it. Selection already uses the prefix, so this is an empirical decision rule, without an independent Bayes-factor interpretation.
+
+**Implementation:** use the v5.6 w25 tuned file with `--borrow flat original wflat:0.02 mix:log:0`. The existing `mix:log:0` records precisely the needed score through \(\lambda\). Select `original` iff fired and \(\lambda>1/3\), otherwise `flat`, including the corresponding saved posterior intervals. No additional filter is required.
+
+**Computed supporting evidence:** v5.2 seeds 1030–32, conditional mean early `mix:log:0` λ at the old W=.02 was .027/.879 on R4 first/revisit and .847/.762 on H/P stairs. Encouraging separation, with the proposed W=.25 veto still untested.
+
+##### 2. Frozen v5.8 screen
+
+- Seeds **1080–1082**, ten redraws each, `--row_split both`, \(K=400+10(s-1080)+j\), \(j=0,\ldots,9\).
+- Repeat v5.6 R4/R20/P4/P20 and diagnostic E4/E20, without correction. All eight 1-D settings, both phases, `cov-len:4`, 1024 particles, floor, horizon six.
+- **204 jobs**, estimated 8–11 minutes with five workers. The 408-job v5.6 log records 16m35s.
+
+Retain v5.6 aggregation and tolerance. Require all four PlantSim readings:
+
+1. Early first MAE ≤1.02 × flat in each real setting.
+2. Each real replay revisit gain ≥⅔ of the positive (.45,.02) gain, otherwise ≥0.
+3. Mean R4/P4 first ratio improves ≥.01 over (.45,.25), lower in at least two seeds.
+4. R4 and R20 posterior 95% coverage declines ≤.02 against (.45,.25), eligible \(n\le6,\theta^*<30\).
+
+For general adoption additionally require readings 1–2 across applicable 1-D settings and a strictly lower eight-setting mean early ratio. Otherwise retain only a PlantSim pass, if earned.
+
+Report veto counts by \(n\), level and visit, lost beneficial matches, NTR, positive excess, PIT, width and paired seed differences. No rescue variants. Reused rows support screening conclusions only.
+
+##### 3. v5.7
+
+**No amendment.** Use (.45,.25) identically in baseline and corrected arms. Preserve consultation 11's estimator, seeds, cross-fitting and K1–K7. Report absolute first-visit excess alongside K6 to expose denominator effects. Folding the veto into v5.7 would confound correction and retrieval.
+
+No files changed or studies launched.
+
+**Action.** v5.7 unchanged; v5.8 specified as above (docs/notes/v58_spec.md).
