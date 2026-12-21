@@ -1640,3 +1640,86 @@ None can change v5.12, rescue earlier verdicts, reopen 1-D tuning or establish i
 No files changed or studies launched.
 
 **Action.** One exploratory round, the matched-history retrieval audit (v5.13), after the eps(n, b) derivation has fixed its numerical schedule. v5.12 unchanged.
+
+
+## 25. eps derivation review; v5.13 and v5.14 designs (2026-12-21)
+
+### Question
+
+````
+Review, read-only (no file changes; small computations fine; never seeds 1090-1092 or split ids 500-529).
+
+Part 1. Check the derivation docs/notes/eps_batch_derivation.md (HEAD): how the retrieval threshold eps should depend on rows per batch b, batches seen n and same-segment
+candidate windows K. An independent review reproduced the distance definition (calib/recall/dim_screen.py:1061-1067), E D_n^2, the non-monotone S_L(b) and the fixed
+schedule's bounds with its own code; wording was then corrected (v5.6 attribution depends on order; rates are per matched comparison; K = 1 cells have no margin; constants
+are a calibration table for this plant, not a law). Find any remaining error in the maths, any overclaim, and say whether "one scalar eps(n, b, K) cannot protect
+against wrong levels in general, so an outside check such as the veto is still needed" is justified. Is there a cleaner result worth stating (e.g. a proper two-sample
+test statistic with the curve covariance, instead of a raw distance threshold)?
+
+Part 2. Freeze the v5.13 design you proposed in consultation 24 (matched-history retrieval audit) using the note's schedule: confirm or amend arms, K = 1 vs 7 (at b = 20
+K = 7 needs 240 history rows per level, more than the 200 that exist: what to do), readings and limits given the note's warning that 10 % / 5 % limits pass only about half
+the time in 30 redraws even if the constants are exact, mode-0 near-repeats, seeds 2300-2302.
+
+Part 3. The owner also asks to run the unchanged v5.8 veto on a PlantSim-like synthetic, to see when it works: multi-dimensional x from the real design, emulator responses
+plus noise (known truth), levels away from the prior boundary, varying level separation (e.g. 1, 2, 3, 5 min) and b = 4, 10, 20. v5.8 already has emulator-response arms
+at 5-min separation (E4 / E20: veto borrows wrongly 6/450 and 0/450 early first visits vs 194 and 113 for the original rule; revisit gains kept). Give a frozen v5.14
+design (levels, streams, seeds, readings, limits, whether to add an injected discrepancy arm, what it may claim). Could v5.13 and v5.14 share one runner?
+At most about 900 words; mark computed vs inferred.
+````
+
+### Answer
+
+**Recommendation [I] — freeze both rounds as exploratory studies.** The scalar-threshold limitation is justified, with qualifications. The derivation identifies a useful calibration strategy, but does not establish its optimality or the veto’s safety.
+
+[C] = computed or verified against HEAD `cc708f1`, saved records or the emulator. [I] = inference, derivation or proposed design.
+
+##### 1. Mathematical review
+
+**[C] The strongest correction concerns 25 versus 30 minutes.** In saved v5.6 R20 at \(n=3\), across all 60 revisits to those two levels, the largest same-level minimum distance is .04449 and the smallest wrong-level distance is .27807. They are readily distinguishable. The conflict arises because retaining 90% across **all six levels** requires .31961, admitting 30/150 first visits. The largest threshold satisfying 5% false admissions must be strictly below .28700.
+
+Remaining issues in [the derivation](docs/notes/eps_batch_derivation.md):
+
+- **[I] §§2–3.** Under Gaussian independent batches, the exact null distribution is \(2\sum_j\lambda_j\chi^2_{n,j}/n\), using eigenvalues of the covariance of \(\mu/\sqrt{64}\). The moment-matched single-window lower bound is
+  \[
+  \epsilon_{\rm lo}\approx\sqrt{2S_L\,\chi^2_{\nu n,.90}/(\nu n)}.
+  \]
+  The stated quantile misses the square root and normalization. For a single level this approaches its limit **from above**. Neither increasing ε with \(n\) nor the fitted \(c_K\) follows generally. Disjoint sampling without replacement also introduces covariance terms.
+- **[I] §2.** The spectral noise-gain formula is an approximation for the nonlinear fitted curve. The posterior-width identity assumes independent posterior draws. Equal-noise simulation also removes structured emulator error, so it cannot isolate heteroscedasticity causally.
+- **[I] §3.** The cost optimum assumes constant conditional gains and losses, equal floors in the displayed Gaussian formula, and an interior optimum. The exponential survival calculation is a simplified likelihood comparison, not a bound for the moving particle filter. “More batches do not help” exceeds the tested range.
+- **[C] §7.** The binomial calculations check out at their assumed alternatives. However, 134 blocks give 81.5% power at 8% misses against 15%, falling to 68.0% at 9%. Relaxing the scientific target is optional.
+
+**[I] Cleaner result.** Scalar feasibility requires an ε satisfying \(F_{\rm same}(\epsilon)\ge .90\) and \(F_{\rm adjacent}(\epsilon)\le .05\), for the appropriate minimum-distance distributions. Their ordering can reverse across levels. An additional safeguard is therefore justified. The veto itself accepts \(Z(R)/Z(U)>.5\), even when flat predicts better. Retrieval reuses the prefix. Setting ε by misses alone remains unproven.
+
+For stationary segments, test the difference \(d\) of the two **average fitted curves**, using \(h\) historical batches:
+
+\[
+T=d^\top(C_{\rm current}/n+C_{\rm history}/h)^\dagger d.
+\]
+
+With known sampling covariances and independent Gaussian curves, the null law is chi-square with covariance rank degrees of freedom. Estimate covariance externally, regularize and calibrate selection jointly over windows. For safe admission, invert an equivalence test with a prespecified consequential separation. Failure to reject equality is insufficient.
+
+##### 2. Frozen v5.13 [I]
+
+- Seeds **2300–2302**, ten paired redraws each. Deduplicate mode 1. Reserve six historical and three query blocks of 20 rows per level, nesting smaller batches. Compare exact histories and each adjacent history separately, both directions, equally weighted over 5–25. Keep 30 diagnostic.
+- **K=1** everywhere. At 4 and 10 also construct twelve historical batches using the unused ten rows of each historical block. Compare first entrance alone against all seven on the identical fully smoothed history. Keep natural six-batch controls. Omit real \(b=20,K=7\) entirely.
+- Flat and .20, .45, [§6’s literal schedule](docs/notes/eps_batch_derivation.md#6-proposed-rule-and-the-fixed-schedule-for-the-matched-history-audit), each retrieval rule with/without veto, \(W=.25\). Recompute evidence for each selection. No correction.
+- At each \(n=1,2,3\), report pre/post-veto misses and adjacent admissions against 10%/5%, feasible intervals, levelwise results and paired redraw uncertainty. Treat these as diagnostic targets, with no all-cell pass requirement. Operational readings per configuration, early MAE ratio ≤1.02 and exact-revisit gain ≥⅔ of positive unvetoed .45 gain, otherwise ≥0. Report absolute harm and beneficial matches blocked.
+- **[C]** Mode-0 eligible counts are 24 and 22 at 10 and 15. **[I]** Reserve paired queries first, exclude their indices from history, substitute responses .5–2 minutes lower, score actual batch-mean θ, \(n=1\) only. Descriptive.
+
+##### 3. Frozen v5.14 [I]
+
+**[C] Important baseline:** all six E4 veto admissions harmed estimation, averaging 1.3875 minutes excess each. Five had \(\lambda<.5\). The first ratio was **1.0354**, already failing 1.02.
+
+Use seeds **2400–2499**, one independent permutation/noise realization each. Draw without replacement from the 1,192 distinct real five-dimensional inputs. Generate standardized emulator responses plus independent Gaussian .10 noise. Pair inputs, noise and filter randomness across conditions.
+
+- Midpoints 12.5, 17.5, 22.5 minutes, levels midpoint ± half-gap, gaps 1,2,3,5. Both directions, \(b=4,10,20\). Streams \(A_{12}B_{12}A'_6\), plus matched \(A_{12}A'_6\) controls. Seven entrances per closed segment.
+- Flat, unchanged [.45/.25 veto](docs/notes/v58_spec.md), original and .45/.02 reference. Add paired diagnostic \(+.025h_{57}(\theta)\) discrepancy, without correction.
+- Per midpoint/gap/b, require first ratio ≤1.02, revisit gain ≥⅔ of positive .02-reference gain, coverage loss ≤.02 versus original. Claim mitigation separately only with ≥.01 ratio improvement. Report paired seed intervals, firing, harm avoided/lost and results by \(n\).
+
+**[C/I]** For 22 versus 23, emulator KL averages .13777 nats/row. Twelve rows provide 1.65 nats, below the 2.376 necessary for 90% acceptance versus 5% false acceptance even with known shared history. Some near-repeat failures are unavoidable.
+
+**One runner, yes.** Share matched-history construction, filtering and diagnostics, with separate generators, manifests and verdicts. Neither study changes frozen v5.12 or establishes physical validation.
+
+Read-only review completed using BRPC. No files changed or studies launched.
+
+**Action.** Derivation note corrected; v5.13 and v5.14 specified (docs/notes/v513_spec.md, v514_spec.md) with one runner outside calib/ (the frozen v5.12 check covers calib/).
