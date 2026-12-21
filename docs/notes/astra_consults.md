@@ -1723,3 +1723,100 @@ Use seeds **2400–2499**, one independent permutation/noise realization each. D
 Read-only review completed using BRPC. No files changed or studies launched.
 
 **Action.** Derivation note corrected; v5.13 and v5.14 specified (docs/notes/v513_spec.md, v514_spec.md) with one runner outside calib/ (the frozen v5.12 check covers calib/).
+
+
+## 26. fallback simulator if PlantSim is unavailable (2026-12-21)
+
+### Question
+
+````
+Decision question, read-only (no file changes).
+
+The PlantSim data request (docs/notes/plantsim_data_request.md; for the frozen v5.12) may not be fulfilled: the model file DBCsystem_v3.spp and the licensed Windows software
+(ProgID ...RemoteControl.24.4, calib/project2_plantsim.py, calib/PS_py.py) belong to a colleague, who suggests "just have the AI generate it". We are preparing a script
+for that colleague to run. We will not use emulator output as v5.12 confirmation data.
+
+Fallback if PlantSim never becomes available: write our own small discrete-event factory simulator (bicycle line as in docs/paper/Online_Bayesian_Calibration.pdf App. E.2:
+assembly, cleaning (M1), inspection (M2), two buffers, (R, Q) inventory policy, customer inter-arrival theta, 10-day net revenue) as a separate, clearly labelled testbed,
+with an imperfect emulator trained on its own runs.
+1. Is it worth building, and what claim could it support that neither the existing 1-D generator, the emulator-response arms, nor v5.14's synthetic can? What could it never
+   support?
+2. How should "simulator vs physical" mismatch arise without us choosing the answer (e.g. a coarse simulator for the emulator and a finer one as the physical system, with
+   processing-time variation, breakdowns, travel time), so discrepancy is structural, not an additive term shaped like our own correction h(theta)?
+3. Should the v5.12 joint evaluation (correction x veto, unchanged thresholds) be run on it as a separately named study, and what would pass/fail mean? Calibration of the
+   testbed to look like PlantSim (noise by level, separation of levels): allowed, or tuning?
+4. A frozen minimal design (levels, rows, batch sizes, seeds, emulator training, verification of the simulator itself), ranked against waiting.
+At most about 600 words; mark computed vs inferred.
+````
+
+### Answer
+
+**Decision (inferred) — yes, build it if PlantSim availability remains uncertain.** Its scientific value is an independently executable test of calibration under mechanistic model misspecification. Keep the PlantSim request open and v5.12 frozen.
+
+##### 1. What evidence would it add?
+
+| Experiment | Source of discrepancy |
+|---|---|
+| Existing 1-D | Analytically specified response functions |
+| Emulator-response controls | Independent observation noise |
+| v5.14 | Emulator plus noise, optionally prescribed \(h(\theta)\) |
+| Proposed factory | Queueing, inventory, capacity and omitted operating mechanisms, plus emulator approximation |
+
+The distinctive claim would be that **correction and selective borrowing remain effective when discrepancy emerges from an independently specified production process**, with known generating \(\theta\), heterogeneous operating conditions and potentially weak identifiability at capacity limits.
+
+It could never establish performance on DBCsystem_v3.spp, reproduce the original PlantSim experiment, validate a real factory, or establish general negative-transfer protection.
+
+Appendix E.2 specifies the topology and surrogate training design but leaves insufficient operational detail to reconstruct the original simulator. :codex-file-citation{path="/Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/docs/paper/Online_Bayesian_Calibration.pdf" purpose="source"}
+
+##### 2. Generate mismatch mechanistically
+
+**Proposed.** Implement two nested simulators sharing arrivals, routing, inventory policy, accounting and initial conditions.
+
+- **Coarse:** exponential customer inter-arrivals of mean \(\theta\), FIFO queues, deterministic processing, assembly time \(W/2\), cleaning and inspection times \(W\) minutes, respective parallel capacities \(M_1,M_2\).
+- **Fine:** lognormal processing times with unchanged means and CV 0.3, cleaning failures after exponentially distributed 480 operating minutes, 30-minute repairs with interrupted work resumed.
+- Give coarse cleaning the corresponding average downtime allowance, \(510/480\). This isolates variability and congestion effects beyond average capacity.
+- Freeze replenishment lead time, costs, initial inventory, terminal accounting and the 10-day horizon before examining calibration results.
+
+Train exclusively on coarse runs. On independent replicated diagnostic inputs, decompose residuals into
+
+\[
+Y_F-\hat f_C =
+(\mu_F-\mu_C)+(\mu_C-\hat f_C)+(Y_F-\mu_F).
+\]
+
+Report structural discrepancy, emulator error and operating randomness separately, including their dependence on \(x,\theta\). Measure alignment with \(h\) after freezing, never optimize it.
+
+**Important inference:** congestion may produce the strongest discrepancy at 5–10 minutes, precisely where v5.7's correction vanishes. That makes this a genuinely challenging transfer test.
+
+##### 3. Evaluation and tuning
+
+**Computed from historical mode 1.** Among 1,200 rows, 1,199 distinct \((x,\theta)\) combinations exist. The sole duplicate has identical revenue. Consequently, levelwise residual dispersion cannot reliably identify intrinsic simulator noise. :codex-file-citation{path="/Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/physical_data.csv" purpose="source"}
+
+Matching broad operating ranges and plausible congestion is legitimate. Matching historical residual SDs or level separation is generator tuning. Permit that only as a separately labelled PlantSim-informed sensitivity study.
+
+Run **FactoryDES-1**, with unchanged joint thresholds, including K1–K7, all four veto readings and the interior boundary check. Report the interaction and absolute harm. :codex-file-citation{path="/Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/docs/notes/v512_spec.md" purpose="source"}
+
+- **Pass:** limited evidence of transfer to this independently generated factory.
+- **Fail:** the frozen combination fails to transfer under these conditions. Diagnose which requirement fails. For example, K5's 0.078-minute gain is mathematically impossible if flat revisit MAE is already below 0.078.
+- Neither outcome changes v5.12 or reverses earlier verdicts.
+
+##### 4. Minimal frozen design (proposed)
+
+| Component | Specification |
+|---|---|
+| Training | 2,000 coarse Latin-hypercube designs, four replications each, Appendix E.2 MLP, 90/10 split, training-only transforms |
+| Verification | 100 independent designs × 30 paired coarse/fine replications |
+| Evaluation | Three independent panels × six levels (5–30 by 5) × 200 distinct rows, original input ranges and balanced R |
+| Seeds | Training 3500, network 3501, verification 3502, panels 3510–3512, splits 700–729 |
+| Protocol | Ten paired splits per panel, 20 rotating upper-level calibration rows, 180 screening rows, leave-one-level-out, batches 4/20, all six arms, 1,024 particles |
+| Isolation | Separate code, artifacts, manifests and verdicts |
+
+Verify hand-calculated event traces, inventory and customer conservation, reproducibility, capacity limits, and exact coarse/fine agreement when extra mechanisms are disabled.
+
+**Computed:** 3,600 evaluation observations, 1,080 joint jobs. Three panels still give minimum two-sided sign-flip \(p=0.25\).
+
+**Priority:** genuine PlantSim delivery first, FactoryDES-1 second if delivery is uncertain, passive indefinite waiting third. Further emulator-generated confirmation attempts have no priority.
+
+No files changed or studies launched.
+
+**Action.** FactoryDES-1 accepted as a separate testbed, queued after v5.13 / v5.14; the PlantSim request stays first and v5.12 stays frozen.
