@@ -35,6 +35,15 @@ Reported beside, without a role (docs/notes/v57_spec.md, "Readings"):
                  mean max(Delta, 0) (minutes), firing = share where the rule borrows; shares as run means, seed means, mean over
                  the seeds, printed to 4 decimals with (events / queries) pooled over every run.
   bias change    as summarize_v55 with d(theta*) = a h(theta*) of the version assembled at the level.
+  K2 precision   PIT is recorded to 6 decimals (dim_borrow.law_stats), so rounding can move K2's value |mean PIT - 0.5| by up to
+                 0.5e-6 and its limit (half the baseline's) by up to 0.25e-6: where |value - limit| <= BORDER = 7.5e-7 (with TOL)
+                 the recorded numbers do not decide K2, and summary.json (flags, readings k2_precision) and tables.md say "K2
+                 borderline: recompute at full precision", for the primary and the secondary assembly, with the verdict K2 the
+                 other way would give.  The verdict itself stays the frozen rule's on the recorded numbers.
+  K6 first visits  beside K6, for B3, B5, B7, baseline and corrected: flat's early first-visit MAE F and the signed first-visit
+                 excess E = MAE(wflat:0.25) - MAE(flat) (minutes; seed means as the first ratio, which is F + E over F); the ratio
+                 change split into the denominator part E_base (1 / F_cor - 1 / F_base) (the excess held at its baseline value)
+                 and the excess part (E_cor - E_base) / F_cor, which add up to it, and share = denominator part / ratio change.
 """
 from __future__ import annotations
 
@@ -69,6 +78,9 @@ CANCEL = (5, 10, 15, 20, 25)                             # the levels of the mea
 LAWS = (PRIMARY,) + tuple(r for r in B.CALIB_RULES if r != PRIMARY) + ("entrance",)
 NTR_RULES = tuple(r for r in RULES if r != "flat")
 VIS = ("first", "rev", "all")
+BORDER = 7.5e-7                  # (1 + LIMITS K2) * 0.5e-6: the most 6-decimal PITs (half a unit each) move K2's value - limit
+FLAG_K2 = "K2 borderline: recompute at full precision"
+K6_ARMS = ("B3", "B5", "B7")
 CONSEQUENCE = {KEEP: "v5.7 passes: request new PlantSim output for an independent confirmation of this frozen design (three "
                      "200-row panels at each of 5, 10, ..., 30 min, 3,600 rows, x random in the existing physical box with "
                      "balanced R)",
@@ -247,10 +259,54 @@ def assembled(X: dict) -> Dict[str, Dict[str, Dict[tuple, SimpleNamespace]]]:
 
 
 def readings(P: dict, P2: dict = None) -> dict:
-    """summarize_v55.readings (K1-K7, verdict, the rules beside, the secondary assembly), and v5.7's consequence."""
+    """summarize_v55.readings (K1-K7, verdict, the rules beside, the secondary assembly), v5.7's consequence and K2's precision
+    (k2_precision, of the secondary assembly too; the verdict unchanged)."""
     RD = S5.readings(P, P2)
     RD["consequence"] = CONSEQUENCE[RD["verdict"]]
+    RD["k2_precision"] = k2_precision(RD, P)
+    if P2 is not None:
+        RD["secondary"]["k2_precision"] = k2_precision(RD["secondary"], P2)
     return RD
+
+
+def k2_precision(RD: dict, P: dict) -> dict:
+    """K2 against the rounding of the recorded PIT (module text): its value, limit, margin = value - limit, borderline = |margin|
+    <= BORDER (with TOL), the flag (none if not borderline) and the verdict with K2 the other way (summarize_v55.decide)."""
+    c = RD["K"]["K2"]["conditions"][0]
+    margin = c["value"] - c["limit"]
+    near = Z.le(abs(margin), BORDER)
+    other = {k: dict(x, met=x["met"] != (k == "K2")) for k, x in RD["K"].items()}
+    return dict(value=c["value"], limit=c["limit"], margin=margin, border=BORDER, borderline=near, flag=FLAG_K2 if near else None,
+                verdict_if_flipped=S5.decide(other, P)["verdict"])
+
+
+def flags(RD: dict) -> list:
+    """The flags of the readings: FLAG_K2 with the assembly (primary, secondary) where K2 is borderline."""
+    return [f"{FLAG_K2} ({w} assembly)" for w, x in (("primary", RD), ("secondary", RD.get("secondary")))
+            if x is not None and x["k2_precision"]["borderline"]]
+
+
+def _div(x: float, y: float) -> float:
+    return x / y if y != 0.0 and math.isfinite(y) else NAN
+
+
+def k6_first(W: dict) -> dict:
+    """{arm: {base, cor: {flat, rule, excess, ratio}, change, denominator, excess_part, share}} beside K6 for B3, B5, B7 (module
+    text), of the baseline and the primary (corrected) assembly: the early first-visit MAE of flat and of the primary rule
+    (every level; seed means as summarize_v54.ratio, whose quotient is the first ratio), excess = rule - flat (minutes)."""
+    out = {}
+    for a in K6_ARMS:
+        x = {}
+        for w, which in (("base", "baseline"), ("cor", "primary")):
+            f, r = (Z._mean(list(Z.per_seed({k: Z.split_mae(q, u, "all", False) for k, q in W[which][a].items()}).values()))
+                    for u in ("flat", PRIMARY))
+            x[w] = dict(flat=f, rule=r, excess=r - f, ratio=_div(r, f))
+        b, c = x["base"], x["cor"]
+        change = c["ratio"] - b["ratio"]
+        den = b["excess"] * (_div(1.0, c["flat"]) - _div(1.0, b["flat"]))
+        out[a] = dict(x, change=change, denominator=den, excess_part=_div(c["excess"] - b["excess"], c["flat"]),
+                      share=den / change if abs(change) > TOL else NAN)
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------------ beside
@@ -374,7 +430,39 @@ def title(a: str) -> str:
     return f"{S5.tag(a)}: {p}{' [SEMI-SYNTHETIC]' * (p != 'plant1')}, {b} rows, v5.5 rows, {resp}"
 
 
-def tables(P: dict, P2: dict, RD: dict, E: dict, LP: dict, TR: dict, BC: dict, dev: str = "") -> str:
+def k2_lines(RD: dict) -> list:
+    """Markdown: K2 against the rounding of the recorded PIT, primary and secondary assembly (module text)."""
+    out = []
+    for w, x in (("primary", RD), ("secondary", RD.get("secondary"))):
+        if x is None:
+            continue
+        k = x["k2_precision"]
+        if k["borderline"]:
+            out.append(f"- **{FLAG_K2}** ({w} assembly): K2 value - limit {k['margin']:+.2e}, within {k['border']:.1e} of the limit "
+                       f"(PIT recorded to 6 decimals); with K2 the other way the verdict would read \"{k['verdict_if_flipped']}\".")
+        else:
+            out.append(f"- K2 decided by the recorded PIT ({w} assembly): value - limit {k['margin']:+.2e}, beyond {k['border']:.1e} "
+                       "(the most rounding PIT to 6 decimals can move it).")
+    return out
+
+
+def s5(v) -> str:
+    return "-" if v is None or not math.isfinite(v) else f"{v:+.5f}"
+
+
+def k6_lines(K6: dict) -> list:
+    """Markdown: the first-visit decomposition beside K6 (module text)."""
+    md = ["", f"K6 beside (no role): early first visits (n <= 3), {PRIMARY} and flat, minutes. First ratio = (flat + excess) / flat; "
+          "ratio change = denominator part + excess part, denominator part = excess_base (1 / flat_cor - 1 / flat_base) (the excess "
+          "held at its baseline value), excess part = (excess_cor - excess_base) / flat_cor; share = denominator part / ratio change."]
+    return md + table(["arm", "flat first MAE base / cor", f"excess {PRIMARY} - flat base / cor", "first ratio base / cor",
+                       "ratio change (K6)", "denominator part", "excess part", "share from the denominator"],
+                      [[a, f"{f4(x['base']['flat'])} / {f4(x['cor']['flat'])}", f"{s5(x['base']['excess'])} / {s5(x['cor']['excess'])}",
+                        f"{f4(x['base']['ratio'])} / {f4(x['cor']['ratio'])}", s5(x["change"]), s5(x["denominator"]),
+                        s5(x["excess_part"]), f2(x["share"])] for a, x in K6.items()])
+
+
+def tables(P: dict, P2: dict, RD: dict, E: dict, LP: dict, TR: dict, BC: dict, K6: dict, dev: str = "") -> str:
     yn = {True: "yes", False: "no"}
     md = ["# v5.7: rising theta-dependent emulator correction with noise-based shrinkage (PlantSim)", ""]
     if dev:
@@ -387,7 +475,7 @@ def tables(P: dict, P2: dict, RD: dict, E: dict, LP: dict, TR: dict, BC: dict, d
            "(smallest sign-flip p 0.25).", "",
            f"## Readings (primary rule {PRIMARY}; K1-K7 and limits of v5.5; every limit with tolerance {TOL:.0e})".replace("e-0", "e-"),
            "", f"- **{RD['verdict']}**: " + ", ".join(f"{k} {yn[x['met']]}" for k, x in RD["K"].items()) + ".",
-           f"- Consequence (v5.7 specification): {RD['consequence']}."]
+           f"- Consequence (v5.7 specification): {RD['consequence']}."] + k2_lines(RD)
     for k, x in RD["K"].items():
         md.append(f"- {k}: " + "; ".join(
             f"{c['name']} {f4(c['value'])} {c['op']} {f4(c['limit'])} ({', '.join(f'{u} {f4(v)}' for u, v in c['used'].items())}): "
@@ -406,9 +494,9 @@ def tables(P: dict, P2: dict, RD: dict, E: dict, LP: dict, TR: dict, BC: dict, d
                         + [(f4(RD["beside"][r][k]["conditions"][i]["value"]) + f" (limit {f4(RD['beside'][r][k]['conditions'][i]['limit'])})")
                            if i < len(RD["beside"][r][k]["conditions"]) else "-" for r in BESIDE]
                         + [f4(RD["secondary"]["K"][k]["conditions"][i]["value"]) if "secondary" in RD else "-"])
-    md.append("PIT values are recorded to 6 decimals: a K2 margin within 7.5e-7 of its limit is not decided by these numbers (recompute).")
     md += table(["K", "condition", f"limit ({PRIMARY})", PRIMARY] + [f"{r} (no role)" for r in BESIDE] + [f"{PRIMARY}, secondary (no role)"],
                 rows)
+    md += k6_lines(K6)
     md += ["## Per-level PIT and cancellation (no role)", "",
            "Mean PIT per level (posteriors after batch t, all n, both visits; entrance laws), baseline / corrected; cancel = the mean over "
            "5-25 min of |level mean PIT - 0.5| (the levels with a law, counted), beside the mean PIT over theta* < 30 that K2 reads."]
@@ -497,11 +585,12 @@ def tables(P: dict, P2: dict, RD: dict, E: dict, LP: dict, TR: dict, BC: dict, d
 
 
 def summarize(X: dict) -> tuple:
-    """(measures primary, measures secondary, readings, b / tau / a, level PIT, NTR and firing, bias change) of the runs X."""
+    """(measures primary, measures secondary, readings, b / tau / a, level PIT, NTR and firing, bias change, K6's first visits) of
+    the runs X."""
     W = assembled(X)
     P, P2 = S5.measures(W["primary"], W["baseline"]), S5.measures(W["secondary"], W["baseline"])
     RD = readings(P, P2)
-    return P, P2, RD, est_table(X), level_pit(P), transfer(W), bias_change(X, W["primary"], P)
+    return P, P2, RD, est_table(X), level_pit(P), transfer(W), bias_change(X, W["primary"], P), k6_first(W)
 
 
 def main(argv=None) -> int:
@@ -516,11 +605,12 @@ def main(argv=None) -> int:
     seeds = tuple(a.seeds) if a.seeds else SEEDS
     dev = "" if a.seeds is None else f"seeds {' '.join(map(str, seeds))}, split ids {' '.join(map(str, a.ids))}"
     X = load(a.dir, seeds, a.ids)
-    P, P2, RD, E, LP, TR, BC = summarize(X)
-    md, out = tables(P, P2, RD, E, LP, TR, BC, dev), Path(a.out or a.dir)
-    D.write_json_atomic(str(out / "summary.json"), dict(version=VERSION, development=dev or None, arms={k: title(k) for k in ARMS},
-                                                        seeds=seeds, limits=LIMITS, tol=TOL, readings=RD, measures=P,
-                                                        secondary=P2, estimates=E, level_pit=LP, transfer=TR, bias_change=BC))
+    P, P2, RD, E, LP, TR, BC, K6 = summarize(X)
+    md, out = tables(P, P2, RD, E, LP, TR, BC, K6, dev), Path(a.out or a.dir)
+    D.write_json_atomic(str(out / "summary.json"), dict(version=VERSION, development=dev or None, flags=flags(RD),
+                                                        arms={k: title(k) for k in ARMS}, seeds=seeds, limits=LIMITS, tol=TOL,
+                                                        readings=RD, measures=P, secondary=P2, estimates=E, level_pit=LP,
+                                                        transfer=TR, bias_change=BC, k6_first=K6))
     tmp = out / f"tables.md.tmp{os.getpid()}"
     tmp.write_text(md, encoding="utf-8")
     os.replace(tmp, out / "tables.md")

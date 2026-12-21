@@ -10,6 +10,7 @@ summary checks use records made up here from the streams of seeds 997-999 (no sc
 from __future__ import annotations
 
 import copy
+import inspect
 import io
 import itertools
 import json
@@ -644,6 +645,22 @@ def t_summary():
         finally:
             S.correction = keep
         ok("... a of a real arm other than another real arm's of the same split and version (the recomputation set aside)", good)
+        keep = S.BORDER
+        try:
+            S.BORDER = 1.0                                # every K2 borderline: the flag's way into summary.json and tables.md
+            io_main(args)
+            jb = json.loads(Path(td, "out/summary.json").read_text(encoding="utf-8"))
+            mb = Path(td, "out/tables.md").read_text(encoding="utf-8")
+        finally:
+            S.BORDER = keep
+        rb = jb["readings"]
+        ok("a borderline K2 (here: the border set to 1): summary.json flags it for both assemblies and tables.md says it under the "
+           "verdict, with the verdict K2 the other way would give; the verdict itself the same",
+           jb["flags"] == [f"{S.FLAG_K2} (primary assembly)", f"{S.FLAG_K2} (secondary assembly)"]
+           and rb["k2_precision"]["flag"] == S.FLAG_K2 == rb["secondary"]["k2_precision"]["flag"]
+           and f"- **{S.FLAG_K2}** (primary assembly): K2 value - limit" in mb and f"- **{S.FLAG_K2}** (secondary assembly)" in mb
+           and mb.index(S.FLAG_K2) < mb.index("- K1:") and f"the verdict would read \"{rb['k2_precision']['verdict_if_flipped']}\"" in mb
+           and rb["k2_precision"]["verdict_if_flipped"] in (S.KEEP, S.ASK, S.DROPPED))
         out = io_main(args)
         js = json.loads(Path(td, "out/summary.json").read_text(encoding="utf-8"))
         md = Path(td, "out/tables.md").read_text(encoding="utf-8")
@@ -746,6 +763,38 @@ def t_summary():
        not bad, str(bad) if bad else "")
     K = js["readings"]["K"]
     pr = P["B3"]["wflat:0.25"]
+    bad, K6 = [], js["k6_first"]
+    for i, a in enumerate(S.K6_ARMS):
+        x, v = K6[a], {}
+        for w, which in (("base", "baseline"), ("cor", "primary")):
+            f = seeds_mean(T5.by_loop(J, a, "flat", "all", "first", which))
+            r = seeds_mean(T5.by_loop(J, a, S.PRIMARY, "all", "first", which))
+            v[w] = (f, r, r - f)
+            if not (near(x[w]["flat"], f) and near(x[w]["rule"], r) and near(x[w]["excess"], r - f) and near(x[w]["ratio"], r / f)
+                    and near(x[w]["ratio"], P[a][S.PRIMARY]["all"]["ratio"][w])):
+                bad.append((a, w))
+        (fb, _, eb), (fc, _, ec) = v["base"], v["cor"]
+        ch = (fc + ec) / fc - (fb + eb) / fb
+        den = eb / fc - eb / fb
+        if not (near(x["change"], ch) and near(x["change"], K["K6"]["conditions"][i]["value"]) and near(x["denominator"], den)
+                and near(x["excess_part"], (ec - eb) / fc) and abs(x["share"] - den / ch) <= 1e-6 * abs(den / ch)
+                and abs(x["denominator"] + x["excess_part"] - x["change"]) < 1e-12 and math.isfinite(x["share"])):
+            bad.append((a, "parts"))
+        if f"| {a} | {S.f4(fb)} / {S.f4(fc)} | {S.s5(eb)} / {S.s5(ec)} |" not in md:
+            bad.append((a, "tables.md"))
+    ok("beside K6, by loops for B3, B5, B7, baseline and corrected: flat's early first-visit MAE, wflat:0.25's, the signed excess "
+       "(minutes) and the first ratio (= K6's); the ratio change, its denominator part (excess held at the baseline's) and excess "
+       "part (adding up to it) and the share from the denominator (relative 1e-6: the made-up ratios barely change); in tables.md", not bad and list(K6) == ["B3", "B5", "B7"],
+       str(bad[:4]) if bad else ", ".join(f"{a} share {K6[a]['share']:.2f}" for a in K6))
+    k2 = js["readings"]["k2_precision"]
+    ok("K2 not near its limit here: not flagged (flags empty, no flag in tables.md); its margin = value - limit in summary.json and "
+       "tables.md, primary and secondary", js["flags"] == [] and k2["flag"] is None and not k2["borderline"]
+       and abs(k2["margin"]) > S.BORDER and S.FLAG_K2 not in md and near(k2["margin"], K["K2"]["conditions"][0]["value"]
+                                                                         - K["K2"]["conditions"][0]["limit"])
+       and not js["readings"]["secondary"]["k2_precision"]["borderline"]
+       and f"K2 decided by the recorded PIT (primary assembly): value - limit {k2['margin']:+.2e}" in md
+       and "K2 decided by the recorded PIT (secondary assembly)" in md and k2["border"] == 7.5e-7
+       and jb["readings"]["verdict"] == js["readings"]["verdict"] and jb["measures"] == js["measures"], f"margin {k2['margin']:+.2e}")
     ok("the readings use these numbers: K1 coverage of B3, K2 its PIT, K3 its MAE, K5 the gain of B5, K6 the ratio of B7, K7 B3 at "
        "25 min", near(K["K1"]["conditions"][0]["value"], pr["all"]["cov"]["cor"])
        and near(K["K2"]["conditions"][0]["value"], abs(pr["all"]["pit"]["cor"] - 0.5))
@@ -837,6 +886,69 @@ def t_readings():
     ok("the secondary assembly has no role: passing, it does not rescue a failure; failing, it does not stop a keep",
        a["verdict"] == S.DROPPED and a["secondary"]["verdict"] == S.KEEP and b["verdict"] == S.KEEP
        and b["secondary"]["verdict"] == S.DROPPED)
+    BD = S.BORDER
+    res = {}
+    for eps in (0.0, BD, -BD, BD + 3e-9, -BD - 3e-9):
+        X, Y = fresh()
+        T5.setting(X, Y, "K2", eps)
+        res[eps] = verdict(X, Y)
+    kp = {e: r[2]["k2_precision"] for e, r in res.items()}
+    good = all(abs(k["margin"] - e) < 1e-12 and k["border"] == BD for e, k in kp.items())
+    good &= all(kp[e]["borderline"] and kp[e]["flag"] == S.FLAG_K2 and S.flags(res[e][2]) == [f"{S.FLAG_K2} (primary assembly)"]
+                for e in (0.0, BD, -BD))
+    good &= all(not kp[e]["borderline"] and kp[e]["flag"] is None and S.flags(res[e][2]) == [] for e in (BD + 3e-9, -BD - 3e-9))
+    good &= [res[e][0] for e in res] == [S.KEEP, S.DROPPED, S.KEEP, S.DROPPED, S.KEEP]
+    good &= [kp[e]["verdict_if_flipped"] for e in res] == [S.DROPPED, S.KEEP, S.DROPPED, S.KEEP, S.DROPPED]
+    good &= all(f"- **{S.FLAG_K2}** (primary assembly)" in "\n".join(S.k2_lines(res[e][2])) for e in (0.0, BD, -BD))
+    good &= all(S.FLAG_K2 not in "\n".join(S.k2_lines(res[e][2])) for e in (BD + 3e-9, -BD - 3e-9))
+    good &= not verdict(X0, Y0)[2]["k2_precision"]["borderline"] and S.flags(verdict(X0, Y0)[2]) == []
+    ok("K2 at the limit, through the aggregation: |value - limit| <= 7.5e-7 flagged \"K2 borderline: recompute at full precision\" "
+       "(0, 7.5e-7 over and under: keep or drop as the frozen rule reads them, the verdict K2 the other way beside); 7.5e-7 + 3e-9 "
+       "away not flagged (tolerance 1e-9); the comfortable set not", good, ", ".join(f"{e:+.3e}: {k['margin']:+.3e}" for e, k in kp.items()))
+    Xb, Yb = fresh()
+    T5.setting(Xb, Yb, "K2", BD)
+    RD = S.readings(S5.measures(X0, Y0), S5.measures(Xb, Yb))
+    ok("... in the secondary assembly alone: flagged there (its own verdict K2 the other way), not in the primary; the verdict the "
+       "primary's", not RD["k2_precision"]["borderline"] and RD["secondary"]["k2_precision"]["borderline"] and RD["verdict"] == S.KEEP
+       and S.flags(RD) == [f"{S.FLAG_K2} (secondary assembly)"] and RD["secondary"]["k2_precision"]["verdict_if_flipped"] == S.KEEP
+       and "K2 decided by the recorded PIT (primary assembly)" in "\n".join(S.k2_lines(RD)))
+    src = inspect.getsource(B.law_stats)
+    X, Y = fresh()
+    up, dn = 0.61 + 0.5e-6 - 1e-9, 0.72 - 0.5e-6 + 1e-9         # the PITs one would record as 0.610000 and 0.720000
+    for A, p in ((X, up), (Y, dn)):
+        for q in A["B3"].values():
+            q.cal[S.PRIMARY]["pit"] = np.full(len(q.n), p)
+    full = verdict(X, Y)[2]
+    for A, p in ((X, up), (Y, dn)):
+        for q in A["B3"].values():
+            q.cal[S.PRIMARY]["pit"] = np.full(len(q.n), round(p, 6))
+    rec = verdict(X, Y)[2]
+    mv = full["k2_precision"]["margin"] - rec["k2_precision"]["margin"]
+    ok("the border is how far 6-decimal PITs move K2's margin (dim_borrow.law_stats rounds to 6): PITs half a unit (less 1e-9) "
+       "from the recorded 0.610000 / 0.720000 move it by 7.5e-7 less 1.5e-9; recorded, K2 holds (keep) and is flagged; at full "
+       "precision it fails (drop), the verdict the flag names", "round(float(z), 6)" in src and abs(mv - (BD - 1.5e-9)) < 1e-12
+       and rec["verdict"] == S.KEEP and rec["k2_precision"]["borderline"] and rec["k2_precision"]["verdict_if_flipped"] == S.DROPPED
+       and full["verdict"] == S.DROPPED and abs(BD - (1.0 + S.LIMITS["K2"]) * 0.5e-6) < 1e-21, f"moved {mv:.4e}")
+    cases = {"both change": ((0.6, 0.615), (0.4, 0.4175), 0.0125, 0.00625, 2.0 / 3.0),
+             "excess unchanged": ((0.6, 0.615), (0.4, 0.415), 0.0125, 0.0, 1.0),
+             "flat unchanged": ((0.6, 0.615), (0.6, 0.63), 0.0, 0.025, 0.0)}
+    good, notes = True, []
+    for c, ((fb, rb), (fc, rc), den, ex, share) in cases.items():
+        X, Y = fresh()
+        for A, f, r in ((Y, fb, rb), (X, fc, rc)):
+            for q in A["B7"].values():
+                q.err["flat"], q.err[S.PRIMARY] = np.where(q.rev, 0.6, f), np.where(q.rev, 0.55, r)
+        x = S.k6_first({"baseline": Y, "primary": X})["B7"]
+        K6 = verdict(X, Y)[2]["K"]["K6"]["conditions"][2]
+        ch = rc / fc - rb / fb
+        good &= all(abs(x[w]["flat"] - f) < 1e-12 and abs(x[w]["excess"] - (r - f)) < 1e-12 and abs(x[w]["ratio"] - r / f) < 1e-12
+                    for w, f, r in (("base", fb, rb), ("cor", fc, rc)))
+        good &= abs(x["change"] - ch) < 1e-12 and abs(K6["value"] - ch) < 1e-12 and abs(x["denominator"] - den) < 1e-12
+        good &= abs(x["excess_part"] - ex) < 1e-12 and abs(x["share"] - share) < 1e-9
+        notes.append(f"{c}: change {ch:+.5f}, share {x['share']:.3f}")
+    ok("beside K6 by hand (B7, first visits): flat 0.6 -> 0.4 with the excess 0.015 -> 0.0175: change 0.01875 of which the shrinking "
+       "denominator 0.0125 (share 2/3); the excess unchanged: share 1; flat unchanged: share 0; the change = K6's value", good,
+       "; ".join(notes))
     ok("the limits, tolerance, rule, assembly, versions and arms are v5.5's (unchanged by the specification)", S.LIMITS == dict(
         K1=0.90, K2=0.5, K3=0.10, K4_cov=0.93, K4_mae=0.02, K5_B5=0.078, K5_B3=0.0, K6=0.02, K7_mae=0.02, K7_cov=-0.05, ask_cov=0.04)
        and S.LIMITS is S5.LIMITS and S.PRIMARY == "wflat:0.25" and Z.TOL == 1e-9 == S.TOL and S.PLAN is S5.PLAN
