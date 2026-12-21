@@ -1438,3 +1438,64 @@ Find anything else that would make the screen wrong or misleading. Ranked list w
 I independently recomputed interval metrics, MAEs, reading 4 quantities and score decompositions from all 16 smoke JSONs. They agree. Launcher syntax passed. The sandbox blocked the Python tests at Matplotlib initialization. No files changed or study seeds run.
 
 **Action.** Rulings written as amendment 1 of docs/notes/v511_spec.md before launch; reporting points 1, 2, 4, 5 fixed in the summary (no reading change).
+
+
+## 22. what is left without new data (2026-12-21)
+
+### Question
+
+````
+Decision question, read-only (no file changes; reading files fine; no new study runs).
+
+v5.11 is done (figs/recall/s11/v5.11; entry at the end of docs/notes/recall_versions.md): the veto does not mitigate first-visit loss under sharp 1-D likelihoods
+(removes 3 % of the excess; at n = 1 it blocks 83 of 1315 matches, 36 beneficial vs 35 harmful). Per your consultation 20, 1-D tuning stops. PlantSim keeps the veto and
+waits for the 3,600-row request (docs/notes/plantsim_data_request.md), reserved for the joint correction x veto evaluation.
+
+The owner asked for a continuous research loop until the goal is met or only new data can move it. Decide:
+1. Is there any remaining round worth running WITHOUT new data that is not a rescue of a closed verdict (e.g. preparing and freezing the joint PlantSim evaluation's
+   code and spec now so it runs the day data arrives, tested on emulator-generated panels; a power analysis for the 3-panel design; anything on the recall method's
+   theory)? Rank by value; give a frozen design for the top one, or say the loop should pause.
+2. What should the consolidated write-up of v5.5-v5.11 state as the current, defensible claims and non-claims of the recall method (1-D and PlantSim), in a few lines?
+At most about 600 words; mark computed vs inferred.
+````
+
+### Answer
+
+**Decision (inferred) — one worthwhile round remains. Freeze and validate the joint PlantSim evaluation, then pause the research loop until the fresh data arrive.** The empirical goal remains unmet, but further tuning on existing evidence would weaken the credibility of the eventual result.
+
+##### 1. Remaining work, ranked
+
+**1. Prepare v5.12, the prospective joint evaluation.** Highest value. This preserves independence and makes the experiment executable upon delivery.
+
+**2. Write a short theoretical limitations section.** Conditional on the selected history \(H\), the exact-filter veto at \(W=.25\) accepts borrowing whenever
+\[
+Z(H)/Z(U)>1/3.
+\]
+Consequently, even equally predictive history and flat priors permit borrowing. The veto detects sufficiently strong conflict. It offers no guarantee of improved estimation loss. Moreover, retrieval already uses the observed prefix, limiting a conventional Bayes-factor interpretation. This explains why usefulness and negative-transfer protection are distinct claims.
+
+**3. Document statistical resolution.** With three independent panels, even unanimous improvement gives a minimum two-sided exact sign-flip \(p=0.25\) (computed). Ten redraws per panel improve estimation within panels but supply no additional independent replication. A detailed power simulation would depend on presently unknown between-panel variability. Retain the 3,600-row request for limited replication and the 36,000-row recommendation for stronger level-specific validation.
+
+###### Frozen v5.12 design (recommended)
+
+- **Data.** Seeds 1090–1092, one fresh panel each, ten paired splits, IDs 500–529. Preserve v5.7's rotating 20 labelled calibration rows per upper level, 180 screening rows per level, leave-one-level-out assembly and common random numbers.
+- **Arms.** Real replay and monotone streams at 4 and 20 rows, synthetic replay controls at both sizes. Six correction versions as in v5.7. Cross correction off/on with fixed borrowing/veto, retaining matched flat and \(W=.02\) references. Recompute veto evidence under each correction. **1,080 jobs** by construction.
+- **Decision.** Require unchanged [K1–K7](docs/notes/v55_spec.md#L41) comparing corrected versus uncorrected veto, and unchanged [v5.8 readings 1–4](docs/notes/v58_spec.md) comparing corrected retrieval rules. All must pass. Report the paired correction × veto interaction and absolute first-visit excess alongside ratios.
+- **Boundary.** Keep [1,30]. All levels determine operational MAE. Calibration covers 5–25 with levelwise reporting. Require reading 3 independently without 30 before claiming broad first-visit protection.
+- **Preparation only.** Test on independently generated emulator panels with development seeds, including zero and known injected correction. Verify panel isolation, disjoint calibration, pairing, assembly, and verdict logic. Freeze code, specification and manifest before delivery. Synthetic performance cannot change thresholds.
+
+**Verified in code:** [dim_real.py](calib/recall/dim_real.py#L397) currently assumes the historical duplicate, lacks panel-specific residual caching and excludes cross-fitted monotone P20. These are genuine preparation tasks.
+
+##### 2. Consolidated write-up
+
+**Computed findings.** In the known-boundary, theta-only screens:
+
+- **1-D:** Fixed recall (\(\epsilon=.45,W=.25\)) improves early estimation and interval usefulness under the default discrepancy/tempering configuration. Nominal 90% coverage is .949, tails .044/.007, interval score .757 versus flat 1.370. Tempering protects against discrepancy-driven undercoverage. Under sharp correct likelihoods, first-visit negative transfer persists despite the veto.
+- **PlantSim:** Both corrections failed their safeguards despite substantial accuracy improvements. Tightening \(\epsilon\) failed. The veto passed all four retrieval readings, retaining revisit gains of .099/.032 minutes, but 97% of its first-visit improvement came from 30 minutes.
+
+**Important reporting correction.** The v5.11 split of 36 beneficial versus 35 harmful concerns MAE. By interval score, the [83 blocked matches](figs/recall/s11/v5.11/tables.md#L390) comprise 55 harmful, 22 beneficial and six ties. Accepted matches retain .0460 of the .0475 score excess.
+
+**Defensible inference.** Recall offers conditional benefits under recurrence. Neither general negative-transfer protection nor calibrated uncertainty is established. PlantSim's veto remains a screening-supported choice on reused rows. Joint effectiveness awaits independent evaluation.
+
+No files changed or studies launched.
+
+**Action.** v5.11 entry corrected (blocked matches by score); v5.12 preparation specified in docs/notes/v512_spec.md; the loop pauses after it until the data arrive.

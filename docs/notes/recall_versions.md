@@ -1003,8 +1003,9 @@ Spec docs/notes/v511_spec.md (consultation 20, amendment 1 from consultation 21)
 seeds 1120-1122, figs/recall/s11/v5.11/{tables.md, summary.json}.
 - l0k0 (correct simulator, no tempering), first visits n = 1: flat 0.138, fixed 0.186, veto 0.184: the veto removes 0.0015 of the 0.0475 excess (3 %, limit 50 %);
   coverage 0.807 (limit 0.84); lower than fixed in 3 of 3 seeds. Reading 1 not met. Reading 2 met only as preservation (0 of 2520 revisits blocked).
-- Why: at n = 1 the veto blocks 83 of 1315 first-visit matches and they split evenly (36 beneficial lost, 35 harmful avoided); it blocks nothing in the staircases.
-  One small batch carries too little predictive evidence to tell a wrong history from a right one.
+- Why: at n = 1 the veto blocks only 83 of 1315 first-visit matches (none in the staircases). By MAE they split 36 beneficial / 35 harmful; by interval score
+  (consultation 22) 55 harmful / 22 beneficial / 6 ties, so what it blocks is mostly right, but the matches it accepts keep 0.0460 of the 0.0475 excess: it blocks too few.
+  At W 0.25 it accepts whenever Z(H)/Z(U) > 1/3, so it detects only strong conflict; one small batch rarely gives that.
 - v5.9 readings: veto and fixed meet reading 1 in l0k0 (coverage 0.904, tails 0.036 / 0.060) but not 2 (24 / 26) or 3 (score 0.121 vs flat 0.113). l1k0 fails all.
 Conclusion (per consultation 20): no mitigation claim; 1-D keeps eps 0.45 / W 0.25 without the veto and its l1k4 intervals are reported as useful, marginally
 conservative, conditionally heterogeneous and directionally miscalibrated. 1-D tuning stops; PlantSim waits for the requested data.
