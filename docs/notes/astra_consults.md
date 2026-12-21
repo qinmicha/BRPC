@@ -541,3 +541,107 @@ If warranted, request 3,600 fresh rows as previously specified. Three seeds and 
 No files changed or evaluation runs executed.
 
 **Action.** Adopted as v5.5 (docs/notes/v55_spec.md), with the details the answer left open fixed there before any run.
+
+
+## 8. the retrieval threshold eps (2026-12-20)
+
+The owner suspected eps = 0.45 was too wide; a sweep on the v5.3 redraws (scratchpad, not committed) supported it. Question: real effect or selection, and a confirmatory round.
+
+### Question
+
+````
+Decision question, read-only (no file changes; short JSON reads fine; no long runs).
+
+The owner suspected that the first-visit negative transfer comes from a too-wide distance threshold eps (retrieval accepts candidates with D_n^2 <= eps^2,
+eps = 0.45 tuned in the 1-D synthetic screen, response scale matched for PlantSim; calib/recall/dim_screen.py rule(), borrow_rules.py strict:E). I ran a sweep
+on the v5.3 redraws (seeds 1040-1042, 10 splits each, the same rows and splits as A5 / A7; JSONs in
+/private/tmp/claude-501/s/202570774666/scratchpad/epsweep, rules original (eps 0.45), flat, strict:E):
+
+4 rows per batch, early (n <= 3) MAE / flat MAE, firing at first visits, (seed values):
+| eps | replay revisit | replay first visit | fired at first | plant1 first visit |
+| 0.8 | 0.828 | 1.126 | 0.81 | 1.286 |
+| 0.6 | 0.828 | 1.139 | 0.72 | 1.279 |
+| 0.45 | 0.827 (0.83, 0.84, 0.81) | 1.096 (1.20, 1.09, 0.98) | 0.40 | 1.262 |
+| 0.35 | 0.830 | 1.103 | 0.26 | 1.256 |
+| 0.3 | 0.830 | 1.082 | 0.20 | 1.237 |
+| 0.25 | 0.832 | 1.079 | 0.18 | 1.215 |
+| 0.2 | 0.830 (0.83, 0.84, 0.82) | 1.012 (1.00, 1.03, 1.01) | 0.01 | 1.035 (1.00, 1.03, 1.08) |
+| 0.15 | 0.842 | 1.000 | 0.00 | 1.000 |
+Revisits fire at 0.95 with eps 0.2. v4.5 on seeds 1020-1022 (original split) had strict:0.20 at 4 rows: revisit 0.528 vs original 0.510 vs flat 0.582; first 0.703 = flat.
+Not yet checked: 20 rows per batch, the 1-D synthetic settings (where eps was tuned and where every rule was below flat at first visits), interaction with the
+flat weight (wflat:0.25 preferred in v5.3), dimension screens.
+
+Context: docs/notes/astra_consults.md (all earlier consultations), recall_versions.md, v52_spec.md, v53_spec.md, v55_spec.md (cross-fitting round, being
+implemented now; do not change it). The owner wants few new methods, negative transfer and credibility, 3 seeds, decisions settled by you.
+
+Decide concretely:
+1. Is this a real effect or post hoc selection on reused rows? What mechanism (distance between adjacent levels' mean curves vs within-level distance at n <= 3) and
+   how to check it from the JSONs (d2_same_min, d2_diff_min in queries)?
+2. A confirmatory round (call it v5.6): which eps candidates (one primary, frozen), combined with which flat weight; which settings (1-D H, P, nr10, nr18w,
+   stairs80; PlantSim 4 and 20 rows, replay and plant1, redraws; any eps-scale issue between the 1-D and PlantSim response scales), fresh seeds, rules, readings
+   with limits fixed before the run and the keep / drop rule. Also whether eps should be expressed relative to something (e.g. the noise level / per-n) rather
+   than a constant. It should be implementable with existing options (strict:E, wflat:W, row splits) where possible.
+3. Cost, and whether it should run before or after v5.5.
+At most about 800 words; mark computed vs inferred.
+````
+
+### Answer
+
+**Decision: run v5.6 with ε = 0.20 and W = 0.25 as the sole primary challenger.** Target PlantSim. Retain ε = 0.45 as the general default pending evidence of portability. Freeze the design now and run after v5.5.
+
+##### 1. Mechanism and evidence
+
+**Computed.** I checked the sweep JSONs and the existing v5.3 and dimension-screen records. For history-eligible queries at \(n\le3\), define \(S=\sqrt{\texttt{d2_same_min}}\) and \(D=\sqrt{\texttt{d2_diff_min}}\), treating missing minima as infinity.
+
+| Admission event | ε = .45 | ε = .20 |
+|---|---:|---:|
+| A5 replay first, \(D\le ε\) | 180/450 | 6/450 |
+| A7 plant1 first, \(D\le ε\) | 241/450 | 4/450 |
+| A5 revisit, \(S\le ε\) | 1620/1620 | 1540/1620 |
+| A5 revisit, \(D\le ε\) | 1000/1620 | 36/1620 |
+| A3 replay 20-row revisit, \(S\le ε\) | 537/540 | 438/540 |
+
+A5's revisit \(S\) has median .033 and 95th percentile .1995. First-visit \(D\)'s fifth percentile is .219 in A5 and .213 in A7. There is a useful separation around .20.
+
+The scaled simulator distances between 20–25 and 25–30 minutes are .394 and .307. Both qualify under .45 despite different θ. At 30 minutes in A7, fitted nearest-history distance has median .223. Of 90 queries, 89 qualify at .25 and four at .20. Those four are all at \(n=1\), each costing 1.80–2.75 minutes of additional absolute error. They explain the entire remaining 3.5% excess.
+
+A5's mean correct-regime weight conditional on firing rises from .751 to .996. Even .15 fires once on first visits, hidden by rounding.
+
+**Inference.** The owner's mechanism is convincing on these rows. A permissive threshold admits genuinely similar response curves with materially different θ, and the 98% history prior makes those mistakes expensive. The location of the cutoff remains post hoc. v4.5 supplies earlier supporting evidence, but all PlantSim experiments reuse physical observations.
+
+Two important warnings:
+
+- **Computed:** At 20 rows, ε=.20 admits same-level history on only 3/90 ten-minute revisits. Its actual MAE needs rerunning.
+- **Computed:** v4.4dim, fixed 20 points, \((d_x,d_\theta)=(5,5)\): revisit firing would collapse from 960/1260 to 4/1260. In v4.5 1-D, .20 retains 73%/83% of H/P revisit gains, but H first-visit MAE deteriorates from .102 to .172 (flat .183).
+
+##### 2. Frozen v5.6 design
+
+**Recommended specification**
+
+- Seeds **1060–1062**, ten PlantSim redraws each, `--row_split both`, \(K=200+10(s-1060)+j,\ j=0,\ldots,9\).
+- PlantSim real responses, replay and plant1 at 4 and 20 rows. Include replay synthetic-response controls at both sizes. No emulator correction.
+- All eight v5.2 1-D settings, H/P and both versions of nr10, nr18w and stairs80. Both phases, `cov-len:4`. Retain 1024 particles, floor, horizon six.
+- Flat plus the factorial \(\varepsilon\in\{.20,.45\}\times W\in\{.02,.25\}\). Sensitivities .15 and .25 at W=.25 only. No adaptive challengers.
+
+Implementation: `strict:E` and `wflat:W` are separate rules. Use two paired `--tuned` configurations differing only in `tf.wflat`, with `--borrow flat original strict:0.20` and the sensitivities in the .25 run. Label results by both parameters. Add `strict:0.20` to `CALIB_RULES` for calibration reporting only.
+
+**Keep the primary for PlantSim only if all four conditions pass:**
+
+1. Early first-visit MAE ≤1.02 × flat in each real setting.
+2. In each real replay setting, retain ≥⅔ of the positive original (.45,.02) revisit gain, requiring at least zero gain otherwise.
+3. Mean first-visit ratio across the two four-row settings improves by ≥.01 against (.45,.25), with improvement in at least two seeds.
+4. Real replay 95% posterior coverage declines by ≤.02 against (.45,.25) at each batch size, using eligible \(n\le6,\theta^*<30\).
+
+Otherwise drop it. Sensitivities cannot rescue failure. Report per-level harm, NTR, positive excess, PIT, width and firing by \(n\). Synthetic-response controls are diagnostic. For 1-D portability require conditions 1–2 and a lower eight-setting mean early MAE ratio than (.45,.25). Keep dimension results separate.
+
+Average splits within seeds, then seeds, then form ratios. Report all three paired differences. Fresh redraws remain screening evidence.
+
+**Scale.** Keep ε constant in the existing scaled coordinates. PlantSim already multiplies responses by 1.5033, matching \(S_{1D}=.6135\). Thus .20 equals .326 response-scale units. Do not divide by noise or \(\sqrt n\). \(D_n^2\) already averages aligned squared distances, and fitted-curve uncertainty varies substantially by level and design.
+
+##### 3. Cost and order
+
+**Estimated:** 408 jobs including both weight configurations and synthetic controls, roughly 22–30 minutes with five workers, extrapolating recorded timings. Finish v5.5 unchanged first. Its calibration question remains separate from retrieval selection.
+
+No files changed or model runs launched.
+
+**Action.** Adopted as v5.6 (docs/notes/v56_spec.md), to run after v5.5.
