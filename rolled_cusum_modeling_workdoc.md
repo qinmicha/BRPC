@@ -8204,3 +8204,95 @@ and every interval and measure matches the loops over the raw records (t_smoke, 
 the seed counts fail by construction; on it (0.45, 0.25), primary, all visits: coverage 0.941, below 0.056, above 0.003, width
 0.69 (flat 1.25), score 0.87 (flat 1.51; (0.45, 0.02) 0.82); first visits coverage 0.917, below 0.080; fired-only coverage
 0.922, below 0.073; flat itself over-covers (0.975) with almost no above-tail misses (0.005).
+
+### v5.10 explanatory audit of the 1-D filter's over-coverage and one-sided misses (2026-12-21)
+
+Fixed before any run: `docs/notes/v510_spec.md` (binding; design in consultation 18 of the consultation log in `docs/notes`).
+Explanatory only: no winner selection, global narrowing or boundary correction; v5.9's calibration and usefulness readings are
+reported for every arm without a role. Code: `calib/recall/summarize_v510.py` and `test_v510.py` (new),
+`figs/recall/logs/s10_v510_run.sh` (new, gitignored: `git add -f`). No screen code: every arm is options the 1-D screen already
+has (no file under `calib` other than the two new ones changed). The launcher starts only if `summarize_v510.precheck` passes
+(v5.9's precheck, and the screen takes each arm's kappa label, s2 mode and lam).
+
+**What the options do** (read in `multiregime.py`, `quick_theta_screen.py`, `theta_fuse_pf.py`; checked on real runs in
+test_v510 t_real):
+- `--lam L` = `MRConfig.lam`: noiseless curve f_L(x) = y_sim(x, theta*) + L (eta(x; phi) - y_sim(x, theta*)). L = 1 is the default
+  (eta: the simulator is discrepant) and `--lam 1` computes exactly what no `--lam` does (every stream record, aggregate and seed
+  table identical; only `config.cfg` gains `lam`). L = 0: the simulator is correct at theta*. theta* (full-window L2 projection),
+  regimes, segments, windows, batch sizes, inputs and noise draws do not depend on L (`make_stream`'s design generator has its
+  own seed), but the stream number (`theta_fuse_pf.stream_id`, from the MRConfig's text) does: the lam 0 arms have other particle
+  draws, so there are no common random numbers across lam (there are within a lam).
+- `--kappa cov-len:K`: alpha_t = c_t ** K with c_t = hi - lo of the batch's design window (1 on [0, 1]); K = 4 gives the half
+  windows 1/16, K = 0 gives every batch alpha 1 (no tempering), in the history and in every query filter; same stream number for
+  both K.
+- `--s2 floor | nofloor` (v4.4, already there; no new flag): s_t^2 = max(0.04, min_g SSE_t(g) / N_t) | max(min_g SSE_t(g) / N_t,
+  1e-10); the seed does not depend on it.
+
+**Arms** (every run: the eight v5.9 settings, `oned()` of s09, 1024 particles, both phases, `--borrow_horizon 6 --borrow_full
+--horizon 6 --steps --priors distance all flat --by_n --v44 --tuned figs/recall/s06/tuned_v56_wflat0.25.json --borrow flat
+original`): l1k4 `--lam 1 --kappa cov-len:4 --s2 floor` (the v5.9 configuration), l1k0 `--lam 1 --kappa cov-len:0 --s2 floor`,
+l0k4 `--lam 0 --kappa cov-len:4 --s2 floor`, l0k0 `--lam 0 --kappa cov-len:0 --s2 floor`, l1k4nf `--lam 1 --kappa cov-len:4 --s2
+nofloor`. Stream seeds 1110-1112: 120 runs. Cells as v5.9: flat = lo_local / hi_local; (0.45, 0.25) = distance's interval where it
+fires, else local.
+
+**Window classes.** The records hold each batch's c_t and N_t, not where its window lies, so the summary rebuilds each stream's
+design from its seeds (`make_stream` with the setting's MRConfig; `summarize_v510.design`) and stops unless it agrees with every
+run's records (number of batches, each segment's tau and length, each batch's N_t, c_t, theta* exactly, alpha_t = c_t ** K of the
+arm, every window one of design H's four). Class of the query at t = tau + n - 1, from the windows of its segment's batches
+tau..t: full (any [0, 1]), partial-mid (partial only, at least one [0.25, 0.75]), partial-side (partial only, [0, 0.5] and
+[0.5, 1] only); groups also partial (= partial only) and all. On v5.9's study records this reproduces consultation 18's table
+exactly (early flat: full 2302 queries, misses 10 below / 16 above, width 0.389; partial-mid 2214, 99/4, 1.270; partial-side
+2108, 2/6, 2.133; at n = 4..6 partial-mid 191/4, partial-side 2/1; test_v510 t_v59).
+
+**Commands.** BRPC_V510_WORKERS default 5, BRPC_V510_PARTS default all eight settings (run longest first, then seeds, then
+arms); development only, both together and never the study seeds 1110-1112 (however written) or the study folder
+`figs/recall/s10/v5.10` (or inside it: symbolic links resolved, case ignored, and by identity when it exists; the guards are s09's
+verbatim): BRPC_V510_SEEDS, BRPC_V510_OUT (marked DEVELOPMENT in the START line, log in that folder). Then the summary, which
+needs all 120:
+
+    bash tools/mac/job.sh start v510 -- bash figs/recall/logs/s10_v510_run.sh
+    .venv/Scripts/python -m calib.recall.summarize_v510     # --dir figs/recall/s10/v5.10 --out <dir>
+
+Per run (stream seconds at 1024 particles, one thread, 4 workers busy, from the smoke): H, P, H_stairs80, P_stairs80 about 29;
+H_nr18w, P_nr18w about 5; H_nr10, P_nr10 about 3 (alike in every arm). Smoke wall 205 s for 40 runs on 4 workers, so the study is
+about 8-9 min on 5 workers. Output `figs/recall/s10/v5.10/<setting>_s<seed>_<arm>.json` and `.txt`, `tables.md`, `summary.json`;
+log `figs/recall/logs/s10_v510_run.log` (START with date, commit, changed files under calib, counts, arms; DONE rc=, MISSING,
+ALLDONE; exit code 1 if a JSON is missing). A development set: `summarize_v510 --dir <runs> --seeds 999` (marked DEVELOPMENT SET;
+refused into the study folder or inside it).
+
+**Summary.** Validation (stops, naming the run): v5.9's description (`summarize_v59.check_1d`, W = 0.25) with the arm's lam,
+kappa and s2 (config and the streams' s2 reports); v5.9's record checks (layout, borrow records, interval records, matching); the
+design above; the arms of a stream agree on the queries and truth, and the arms of one lam on the retrieval (firing, k, k_grid)
+and true-curve distances; no stream twice; revisits exactly in H and P. Measures: v5.9's (`summarize_v59.block` / `combine` on
+the window group's queries) for flat and (0.45, 0.25), by arm x window group x visit x n (1..6, 1-3, 4-6), per setting and
+aggregate. Readings (`summarize_v510.LIMITS`, tolerance 1e-9, nan fails; flat, all visits; each condition in the aggregate and,
+per condition, in at least two seeds' aggregates: a reduction > 0 there, or for reading 3 the change within the limit too):
+1 tempering, in both lam arms (K4 -> K0): partial-only n <= 3 mean width reduced by >= 20 % of K4's and coverage by >= 0.02;
+2 discrepancy, at cov-len:0 (lam 1 -> 0): full-window n = 1 excess coverage (coverage - 0.90) reduced by >= 0.03 and the
+partial-mid n = 1 signed below - above reduced by >= 0.03; 3 floor negligible: l1k4nf against l1k4, |early coverage change| <
+0.01 and |mean width change| < 5 % of l1k4's, for flat and (0.45, 0.25). Also per arm v5.9's readings 1-3 on (0.45, 0.25)
+(`summarize_v59.reading1/2/3`, no role) and the paired seed differences of each comparison (`summarize_v52.agg`, descriptive).
+
+**Checks.** `python -m calib.recall.test_v510 [test ...]` (139 checks with the smoke, about 75 s; without t_v59 and t_smoke about
+20 s; `BRPC_V510_SMOKE=<folder>` adds t_smoke): window classes by hand, the design independent of lam and equal to
+`make_stream`'s; consultation 18's table from v5.9's records (t_v59); real 64-particle runs (`--lam 1` = no `--lam` bit for bit,
+each arm's description, a run read as another arm named, the record checks, the design against every arm, alpha_t per K, stream
+numbers per lam, arms_pair, each option changing the local estimates, classes and intervals by loops); the summary on made-up
+records (120 runs, seeds 997-999) by loops (every measure, seed value, count and aggregate setting list per arm x window group x
+visit x n x cell, window counts, the 20 reading conditions and v5.9's readings per arm, each stop incl. the design and the arms,
+a development summary into the study folder refused); every reading at its limits (at, within 1e-10, beyond 1e-6; the two-seed
+conditions; nan; blocks a reading does not read); the launcher with a stand-in for python (the 120 command lines from the
+specification, l1k4 = s09's W = 0.25 command with `--lam 1`, guards verbatim from s09, parts, skip, MISSING / exit 1, the commit
+and arms in START, order, development overrides both or none, study seeds 1110 / "999 1111" / 01112 refused and 1109 / 1113
+allowed, the study folder refused in twelve spellings incl. a symlink, other case and the firmlink path, and in other case before
+it exists, a folder beside it allowed, workers not a number refused, precheck stderr shown; precheck refusing an arm's kappa or
+s2).
+
+**Smoke** (seed 999, 40 runs, 4 workers, all rc 0; one seed, so every two-seed condition fails by construction; the aggregate
+conditions): reading 1: partial-only early flat width lam 1 1.734 -> 0.357 (-79 %), coverage 0.976 -> 0.498; lam 0 width 0.516
+-> 0.105 (-80 %), coverage 1.000 -> 0.916. Reading 2: full-window n = 1 flat excess coverage 0.085 -> 0.032 (reduction 0.053);
+partial-mid n = 1 flat below - above +0.642 -> -0.041 (reduction 0.683; at lam 1 without tempering every partial-mid n = 1 miss is
+below, 127/0). Reading 3: early coverage change 0.0000 for both rules, width change 0.12 % (flat) and 0.09 % ((0.45, 0.25)). v5.9's
+readings pass in no arm; (0.45, 0.25) early coverage l1k4 0.941 (below 0.057 / above 0.003), l1k0 0.585, l0k4 0.954, l0k0 0.911
+(0.024 / 0.065), l1k4nf 0.941. The summary validates the smoke and every interval, window class and measure matches the loops
+over the raw records and the rebuilt design (t_smoke, 4416 queries per arm).
