@@ -8714,3 +8714,94 @@ metrics: the module text.
   against 0.662-0.669; R4 0.735 against 0.780-0.788 (flat 0.775: the rest is recall at revisits); R20 0.643 against 0.692-0.696; P4 0.708
   against 0.677-0.713. RRA's Table 1 mean is not reproduced (1.499 against 1.048), B-E's only in the median. All arms are redraws of
   the rows the recall methods were developed on.
+
+### v5.15 between-visit dispersion of borrowed history: tools/recall_explore (2026-12-21)
+
+Specification (binding, written before any code): `docs/notes/v515_spec.md`; design in consultation 29 of the consultation log in
+`docs/notes`. Exploratory: v5.12 and `calib/` are untouched, and so is every file of v5.13 and v5.14 (their summaries still write
+the same bytes). New files in `tools/recall_explore/`: `disperse.py`, `gen_v515.py`, `run_v515.py`, `summarize_v515.py`,
+`test_v515.py`; launcher `figs/recall/logs/s15_v515_run.sh` (gitignored: `git add -f`). Implemented and tested; the study itself has
+not been run.
+
+**The prior (`disperse.py`).** At the query after batch n of a segment, with the unchanged selection (eps 0.45) and weights a_jn,
+
+    P_n = 0.25 U + 0.75 sum_j a_jn (1/K) sum_k H_jk,    x ~ H_j,  theta_1 | x, k ~ N(x, tau_k^2) truncated to [1, 30] min,
+
+fixed tau = sqrt(1.3125) = 1.146 min, mixture tau = 0, 0.5, 1, 2 min. One filter of 1,024 particles per arm replays the prefix once
+from P_n with the unchanged transitions and likelihood (`dim_borrow.Borrow.run`, line by line); every particle carries its component
+(j, k) or U through the resampling, so the final weight on a component's descendants estimates 0.75 a_jn Z_n(H_jk) / K or 0.25
+Z_n(U) over their sum. Veto held fixed: both arms borrow where the unchanged v5.8 veto borrows (the original rule fires and
+Z_n(0.75 H_n + 0.25 U) / Z_n(U) > 1/2, from the original rule's own filter), and are flat elsewhere.
+
+**Commands.**
+
+    bash tools/mac/job.sh start v515 -- bash figs/recall/logs/s15_v515_run.sh         # 150 runs, 6 workers (BRPC_V515_WORKERS)
+    .venv/Scripts/python -m tools.recall_explore.summarize_v515                       # --dir figs/recall/s15/v5.15 --out <dir>
+    BRPC_V515_SEEDS="9000 9001" BRPC_V515_OUT=<dir> [BRPC_V515_REAL=2] bash figs/recall/logs/s15_v515_run.sh      # development
+    .venv/Scripts/python -m tools.recall_explore.summarize_v515 --dir <dir> --dev
+    .venv/Scripts/python -m tools.recall_explore.run_v515 manifest --out <dir> --seeds 9000 [--real 1]            # then one run:
+    .venv/Scripts/python -m tools.recall_explore.run_v515 run syn_s9000 --out <dir>   # near_s9000_r00, R4_s9000_k950, P4_s9000_k950
+    .venv/Scripts/python -m tools.recall_explore.test_v515 [t_... ...]                # checks, about 2 min
+
+Runs: `syn_s<seed>` (60 seeds 2500-2559 of v5.14's generator, 72 stream conditions, n = 1..3), `near_s<seed>_r<redraw>` (v5.13's 30
+near-repeat redraws, seven configurations, nominal 10 and 15 min), `R4_` and `P4_s<seed>_k<split>` (v5.8's 30 redraws each, n =
+1..6). Output `figs/recall/s15/v5.15/`: `manifest.json`, one JSON per run, `tables.md`, `summary.json`; log
+`figs/recall/logs/s15_v515_run.log`. Guards as v5.14's: the study runs only when `calib`, `tools/recall_explore` and the launcher equal
+HEAD (checked at the launch and by every run), finished JSONs are skipped, a manifest of other code, data, design or runs is refused.
+New: every run also compares its own code, data and design with its folder's manifest before it starts, so an edit during a launch
+cannot leave records of two versions (consultation 28). The key covers `core`, `disperse`, `gen_v513`, `gen_v514`, `gen_v515`,
+`run_v515` and the five `calib` modules; the summary is not in it. Development runs refuse the study seeds of v5.8, v5.13, v5.14 and
+v5.15 and the study's split ids; seeds 1090-1092 and splits 500-529 are refused always. v5.14's own runner, left unchanged, does not
+know this study: do not start a v5.14 development run on seeds 2500-2559 before v5.15 has been summarised.
+
+**Choices the specification left open.**
+1. Positive excess (readings 1, 3): the positive part of each setting's (configuration's) mean excess after averaging over seeds
+   (redraws), then the plain mean over settings. This is consultation 29's definition: it gives its 0.141, 0.049 and 0.052 on v5.14's
+   saved runs. v5.13 used "excess" for the mean positive part of the single comparisons; that number is printed beside reading 3
+   without a role.
+2. Reading 1 at n <= 3 weights n = 1, 2, 3 and both orders equally; at n = 1 it takes the first query alone.
+3. Reading 2: gains keep their sign and are averaged over the nine settings; the limit is 2/3 max(0, the veto's average).
+4. Reading 3: seven configurations (b 4 and 10: K1, K1of12, K7of12; b 20: K1), eps 0.45 only.
+5. Reading 4, gap 5: a setting counts if the veto meets all three of v5.14's readings on these seeds; the arm must then meet all three
+   itself, with the limit from (0.45, 0.02).
+6. Reading 4, R4 and P4: v5.8's aggregation (runs, seed means, seeds). First ratio and gain n <= 3; coverage loss in v5.8's scope
+   (theta* < 30 min, all visits, n <= 6), asked of R4 and of P4. Hence n = 1..6 there.
+7. The recomputed veto keeps the cut Z_n(P_n) / Z_n(U) > 1/2 (same W). Reported: decisions reopened, by the arm's error against
+   flat's, and those it would close. The dispersed filters therefore run wherever the original rule fires, blocked queries included.
+8. Particles: x, the entrance and U's share come from the original rule's own systematic draw; tau is dealt in random order to every
+   four consecutive borrowed particles; the shifts are inverted from an evenly spread sequence with one random offset per tau. Every
+   component's mass is unbiased and within two particles of its share. Monte Carlo sd of an estimate at n = 1, b = 4: 0.014 min for
+   both arms (original 0.010; independent draws 0.025-0.029); from n = 2 on all schemes are alike (about 0.02).
+9. The new random numbers have their own generator (tag 721), so no number of flat, original or reference moves.
+10. Estimate, 95 % interval and evidence are those of the pooled weighted particles, U's included; tau is divided by the 8.39 min of
+    the standardised theta, and the truncation is the filter's own box.
+11. Stream numbers are those of the earlier studies (v5.14's function of the seed, v5.13's, v5.8's), so the existing arms reproduce
+    their saved runs; the summary compares all 90 real redraws with them and stops at a difference (checked once before the run, with
+    the existing arms only: all 90 agree bit for bit).
+12. Neighbour mass: over the queries where the rule fires; selection = the selection's weight on the other level, posterior = the
+    weight of its entrances' descendants, also for the original prior (the tau = 0 filter, which every run checks against the original
+    rule bit for bit). For a near-repeat the history counts as its nominal level.
+13. Intervals: t over seeds (redraws) for differences, 2,000 resamples of them for ratios and for the aggregates; R4 and P4 t over the
+    three seed means, as v5.8. The readings use point values.
+14. (0.45, 0.02) is also run on the near-repeats, where v5.13 had none (descriptive).
+
+**Known before the run, and a prediction (c)** (existing arms and arithmetic only; no new arm was evaluated on a study seed or redraw). (a) The decisions
+are the veto's. On v5.8's redraws, which R4 and P4 repeat, it borrows at 0 of 450 and 1 of 450 early first visits, and at 0 of 600 in
+eight of v5.14's nine gap-5 settings: reading 4's first-visit limits can hardly fail, its gains and coverage decide. (b) Two limits
+are already numbers: reading 3's is 0.072 min (half of the veto's 0.144 on v5.13's saved redraws), the R4 gain's 0.071 min (the veto
+has 0.099). (c) Prediction: in a Gaussian model of an exact revisit, with v5.14's saved errors of flat and the veto at gap 5, one tau of 1.146
+min keeps 8-53 % of the veto's gain and the mixture 57-74 %, against the 67 % that readings 2 and 4 ask for: the fixed arm is not
+expected to pass; the mixture is a close call, least likely at 20 rows. The model ignores the emulator's shape and the transitions.
+
+**Checks** (`test_v515`, 158 with a smoke). Truncation (cdf at the quantile, edges of the box, no atom, clipping told apart);
+allocation and unbiased small masses; tau = 0 alone, as one component and as four, = the original rule and the veto arm bit for bit
+(syn, near, R4, P4); mixture posterior, component weights, evidence ratio and Z_n(H_jk) against exact integration on a 2,400-cell grid,
+n = 1, 2, 3; existing arms unchanged by the new ones; one v5.14 seed, one v5.13 redraw and one v5.8 redraw of R4 and P4 = the saved runs
+bit for bit, the veto included; v5.14's readings and the specification's 0.141 / 0.111, 0.049 / 0.037 and 0.052 / 0.063 from v5.14's
+saved runs; every reading at its limit, within and beyond the tolerance and at nan; the summary = loops over the raw records on made-up
+runs and on a smoke; the summary in study mode on 150 made-up runs; tampered records, seeds, manifests, uncommitted code, the launcher
+with a stand-in python; v5.13's and v5.14's summaries byte for byte. Each of 22 faults injected on purpose (clipping, lost
+ancestry, tau in the wrong unit, a shift per batch, the arm's own evidence deciding, wrong limits or settings, ...) made a check fail.
+
+**Time.** On 2 workers: syn 80 s, R4 10 s, P4 4 s, near 2 s per run, 0.6 MB per syn run; about 95 min of processor time in all, so
+some 16-25 min on 6 workers.
