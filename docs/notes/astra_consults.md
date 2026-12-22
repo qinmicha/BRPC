@@ -2355,3 +2355,249 @@ No files changed, study outputs opened, or prohibited seeds or splits run.
 ### Action
 Accuracy results can be read. Decisions 9 and 10 are applied by hand when the timing is read (points 1 and 2); the frozen summary is not edited. The equivalence after the refresh (point 3) and the
 reversed coverage tail of the development noise tool (point 4) are stated in the v5.17 entry of recall_versions.md.
+
+## Consultation 36 (2026-12-22): FactoryDES-1, the open details
+
+### Question
+Consultation 36, read-only (no file changes). Repo BRPC, branch recall-v5.2, HEAD. v5.17 (docs/notes/recall_versions.md) passed all four readings: the 1,201-point grid replaces the particle filter in new
+code; v5.12 keeps its frozen filter. Next is FactoryDES-1, your consultation 26 (docs/notes/astra_consults.md) confirmed in 34. No simulator code and no factory output exist yet, so everything
+can still be fixed blind. Please give the details consultation 26 left open, so that we can write docs/notes/v518_spec.md and implement it without choosing anything after seeing a result.
+1. The factory. From Appendix E.2 of docs/paper/Online_Bayesian_Calibration.pdf state exactly what is given (topology, input ranges for simulator training and physical data, theta range, horizon, MLP)
+   and what is not. Then fix every missing constant with units: arrivals and order size, meaning of R and Q, assembly / cleaning / inspection times and servers, buffers and blocking, raw material,
+   lead time, initial inventory and warm-up, unmet demand (lost or backordered), price, costs, machine and holding costs, terminal accounting, event ties, random streams (common random numbers between
+   coarse and fine). Justify the constants by operating logic and utilisation at theta 1-30 min computed by hand, not by any resemblance to PlantSim results. Say where revenue would be flat in theta.
+2. Verification and a blind viability gate. Which properties of the simulators (never of the calibration) must hold before the study runs, for example that revenue identifies theta over part of the
+   range, that emulator error is small against structural discrepancy? What do we do if the gate fails, without tuning?
+3. The study. Input domain of the evaluation rows; response transform; noise floor (0.10 standardised for PlantSim; what here, decided from coarse runs only?); retrieval constants unchanged (eps 0.45,
+   W 0.25, veto) or not. K1-K7 and the v5.8 readings contain absolute limits in minutes from PlantSim (K5 0.078 min and others): keep, or replace by scale-free ones fixed now? Grid filter or frozen
+   particle code: the v5.12 code is frozen in calib/ and may be imported but not edited; which is right for a transfer test, and what is the least new code?
+4. What pass, fail, and "gate failed" may each be claimed to mean, and the main way this could mislead.
+Exploratory; new code only in tools/factory_des/; seeds and splits as in consultation 26; cost must fit six cores in a few hours. Prefer the simplest version that still answers the question; mark
+computed against inferred. At most 1,500 words.
+
+### Answer
+#### Consultation 36 — FactoryDES-1 (v5.18)
+
+**Recommendation — inferred.** Build the nested simulators proposed in consultation 26. Keep the joint decision thresholds, adopt the 1,201-point moving grid, and introduce a simulator-only viability gate before generating evaluation responses. Freeze the entire specification before the first production run.
+
+Reviewed `recall-v5.2` at `8d45a2b`. No files changed or factory simulations run.
+
+#### 1. The factory
+
+#### What is given
+
+**Verified from Appendix E.2, pp. 36–37, Figure 1 and Table 3.** :codex-file-citation{path="/Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/docs/paper/Online_Bayesian_Calibration.pdf" purpose="source"}
+
+A bicycle line with stochastic arrivals and processing, Assembly, Cleaning, Inspection, CustomerBuffer, KitBuffer and an \((R,Q)\) policy. The response is ten-day net revenue.
+
+**Computed from the archived input columns.** E.2 gives one control box, without distinguishing training and physical ranges. The actual designs differ.
+
+| Input | E.2 | Archived simulator | Physical mode 1 |
+|---|---|---|---|
+| W | 10–15 | 10–30 | 10–15 |
+| R, Q | 50–100 | 50–150 | 50–100 |
+| M1, M2 | 1–3 | 1–3 | 1–3 |
+| θ | No overall range | 1–30 | 5, 10, …, 30 |
+
+All these archived values are integers. E.2 calls θ an arrival-rate parameter and gives a sinusoidal example spanning 3–20. Its interpretation as mean interarrival minutes comes from the repository. :codex-file-citation{path="/Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/factory_aggregated.npz" purpose="source"} :codex-file-citation{path="/Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/physical_data.csv" purpose="source"}
+
+E.2 specifies 2,000 Latin-hypercube runs, inputs \((W,R,M1,M2,Q,\theta)\), MLP 6–256–256–128–1, hidden ReLUs, signed log1p response, training-only standardization, 90/10 split, AdamW, MSE, batch 128, learning rate \(10^{-3}\), weight decay \(10^{-6}\), maximum 400 epochs and validation-based early stopping.
+
+It leaves the operational laws, financial ledger, initialization, precise buffer semantics, randomization, log scale and stopping patience unspecified. The archived recall network also differs from the paper's architecture.
+
+#### Proposed constants — freeze all
+
+Retain consultation 26's mechanisms. :codex-file-citation{path="/Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/docs/notes/astra_consults.md" purpose="source"}
+
+| Component | FactoryDES-1 specification |
+|---|---|
+| Clock | Continuous minutes, 24-hour operation, \([0,14400)\), zero warm-up. Independent fresh factory per row. |
+| Demand | Independent exponential gaps of mean θ, first arrival after one gap. One bicycle per customer. |
+| CustomerBuffer | Six waiting places, FIFO. Reject arrivals finding all six occupied after possible dispatch. Accepted orders wait indefinitely. |
+| Material | One purchased kit per bicycle, consumed at assembly start. No other input constraint. |
+| Inventory | KitBuffer capacity and initial stock \(R+Q\) kits. After each issue, if on-hand plus outstanding stock ≤ R, order Q kits. Unlimited outstanding orders, deterministic 480-minute lead. |
+| Routing | Customer plus kit → one assembler → M1 cleaners → M2 inspectors → immediate shipment. No intermediate waiting space. Completed jobs block their server until transferred. |
+| Coarse service | Deterministic \(W/2,\;17W/16,\;W\) minutes respectively. |
+| Fine service | Independent lognormal times with means \(W/2,W,W\), CV 0.30. Each cleaner fails after exponential mean 480 productive minutes, repairs for exactly 30 minutes, resumes interrupted work. Independent repairs. |
+| Initial state | All machines available, queues empty, no WIP or outstanding purchases. |
+| Dispatch | Work-conserving, downstream first, completed jobs FIFO by completion time, ties by machine ID. Lowest available machine ID first. |
+| Simultaneous events | Accrue holding cost, receive deliveries, finish services and repairs, dispatch to exhaustion, process customer arrivals by ID with dispatch after each. Completion wins a failure tie. |
+
+For fine service, log variance is \(\log(1.09)\). A simpler equivalent implementation adds \(30K\) minutes to each cleaning duration \(D\), with \(K\mid D\sim\operatorname{Poisson}(D/480)\). Failures consume productive time only.
+
+**Accounting.** Dollars, with \(S\) shipments, \(A\) assembly starts, \(O\) purchase orders placed and \(I(t)\) raw kits on hand,
+
+\[
+Y=500S-300A-50O
+-20(1+M_1+M_2)240
+-\frac{0.20}{1440}\int_0^{14400}I(t)\,dt.
+\]
+
+Machine costs cover every installed hour including downtime. No other charges, refunds, salvage, lost-sale penalties or terminal draining. Unfinished bicycles retain their material charge.
+
+These illustrative economics give a $200 gross contribution, modest ordering overhead and approximately 24% annual raw-stock carrying cost. The eight-hour delivery lead covers 64–96 kits at full assembly capacity, deliberately straddling the reorder-point range. Six waiting places absorb roughly half an hour of peak assembly demand.
+
+#### Utilisation — computed by hand
+
+Nominal bottleneck minutes per bicycle are
+
+\[
+p=W\max\{1/2,17/(16M_1),1/M_2\}.
+\]
+
+Offered bottleneck utilisation is \(p/\theta\). Cleaning's downtime multiplier follows from \(1+30/480=17/16\).
+
+| θ, min | Offered utilisation range | Configurations ≥100%, of 54 |
+|---:|---:|---:|
+| 1 | 5.00–15.94 | 54 |
+| 5 | 1.00–3.19 | 54 |
+| 10 | 0.50–1.59 | 30 |
+| 15 | 0.33–1.06 | 5 |
+| 20 | 0.25–0.80 | 0 |
+| 25 | 0.20–0.64 | 0 |
+| 30 | 0.17–0.53 | 0 |
+
+These are nominal loads before blocking and stockouts. Expect nearly flat revenue under sustained saturation, especially θ=1–5 and some θ=10 configurations. Lost sales carry no artificial θ-dependent charge. At θ=20–30, throughput should largely follow demand.
+
+#### 2. Verification and blind viability
+
+**Randomness.** PCG64 via `default_rng([seed,design_id,rep,tag])`, tags 1–5 for arrivals, assembly, cleaning, inspection and failures. Index shocks by potential customer ID. Share arrival gaps exactly across coarse/fine pairs. Reserve tag zero for design generation.
+
+**Mandatory correctness tests.** Check hand traces, simultaneous events, stockout/reorder recovery, blocking, repeatability, nonnegative stocks and conservation of customers, jobs and kits. With W=10 and one forced customer at zero, coarse shipment occurs at 25.625 minutes. With variability and failures disabled and coarse downtime allowance removed, the two traces must agree exactly.
+
+**Proposed numerical gate.** Seed 3502, 100 independent uniform physical-box designs, θ cycling through 5–30, 30 paired replications each. Exclude training combinations. Work in transformed standardized units.
+
+For design \(i\), write \(C,F\) for responses, \(f_i\) for the trained emulator, \(s^2\) for within-design sample variance, and brackets for averaging designs. Estimate
+
+\[
+D^2=\left\langle(\bar F-\bar C)^2-s_{F-C}^2/30\right\rangle,
+\quad
+E^2=\left\langle(\bar C-f_i)^2-s_C^2/30\right\rangle.
+\]
+
+Require all three:
+
+1. For each simulator, mean revenue decreases over both 15→20 and 20→25 by at least one pooled within-level SD of individual responses, including input variation.
+2. \(D^2>0\) and \(D^2\ge4\max(0,E^2)\). Emulator RMS error must be at most half structural RMS.
+3. \(D^2\ge\langle s_F^2\rangle/4\). Structural discrepancy must reach at least half one-run operating SD.
+
+These are proposed engineering thresholds. Report the decomposition by level. Never gate on alignment with the correction, retrieval, posterior accuracy or coverage.
+
+A correctness defect requires repair and repeat verification. A numerical gate failure ends FactoryDES-1. Publish the diagnostics, leave evaluation responses ungenerated, and make no rescue adjustment.
+
+#### 3. Study
+
+**Training.** Use the physical control box for training too, deliberately concentrating approximation accuracy on the transfer domain. Integer Latin hypercube including θ=1–30, seed 3500, 2,000 distinct designs × four coarse replications. Random 1,800/200 design split. Use E.2's network, CPU seed 3501, AdamW defaults otherwise, patience 30, earliest minimum validation MSE.
+
+Transform individual revenues by \(\operatorname{sign}(Y)\log(1+|Y|/c)\), with \(c\) the median nonzero absolute training revenue. Fit population standardizers on training data. Train against four-replicate means of transformed standardized responses.
+
+**Noise.** Freeze before examining fine results:
+
+\[
+\sigma^2=\frac1{3000}\sum_{i,r}(C_{ir}-f_i)^2.
+\]
+
+This independent coarse-only prediction error includes operating randomness and approximation error. Use σ in retrieval, the existing likelihood floor and emulator-response controls.
+
+**Evaluation.** Seeds 3510–3512, one fine observation per combination, 200 distinct rows per level per panel, uniform integer physical inputs. Balance R with four randomly chosen values occurring three times and 47 occurring four times. Exclude repeated design–θ combinations across all datasets.
+
+Use \(K=700+10(s-3510)+j,\ j=0,\ldots,9\). Preserve v5.12's rotating 20 labelled upper-level rows, 180 screening rows, six versions, leave-one-level-out assembly, true boundaries, R4/R20/P4/P20/E4/E20 and paired controls. :codex-file-citation{path="/Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/docs/notes/v512_spec.md" purpose="source"}
+
+**Method.** Keep automatic response scaling, 64 Sobol points, ε=0.45, β=1, flat weights 0.25 and 0.02, \(q=0.05\), hazard 0.02, six-batch refresh and the v5.7 estimator unchanged. Recompute likelihoods, minimum SSE, smoothing and veto evidence under each correction. Retrieval curves remain uncorrected. Borrow iff fired and \(Z(H)/Z(U)>1/3\).
+
+Use v5.17's grid. Import the existing grid dynamics, exact interval inversion, selection, split and estimator functions. Add a factory problem adapter, grid PIT integration, mixture summaries and factory-specific validation under `tools/factory_des/`. Cache network predictions on the grid. Leave `calib/` and v5.12 untouched. :codex-file-citation{path="/Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/tools/recall_grid/arms.py" purpose="source"} :codex-file-citation{path="/Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/calib/recall/dim_real.py" purpose="source"}
+
+**Decision.** Keep K1–K7 and all four v5.8 readings unchanged. The parameter, units and five-minute spacing remain identical. K5's 0.078 minutes equals 1.56% of the spacing, and the 0.02-minute caps equal 0.4%. Report relative gains alongside them. No alternate verdict. Preserve the interior reading-3 requirement for broad protection. :codex-file-citation{path="/Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/docs/notes/v55_spec.md" purpose="source"} :codex-file-citation{path="/Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/docs/notes/v58_spec.md" purpose="source"}
+
+**Computed cost:** 17,600 DES runs, 1,080 filter jobs, 172,800 batches. At one CPU-second per DES and 0.1 per filter batch, approximately 97 minutes on six workers plus training and I/O. This is an unmeasured budget.
+
+#### 4. Interpretation
+
+- **Pass:** limited evidence of joint transfer to this independently specified factory.
+- **Fail:** the frozen combination misses at least one operational requirement here. Identify which, including whether K5 was mathematically unattainable.
+- **Gate failed:** the proposed testbed did not establish the intended scientific contrast. No calibration verdict.
+
+**Main danger:** structural discrepancy may concentrate at saturated 5–10-minute settings, where the correction vanishes, while emulator error dominates the upper levels where it acts. Even a pass could therefore misattribute the benefit. Report levelwise decomposition, correction alignment, interaction and absolute first-visit harm.
+
+Three panels still give minimum two-sided sign-flip \(p=0.25\). Neither outcome confirms PlantSim, validates a real factory or changes v5.12.
+
+### Action
+Accepted except for one point put back in consultation 37: by hand calculation the upper levels may have almost no structural discrepancy to correct.
+
+## Consultation 37 (2026-12-22): FactoryDES-1, is there any discrepancy at the upper levels?
+
+### Question
+Consultation 37, read-only. Follow-up to 36 (last entry of docs/notes/astra_consults.md): FactoryDES-1. Still no code and no factory run; one design problem before we freeze it.
+By hand: at theta 20-30 min no configuration reaches 100 % utilisation (0.17-0.80), six customers may wait, so coarse and fine both ship nearly every order and earn nearly the same. Variability and
+failures change queueing, not throughput. Structural discrepancy then sits at 5-15 min; at 15 min only configurations with M1 = 1 or M2 = 1 and large W contribute. Rough size there: a few per cent of
+about $190,000 against a one-run operating SD of about $6,000. The correction acts at 15-30 min only, so K1-K3 (bias halved, early MAE down 10 %) would fail simply because there is nothing to correct, and the gate of
+36 (D^2 pooled over all levels) would not notice.
+1. Is this right? Correct the arithmetic if not.
+2. Which remedy, chosen now by operating logic and not by the outcome: (a) keep the factory, add a gate item that the structural discrepancy at 15-30 min itself is large enough, and accept that it may well end
+   there; (b) add one omitted mechanism that a real line has at every load, e.g. inspection rejects (scrap or rework with new material) or customers who cancel, which the coarse simulator ignores; (c) redefine
+   the study so that correction is not asked, only retrieval under structural mismatch; (d) something else.
+   For (b): which mechanism, with what constant and what independent justification for its size, and how do we avoid having chosen the answer? Say which sign of theta error it causes at each level and whether
+   v5.7's h(theta) could or could not fit it.
+3. The amended gate, exactly. Any reading of K1-K7 that then becomes impossible or automatic?
+At most 600 words.
+
+### Answer
+#### Consultation 37 — FactoryDES-1
+
+**Choose (a).** Keep the factory unchanged, strengthen the gate and accept a potentially early stop. The scientific question remains joint transfer under independently specified structural mismatch.
+
+#### 1. Arithmetic
+
+**Computed.** Your nominal utilisation calculation is correct. At 15 minutes, five of 54 configurations reach 100%, and 20 reach 80%. At 20–30 minutes none reaches 80%.
+
+There is one important qualification. With \(M_1=M_2=1\), no intermediate buffer, and continuous supply, successive transfers to inspection are separated by at least the maximum of the next cleaning time and the current inspection time. Even ignoring repairs, independent lognormal durations give
+
+\[
+E[\max(D_1,D_2)]
+=2W\Phi\!\left(\sqrt{\log(1.09)/2}\right)
+=1.1644W.
+\]
+
+At \(W=15\), that is 17.47 minutes before repairs, already implying 87% effective offered load at θ=20. Six waiting places cannot eliminate overflow.
+
+At θ=15, demand is 960 bicycles. The $192,000 is gross contribution. Average installed-machine cost is $24,000, leaving approximately $167,000 before congestion and terminal losses. The demand-limited operating SD is \(200\sqrt{960}=\$6,197\).
+
+**Inferred.** Your concentration argument is persuasive, especially at 25–30. The magnitude remains uncertain. For illustration, a 3% throughput loss confined to five configurations gives only $533 mean discrepancy and $1,753 RMS across 54 configurations. The pooled gate could indeed miss the problem.
+
+#### 2. Why decline (b) and (c)?
+
+An independent benchmark exists. [MERIDA’s 2025 Sustainability Report](https://financialfilings.com/filings/mic-9914/environmental-social-information/2026/73461798/) reports a finished-bicycle defect rate of 0.10%, against a 0.25% target. Neither establishes a scrap rate.
+
+For a concrete hypothetical (b), independently scrap each completed fine bicycle with probability 0.001, retain material costs, lose the sale, and make no replacement. Even this severe treatment costs only $480 at θ=15 and $240 at θ=30 in demand-limited operation. Choosing a substantially higher probability to clear the gate would undermine independence.
+
+The induced uncorrected θ error would be:
+
+- **5:** poorly identified under saturation.
+- **10:** positive where demand-sensitive, otherwise poorly identified.
+- **15, 20, 25:** positive, approximately \(2.5p\theta\) minutes under demand limitation.
+- **30:** upward pressure against the prior ceiling, with posterior mean error necessarily nonpositive.
+
+A negative \(a\) captures the upper-level response sign. However, the dollar loss decreases approximately as \(1/\theta\), whereas v5.7’s \(h\) increases from 0.75 to 1.5. The signed-log transform moderates this mismatch. Exact representation is unlikely, and \(h=0\) at 5 and 10.
+
+Option (c) abandons the original joint question.
+
+#### 3. Freeze the amended gate
+
+Retain consultation 36’s verification, seeds, replication counts and all three numerical requirements. Additionally:
+
+1. Repeat requirements 2–3 on \(U=\{15,20,25,30\}\) alone.
+2. At **at least two of 15, 20, 25**, require
+\[
+\bar d_L^2-s_{d,L}^2/n_L
+\ge\max\{V_L/20,\;4\max(0,E_L^2)\},
+\]
+where \(d_i=\bar F_i-\bar C_i\), \(n_L\) counts designs, \(s_{d,L}^2\) is their sample variance, and \(V_L=\langle s_F^2\rangle_L\). Use 36’s standardized units throughout.
+
+This requires systematic discrepancy exceeding one 20-row batch’s operating standard error at multiple interior levels. Gate on neither sign nor alignment with \(h\). Failure ends the study without rescue.
+
+**No K reading becomes automatic or impossible from this gate.** K1 is absolute coverage. K2 concerns pooled PIT and excludes 30, permitting cancellation. K3 still requires sufficient reducible overall error. K4–K7 remain substantive, although K5 is impossible if corrected flat R4 revisit MAE is below 0.078 minutes, and its R20 component follows from veto reading 2.
+
+No files changed or factory runs performed.
+
+### Action
+Accepted: factory unchanged, gate strengthened. docs/notes/v518_spec.md freezes consultations 36 and 37; the study code is written only if the gate passes.
