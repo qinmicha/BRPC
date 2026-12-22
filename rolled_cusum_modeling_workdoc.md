@@ -8683,3 +8683,34 @@ coverage 0.98 flat, 0.99 original and veto), so all three hold in the same 21. T
 (22.5 min, b = 4), all of reading 1 (one also of reading 2). In the discrepancy arm coverage is 0.885-0.900 and reading 3 alone
 decides one setting. Time: v5.13 about 12 s per run, under 2 min for the study on 5 workers; v5.14 about 4.4 min per seed with 7-8
 busy processes, so about 75-90 min on 5 workers (n = 1..3 only: about 55 % of that). About 1 MB per v5.14 seed.
+
+### The paper's methods and the recall methods on the same PlantSim streams: tools/compare_brpc_plantsim.py (2026-12-21)
+
+Question: is our PlantSim theta error lower than the paper's (Table 1, Sudden(5)), and why? Everything wraps or patches
+`calib.run_plantSim_v3_std` and `calib.recall` at run time; no file under calib/ changes. Definitions of arms, configurations and
+metrics: the module text.
+
+    .venv/Scripts/python tools/compare_brpc_plantsim.py jobs --parts P20 R4 --splits 6      # job lines (name|part|arm|seed|K|method)
+    .venv/Scripts/python tools/compare_brpc_plantsim.py jobs --parts sigma                  # matched-noise jobs of the C-E runs in --dir
+    .venv/Scripts/python tools/compare_brpc_plantsim.py one "<job line>"                    # one job; skipped if its JSON exists
+    .venv/Scripts/python tools/compare_brpc_plantsim.py repro --method C-E --seed 0 --json OUT.json
+    .venv/Scripts/python tools/compare_brpc_plantsim.py brpc --arm P20 --seed 1080 --split_id 400 --method RRA --json OUT.json
+    .venv/Scripts/python tools/compare_brpc_plantsim.py ours --arm R4 --seed 1080 --split_id 400 --json OUT.json
+    .venv/Scripts/python tools/compare_brpc_plantsim.py summary                             # tables.md, summary.json
+    .venv/Scripts/python tools/test_compare_brpc_plantsim.py [--quick]                      # about 5 minutes
+
+- Parts: `repro` (the unchanged runner, mode 1, batch 20, seeds 0-9), `PAPER` (the same 1200 rows as a recall stream), `P20 R20 P4
+  R4` (the v5.8 streams), `sigma` (B-E and RRA with sigma_eps 0.10, true change points, prior [1, 30], on exactly the runs of the C-E
+  records). Methods: `B-E C-E` (profile `cpd_ablation_plus`), `RRA` (`cpd_ablation`), `B-E-k* C-E-k*` (`markov_q_sweep`; `repro` only).
+- Flags: `--dir` (default figs/recall/s13/brpc_compare), `--parts`, `--splits`, `--methods` (jobs); `--arm --seed --split_id --method
+  --json` (single runs). Seeds 1090-1092 and split ids 500-529 are refused. OMP_NUM_THREADS=1 per process; jobs in parallel with
+  `tools/mac/bin/xargs -P N -I{} .venv/Scripts/python tools/compare_brpc_plantsim.py one "{}"`.
+- Outputs: `runs/<name>.json` per job, `tables.md` (headline table A: the paper's setting, 20 rows, monotone; table B: ours, 4 rows,
+  replay; the secondary arms R20 and P4; what explains the difference; the reproduction; details per arm) and `summary.json`.
+- Configuration = prior ([3, 21] or [1, 30], the runner's globals a_s, b_s) x restart (the paper's detector, or the true segment
+  starts with the detector off), plus the matched-noise one. Compare our methods with the matched-noise rows only: the published rows
+  find the change points themselves and have another prior and noise; on R4, R20 and P4 they are also outside the paper's setting.
+- Result (RMSE over all batches, minutes): the paper's own stream, veto 0.695, matched noise 0.701-0.710, Table 1 0.957-1.056; P20 0.641
+  against 0.662-0.669; R4 0.735 against 0.780-0.788 (flat 0.775: the rest is recall at revisits); R20 0.643 against 0.692-0.696; P4 0.708
+  against 0.677-0.713. RRA's Table 1 mean is not reproduced (1.499 against 1.048), B-E's only in the median. All arms are redraws of
+  the rows the recall methods were developed on.

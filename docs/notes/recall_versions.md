@@ -1034,3 +1034,11 @@ figs/recall/s14/v5.14/{tables.md, summary.json}. All three readings hold in 16 o
 - Right borrowing is almost never lost (0-6 of 600). At revisits the retrieved mixture carries up to half its weight on the neighbouring level at small gaps, which costs up to
   about half of the control's gain.
 - With the simulator discrepancy the map is nearly the same (17 of 36). The responses come from our own emulator: a statement about the rule, not about the factory.
+
+## Comparison with the paper's methods on PlantSim (2026-12-21)
+tools/compare_brpc_plantsim.py, figs/recall/s13/brpc_compare/{tables.md, summary.json} (independently recomputed). RMSE in minutes; two settings, never pooled:
+- Paper's setting (20 rows per batch, no repeats): paper's own stream, ours 0.695 against Table 1's 0.957 / 1.056 / 1.048 (B-E / C-E / RRA), but we are given the change points
+  and the prior [1, 30]. With the same change points, prior and noise their filter gets 0.710 / 0.701 / 0.708: practically equal. Recall does nothing there.
+- Our setting (R4, 4 rows, replay, 18 redraws): veto 0.735, flat 0.775, their filter at equal information 0.788 / 0.780 / 0.784. The gain is recall at revisits (early MAE 0.558
+  against 0.669 for C-E). On P4 (3 runs) their C-E at equal information is better (0.677 against 0.708).
+- RRA's Table 1 mean is not reproduced (1.499 against 1.048); B-E's only in the median. Our methods were developed on these rows, so the comparison favours us.
