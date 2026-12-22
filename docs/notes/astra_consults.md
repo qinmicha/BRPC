@@ -1899,3 +1899,100 @@ or say ready to run (each separately). At most 350 words.
 Eight read-only BRPC test groups and both launcher syntax checks passed. Full-suite temporary-directory approval failed. No files changed or excluded seeds run.
 
 **Action.** v5.13 run from 3b30412; summary and text points fixed before v5.14 starts.
+
+
+## Consultation 29 (2026-12-21): near-repeats, v5.15 design
+
+### Question
+
+````
+Method design consultation 29, read-only (no file changes; never seeds 1090-1092 or splits 500-529). Repo: BRPC, branch recall-v5.2.
+
+Results since consultation 28 (docs/notes/recall_versions.md, entries v5.13 and v5.14; figs/recall/s13/v5.13/tables.md, figs/recall/s14/v5.14/tables.md):
+- v5.13: near-repeats in real mode-0 responses (theta* ~1.3 min below a stored 15-min level) are borrowed 70-100 %, the veto passes 70-97 %, error +0.11..+0.24 min over flat.
+- v5.14 synthetic (100 seeds): all readings hold in 16 of 36 settings, every failure is the first-visit ratio (limit 1.02). Worst: gap 2, b 4: ratios 1.31 / 1.59 / 1.63 at
+  midpoints 12.5 / 17.5 / 22.5 (excess up to +0.37 min, against revisit gains of +0.07..+0.13). Safe at gap 5 (b 4: 1.00 / 1.00 / 1.04), gap 3 for b >= 10.
+  The veto loses 0-6 of 600 right borrowings. In several close-gap settings what it blocks is mostly beneficial, so a stricter threshold alone looks wrong.
+  At revisits up to half the retrieved weight sits on the neighbouring level, costing up to half of the control's gain.
+- The error is concentrated at n = 1 (e.g. 17.5 min, gap 2, b 4: flat 0.638, veto 1.146; n = 3: 0.343 / 0.432).
+
+The current model treats a borrowed level as exactly equal: prior = (1-W) history laws + W flat. Reality has near-repeats, so the history law may be too narrow for the claim it makes.
+Candidate I lean to: replace each history law H_j by a scale mixture sum_k pi_k (H_j * N(0, tau_k^2)), tau in e.g. {0, 0.5, 1, 2} min (truncated to [1,30]), weights updated by
+the segment's own evidence (commensurate / robust MAP prior in the sequential setting), keeping W flat and the frozen veto rule for v5.12 untouched.
+
+Questions, please decide:
+1. Is this the right next method, or is something else better (an explicit equivalence margin; pooling windows into level clusters first; a cap on borrowed effective sample size;
+   an n-dependent rule)? Consider simple causes first. What can no rule achieve at b = 4, n = 1, given the bound, and what trade-off between exact-revisit gain and
+   near-repeat harm should we therefore accept?
+2. Precise definition: tau grid and prior pi_k, how the flat component and the veto interact with it, how two neighbouring retrieved levels are handled. Avoid free constants fitted
+   on these same rows; say where each constant comes from.
+3. A small pre-registered screen: arms (at least flat, original, v5.8 veto, fixed single tau, the mixture), data (fresh seeds of the v5.14 generator, real mode-0 near-repeats, R4/P4
+   regression check), readings with numeric limits, and a stopping rule if it fails. Runtime budget about 2 h on 6 cores (v5.14 took 2 h for 100 seeds x 2 arms on 4).
+4. Should this be done before PlantSim data arrive, given v5.12 is frozen and tests only the v5.8 veto? How should a paper describe the 1-3 min gap region if it is not solved?
+At most 700 words.
+````
+
+### Answer
+
+#### 1. Decision
+
+**Run one exploratory v5.15 screen of the scale mixture, with a variance-matched single-scale challenger.** Keep v5.12 frozen.
+
+The immediate problem is excessive borrowing strength. First visits in v5.14 have only one historical level, so clustering cannot fix them. An equivalence test needs an externally justified margin. An ESS cap controls precision indirectly, whereas between-visit dispersion has an interpretable unit.
+
+I recomputed two simpler alternatives from the 100 saved v5.14 seeds. Across the nine \(b=4\), gap 1–3 settings, equally weighted, early results in minutes are
+
+| Rule | Mean positive first excess¹ | Revisit gain |
+|---|---:|---:|
+| v5.8 veto | .141 | .111 |
+| Flat at \(n=1\), then veto | .049 | .037 |
+| Average flat and veto estimates equally | .052 | .063 |
+
+¹ Positive part of each setting’s mean excess. Both alternatives fail v5.14’s gain requirement in **all 36 settings**.
+
+**Information limit.** I evaluated the emulator on all 1,192 designs. With shared history, four rows yield KL of .551 nats for 22 versus 23 minutes, and 2.219 for 21.5 versus 23.5. Both fall below the 2.376 required for 90% acceptance and 5% false acceptance. For the first pair, binary KL bounds acceptance at 39.8% if false acceptance is 5%. This establishes a discrimination limit only. MAE can still improve through partial borrowing.
+
+I would sacrifice up to one-third of revisit gain for at least halving near-repeat harm. Even that warrants a mitigation claim only. At 22.5, gap 2, current borrowing needs a revisit frequency above \( .3656/(.3656+.1263)=74.3\%\) to break even against flat under equal per-visit costs.
+
+#### 2. Freeze the following definition
+
+Retain the existing \(\epsilon=.45\) selection and normalized entrance weights \(a_{jn}\). Define
+
+\[
+P_n=.25U+.75\sum_j a_{jn}\sum_k\pi_k H_{jk},
+\]
+\[
+x\sim H_j,\qquad
+\theta_1\mid x,k\sim TN_{[1,30]}(x,\tau_k^2).
+\]
+
+- Use \(\tau=(0,.5,1,2)\) minutes and \(\pi_k=1/4\). Zero reproduces the stored law. Positive endpoints come from v5.13’s prespecified near-repeat band, with their geometric midpoint. Equal masses are a design choice.
+- Fixed challenger uses \(\tau=\sqrt{1.3125}=1.146\) minutes, matching the mixture’s added variance before truncation.
+- Apply dispersion once at entrance. Retain existing transitions, likelihood and six-batch refresh. At each refresh replay the prefix once, with posterior component weights proportional to \(.75a_{jn}\pi_kZ_n(H_{jk})\) and \(.25Z_n(U)\).
+- Keep both neighbouring levels as competing components. Never average their locations before filtering. Record posterior neighbour mass alongside selection mass.
+- **Hold the original veto decisions fixed** for the primary comparison. Require original retrieval and \(Z_n(.75H_n+.25U)/Z_n(U)>.5\). Otherwise return flat. Report separately how many decisions recomputing the veto under dispersion would reopen. This isolates strength and protects distant-level rejection.
+
+#### 3. Preregistered screen
+
+- **Arms** include flat, original, v5.8, W=.02 reference, fixed dispersion and mixture.
+- **Synthetic** uses fresh seeds 2500–2559, all 36 settings, both orders and matched controls, no discrepancy, \(n=1..3\). Share histories and use one 1,024-particle filter per arm with component ancestry. This leaves substantial headroom within two hours on six cores.
+- **Real** repeats v5.13’s 30 near-repeat redraws and v5.8’s R4/P4 redraws, without correction.
+
+Require all four readings on paired point estimates.
+
+1. Across the nine close-gap \(b=4\) settings, halve mean positive first excess versus veto at both \(n=1\) and \(n\le3\).
+2. Retain ≥⅔ of positive aggregate veto revisit gain there, separately with and without the neighbour.
+3. Halve positive excess at nominal 15 minutes, equally weighting v5.13 configurations. Report 10 separately.
+4. Preserve every passing synthetic gap-5 setting under v5.14’s readings. R4/P4 first ratios ≤1.02, R4 gain ≥⅔ of positive W=.02 gain, coverage loss ≤.02 versus original.
+
+Report all 36 original readings and paired seed intervals. Prefer fixed if both pass. If neither passes, stop without retuning.
+
+#### 4. Timing and paper
+
+Run before delivery as separate exploratory research. Leave `calib/` and v5.12 untouched.
+
+Describe 1–3 minutes as a **resolution-dependent negative-transfer region**. Report the conditional gain–harm map and acknowledge failures even at gap 5, \(b=4\), midpoint 22.5. Avoid universal separation or protection claims.
+
+Read-only analysis completed in BRPC. No files changed or reserved seeds or splits used.
+
+**Action.** Adopted as docs/notes/v515_spec.md; v5.12 stays frozen; new code in tools/recall_explore/.
