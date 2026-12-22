@@ -8559,3 +8559,122 @@ development file), decision truth table, K2 precision flag, the independent hand
 runs, and 2 x 36 small runs end to end with tampering stops (also a coverage flag flipped, the prior box, a noise setting),
 development wording and the development summary's folder refusals. Unchanged and passing: test_v55 t_geometry t_value t_paths
 t_v0 t_cli, test_v57 all but t_launcher and t_defaults, test_v58 all but t_launcher and t_lambda_real.
+
+### Generating the v5.12 panels in Plant Simulation: tools/plantsim_generate (2026-12-21)
+
+A folder to copy to a Windows PC with Plant Simulation and `DBCsystem_v3.spp`; it gives the rows of
+docs/notes/plantsim_data_request.md. Uses nothing of the frozen code but `panels_v512`'s checks (design and tests only).
+
+    .venv/Scripts/python tools/plantsim_generate/make_design.py          # here, once (done); again: checks the shipped files
+    .venv/Scripts/python tools/plantsim_generate/test_generate.py        # stand-in for Plant Simulation, seconds
+    RUN.bat [--model FILE.spp] [--prog_id ID] [--limit N]                # on the Windows PC (= py -3 run_plantsim.py ...)
+
+`make_design.py`: design seed 20261221, streams [seed, panel], [seed, 0] (run order over all 3,600 rows), [seed, 9]
+(verification rows); t = 1..1200 is the place in the run order within the panel. `run_plantsim.py` (standard library + pywin32):
+the calls of `calib/project2_plantsim.py`; first 12 rows of physical_data.csv mode 1 must come back to 0.5 (and the first of them
+again), else it stops; a run that fails or exceeds 300 s is tried once more after a restart, then stays missing; resumes. Writes
+`outputs/panels.csv` (the columns of `panels_v512.COLUMNS`), `outputs/panels.meta.json`, `outputs/run_log.txt`. On delivery
+panels.csv goes to `data/plantsim_v512/` unchanged, then `panels_v512 freeze`.
+
+### v5.13 and v5.14 exploratory retrieval studies: tools/recall_explore (2026-12-21)
+
+Specifications (binding, written before any run): `docs/notes/v513_spec.md` (matched-history retrieval audit on the real rows) and
+`docs/notes/v514_spec.md` (the unchanged v5.8 veto on a PlantSim-like synthetic); design in consultations 24 and 25 of the
+consultation log in `docs/notes`, eps schedule from section 6 of `docs/notes/eps_batch_derivation.md`. Exploratory: they adopt
+nothing and change neither v5.12 nor an earlier verdict. No file under `calib/` or among the frozen paths of v5.12 is changed or
+added (`panels_v512.frozen_code` still passes): all code is in `tools/recall_explore/`, which imports `calib`. Launchers
+`figs/recall/logs/s13_v513_run.sh`, `s14_v514_run.sh` (new, gitignored: `git add -f`).
+
+**Core (`core.py`, both studies).** `Bank` = one stream position by position around the screen's own functions: curves
+`dim_screen.MeanCurves`, min SSE, `ThetaPF` (filter, FFBSm; seed `(seed, TAG, sid, 1024)`), selection `dim_screen.rule`, prior,
+query filter and predictive values `dim_borrow.Borrow.run`, evidence `dim_borrow.lam_after`; v5.8's configuration (W = 0.25 tuned
+file, s2 floor, prior box [1, 30] min, scaled curves, no correction). It exists because `screen_stream` always takes every entrance
+of every closed segment and one eps: `Bank.query(tau, n, ents, {rule: (eps, W)})` takes any entrances and any eps, and gives for
+each rule lam = Z(R_n) / (Z(R_n) + Z(flat)) of that rule's own prior. Its only own formula is the line that averages the squared
+curve differences. The veto is composed in the summaries by `summarize_v58.compose` (borrow iff the rule fires and lam > 1/3).
+
+**v5.13 (`gen_v513.py`).** Per seed (2300-2302), redraw (10) and level, `default_rng([513, seed, redraw, level])`: 6 history and 3
+query blocks of 20 rows, disjoint, the duplicate (t = 180) removed; a batch of b rows = the first b of its block. At 10 and 15 min 20
+of the 24 / 22 eligible near-repeat rows are reserved first and none of the eligible rows enters a history. Configurations: K1 (six
+batches, one entrance; b = 4, 10, 20), K1of12 and K7of12 (b = 4, 10: those six batches, then six from positions 10-13 or 10-19 of the
+same blocks; first entrance alone against all seven, on the very same smoothed laws). Each query (level, n) against the exact and
+each adjacent level's history, one closed segment at a time; near-repeats (n = 1) with mode 0's responses and batch-mean theta.
+Rules flat, eps 0.20, 0.45, schedule (`core.SCHEDULE` by b, K = number of candidate windows, n). Pairing: one stream number per
+(seed, redraw); every history sits at positions 0-11 of its own bank, a query always at the same position, so its random numbers are
+the same against every history, configuration, rule and b.
+
+**v5.14 (`gen_v514.py`).** Per seed (2400-2499) one permutation of the 1,192 distinct mode-1 inputs and one noise vector; batch j owns
+positions 20 j .. 20 j + 19 and uses the first b, so inputs, noise and filter randomness are shared by all midpoints (12.5, 17.5,
+22.5), gaps (1, 2, 3, 5 min), orders, b (4, 10, 20) and arms. A(12) B(12) A'(6); the control A(12) A'(6) reuses A's smoothed laws and
+A' with A's seven entrances only (= a stream without B, bit for bit). n = 1..6. Rules flat, (0.45, 0.25) with its evidence, (0.45,
+0.02). Arm "discrepancy": + 0.025 h(theta*) in the responses, diagnostic.
+
+**Commands.**
+
+    bash tools/mac/job.sh start v513 -- bash figs/recall/logs/s13_v513_run.sh         # 30 runs (one per seed and redraw)
+    .venv/Scripts/python -m tools.recall_explore.summarize_v513                       # --dir figs/recall/s13/v5.13 --out <dir>
+    bash tools/mac/job.sh start v514 -- bash figs/recall/logs/s14_v514_run.sh         # 100 runs (one per seed)
+    .venv/Scripts/python -m tools.recall_explore.summarize_v514                       # --dir figs/recall/s14/v5.14 --out <dir>
+    BRPC_V513_SEEDS="999 998" BRPC_V513_OUT=<dir> [BRPC_V513_REDRAWS=2] bash figs/recall/logs/s13_v513_run.sh     # development
+    BRPC_V514_SEEDS="999 998" BRPC_V514_OUT=<dir> bash figs/recall/logs/s14_v514_run.sh                           # development
+    .venv/Scripts/python -m tools.recall_explore.summarize_v513 --dir <dir> --dev     # likewise summarize_v514
+    .venv/Scripts/python -m tools.recall_explore.run v513 --seed 999 --redraw 0 --json <file>       # one run; v514 --seed 999
+    .venv/Scripts/python -m tools.recall_explore.test_recall_explore [t_... ...]      # checks, half a minute
+
+BRPC_V513_WORKERS / BRPC_V514_WORKERS default 5. The launchers have s11's guards: START with date, commit and the number of
+uncommitted files, finished JSONs skipped, DONE / MISSING / ALLDONE, exit code 1 if a JSON is missing; development seeds and folder
+together, never the study folder (or inside it). A development run of either study refuses the seeds of both (2300-2302 and
+2400-2499, however written), in the launchers and in the runner. **The study runs only from committed code** (s12's rule): the
+launcher and every `run ... --study` refuse when `calib`, `tools/recall_explore` or one of the two launchers differs from HEAD or is
+not in it (`core.uncommitted`; the launchers need `git add -f`, and an unadded one is found although git ignores it). So commit first,
+and do not edit these files while a study runs: the runs not yet started would stop (DONE rc=1, MISSING); after a commit a relaunch
+resumes. Before anything starts the launchers run `run manifest`: v5.8's precheck, the schedule against the specification's text, and
+`manifest.json` (design, sha256 of the code and data a record depends on, runs), written once; a later launch with other code, data,
+design or runs is refused, and the summaries refuse a record with another manifest key. Changing `core.py`, `run.py` or a study's
+generator after its launch therefore needs a new folder; the summaries are not in the key.
+
+**Summaries.** Both check every record first (design, identities, errors against estimates, distances against firing).
+v5.13, in this order: missed exact matches by level and admitted adjacent levels by ordered pair, per configuration, n and rule,
+before / after the veto (with the 10 % / 5 % targets and 95 % t intervals over the redraws); the harm where a wrong level is admitted,
+per pair: MAE ratio and minutes against flat over only those comparisons, and what of them the veto still borrows; the same with 30
+min (diagnostic); near-repeats (descriptive): borrow rate of the rule and of the veto and error against flat, by b; feasible eps; one
+window against seven; then, as a secondary table, readings 1 and 2 of the specification. No verdict is drawn on those two: reading 1
+averages over the comparisons without an admission, which have flat's error, and at eps 0.45 nearly every admission inside 5-25 min is
+of the pair 20-25 min, so it hardly tells the rules apart; reading 2 measures eps 0.45 without the veto against itself, and its gain
+comes almost wholly from the 5-min level. The table prints both counts.
+v5.14: the three readings per midpoint, gap and b with 95 % intervals over the seeds, the gap x b map, mitigation apart, firing, wrong
+borrowing admitted / avoided, right borrowing lost, coverage, error by n, controls, the discrepancy arm. Reading 3 (coverage loss
+<= 0.02) rarely binds, because the 95 % intervals cover almost always whatever the rule: "all three hold" is in practice readings 1
+and 2; the summary says so with the number of settings where 3 fails and where it alone decides, and the coverages.
+
+**Readings of the text (choices to confirm).** (1) Adjacent levels: the eight ordered pairs of 5-25 min equally weighted (the ratio
+with the five query levels equally weighted is printed beside it). (2) The twelve-batch history = the natural six, then the six from
+the unused rows, so its first entrance has the natural history's distances. (3) K in the schedule = the number of candidate windows
+(K1of12: 1). (4) No eligible near-repeat row in any history, not only the 20 used. (5) v5.14's gain is of the main stream's A'; the
+control is descriptive. (6) v5.14's coverage pools first visits and revisits, n <= 3. (7) n = 1..6 are run although the readings use
+n <= 3 (A' has six batches; error by n is asked for).
+
+**Checks** (`test_recall_explore`, 188 with the smokes, 30 s): rebuilt v5.8 R4 and R20 runs (seed 1080, split 400) = the saved
+records of `figs/recall/s08/v5.8` bit for bit in distances, windows, estimates (flat, original, W 0.02), errors, evidence and
+posteriors, and the veto = `summarize_v58.read_plant`'s; `screen_stream` on v5.14's main stream and on a v5.13 comparison at each eps
+of the rules = the generators' numbers bit for bit; rows, nesting, near-repeat substitution; history isolation (another history or
+query level changes nothing else); one window against seven on one smoothing; pairing and the control; every reading at its limits,
+within and beyond the tolerance, nan; feasible eps by brute force; both summaries on made-up records and on the smokes = loops over
+the raw JSONs, the harm where admitted and the near-repeats included; tampered records stop; manifests; both studies' seeds refused to
+development runs of either; uncommitted, staged, deleted, new or unadded code refused in a temporary repository, by the runner and by
+both launchers; launchers with a stand-in python.
+
+**Smokes (development seeds 998, 999; not results).** v5.13, 2 x 10 redraws. They are redraws of the study's own rows, so they preview
+it. Missed with one window: 18-28 % at eps 0.20, 0-3 % at 0.45, 1-9 % with the schedule, most of it at 10 min. Admitted: 0 % at 0.20,
+0-1 % with the schedule, 25-35 % at 0.45, of which 840 of 867 are the pair 20-25 min; none after the veto. Where that pair is admitted
+the harm is small: at b = 4, one window, ratio 1.011 (+0.008 min) for a 25-min query against 20 min and 0.990 the other way; at b = 10
+and 20 within 0.4 % of flat. With 30 min (diagnostic), b = 4: 30 against 25 min 1.110 (+0.147 min), 25 against 30 min 0.921; the
+veto removes both. **Near-repeats are where harm appears and the veto lets it through** (descriptive, n = 1, theta* about 1.3 min
+lower). Nominal 15 min, error against flat with the veto: b = 4, the veto borrows in 70-100 % of the redraws, +0.15 to +0.29 min on a
+flat error of 0.25; b = 10, 90-95 %, +0.06 to +0.07 min (flat 0.33); b = 20, 65-70 %, +0.09 min (flat 0.38). Nominal 10 min: b = 4,
+the veto borrows in 5-50 % and the error falls by 0.02 to 0.25 min (flat 1.19); b = 10, 0-40 %, 0 to +0.04 min; b = 20, never.
+v5.14, 2 seeds: readings 1 and 2 hold in 21 of 36 settings; reading 3 fails nowhere (coverage loss exactly 0 in all 36; early
+coverage 0.98 flat, 0.99 original and veto), so all three hold in the same 21. The failures are at gaps of 1-2 min and one at 3 min
+(22.5 min, b = 4), all of reading 1 (one also of reading 2). In the discrepancy arm coverage is 0.885-0.900 and reading 3 alone
+decides one setting. Time: v5.13 about 12 s per run, under 2 min for the study on 5 workers; v5.14 about 4.4 min per seed with 7-8
+busy processes, so about 75-90 min on 5 workers (n = 1..3 only: about 55 % of that). About 1 MB per v5.14 seed.
