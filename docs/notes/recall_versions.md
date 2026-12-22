@@ -1056,8 +1056,9 @@ figs/recall/s15/v5.15/{tables.md, summary.json}. Veto decisions held fixed; borr
 - Real near-repeats at nominal 15 min: excess 0.144 -> 0.001 (fixed), 0.005 (mixture).
 - Failures: fixed readings 2 and 4 (loses half the gain); mixture reading 1 at n = 1 (0.1347 against 0.1336) and reading 4 (R4 gain 0.0707 against 0.0712; 7 of 9 gap-5 settings lose
   too much gain, mostly at 10-20 rows). The first two misses are tiny, the gap-5 one is not.
-- Reading: widening trades exact-revisit gain for near-repeat protection. At b 4 and gaps 1-3 the mixture beats the veto on average when fewer than about 63 % of the borrowing
-  entrances are true revisits (0.069 saved against 0.040 lost); a rough figure from aggregates that count positive parts only. No arm is adopted.
+- Reading: widening trades exact-revisit gain for near-repeat protection. Signed differences at b 4, gaps 1-3, n <= 3: per accepted query the mixture saves 0.1545 min at first visits and loses
+  0.0403 at revisits, so it breaks even at 79 % revisits among accepted queries (66 % among all); the streams have 66 %, and there it lowers pooled MAE 0.450 -> 0.424. (Corrected on 2026-12-22,
+  consultation 34; the first version said 63 %, from positive parts only.) Specific to this design. The gap-5 failures still rule out adoption. No arm is adopted.
 
 ## v5.16 (2026-12-22): constant theta inside a segment (exploratory) - no arm passes; stop, no retuning
 Spec docs/notes/v516_spec.md (consultation 31, ten decisions before the run), code 7890e34 (reviews: independent twice, consultation 33), 260 runs, seeds 2600-2639 + real redraws,
@@ -1072,5 +1073,6 @@ figs/recall/s16/v5.16/{tables.md, summary.json}. All filters on a 1,201-point gr
 - Hence q and h are the protection against wrong boundaries and against overconfidence; they stay.
 - By-product (no reading, needs its own check before use): the grid computes the same moving model more accurately. Equal to the particle filter under true boundaries; when theta moves without a
   boundary its RMSE is 6-13 % lower on the PlantSim streams (mode 0 uninterrupted 0.996 -> 0.872; R4 missed, veto, 0.878 -> 0.769; R4 late, veto, 0.847 -> 0.789).
-- Error that remains (diagnostic, all batches, true boundaries): systematic underestimation at a level makes up 69 / 70 / 84 % (R4 / P4 / P20) of the moving veto's squared error; mean error
-  -0.64, -0.04, -0.26, -0.27, -0.68, -1.11 min at 5, 10, 15, 20, 25, 30 min on R4 (30 is the edge of the box). Retrieval and dynamics cannot remove it; the frozen v5.12 correction targets it.
+- Error that remains (diagnostic, all batches, true boundaries): systematic error per level makes up 69 / 83 / 70 / 84 % (R4 / R20 / P4 / P20) of the moving veto's squared error, 51 / 72 / 50 / 72 %
+  without 30 min, the edge of the box, where underestimation is forced. Mean error -0.64, -0.04, -0.26, -0.27, -0.68, -1.11 min at 5, 10, 15, 20, 25, 30 min on R4. The cause is not identified:
+  emulator discrepancy is likely, not shown. Retrieval has done little against it; the frozen v5.12 correction targets the upper levels and vanishes below 12 min, so not the error at 5 min.

@@ -2224,3 +2224,101 @@ Read-only BRPC checks completed. Study results and protected seeds/splits remain
 ### Action
 Results can be read. Outcome: reading 4 fails by 0.126 or more of coverage, so point 1 (about 0.005) cannot matter and the promised extra intervals (point 3) were not added; the qualifiers of
 point 2 are in the v5.16 entry of recall_versions.md. Point 4 is inherited from the paper's generator and noted.
+
+## Consultation 34 (2026-12-22): what to do next after v5.15 and v5.16
+
+### Question
+Consultation 34, read-only. Repo BRPC, branch recall-v5.2, HEAD. Results of the last two exploratory rounds: docs/notes/recall_versions.md entries v5.15 and v5.16 (tables in
+figs/recall/s15/v5.15/tables.md and figs/recall/s16/v5.16/tables.md). Neither round passes; both stop without retuning. v5.12 (correction x veto) stays frozen and waits for new PlantSim rows
+from a third party; date unknown.
+What we now know: (a) about 70-85 % of the veto's squared error on real rows under true boundaries is systematic underestimation per level (emulator discrepancy), which v5.12's correction
+targets; retrieval cannot remove it. (b) Near-repeats against exact revisits is a trade-off: dispersion pays only when exact revisits are a minority of borrowings. (c) q and h protect
+against wrong boundaries and overconfidence. (d) Exact grid filtering of the unchanged moving model has 6-13 % lower RMSE than 1,024 particles when theta moves without a boundary, and the
+same under true boundaries.
+Questions.
+1. Are (a)-(d) fairly read? Name any overclaim.
+2. What is the best next piece of work that needs no new PlantSim data? Candidates: FactoryDES-1 (your consultation 26: an independent factory simulator, where discrepancy is structural, for
+   correction and selective borrowing; never a substitute for v5.12); a pre-specified check of the grid filter as a drop-in for the particle filter (fair particle counts and resampling
+   variants); a common causally detected-boundary comparison of recall with the paper's methods; anything better. Pick one, say why, and rank the rest.
+3. For the pick, give a specification we can implement: data and seeds, arms, the pass criteria fixed in advance, what a failure means, what would make it misleading, cost on 6 cores.
+Constraints: exploratory only; seeds 1090-1092 and splits 500-529 never; no retuning of tau, pi, W, eps, q or h on rows already used; new code outside calib/. At most 900 words.
+
+### Answer
+#### Consultation 34 — recommendation
+
+**Run one prespecified numerical audit of the moving grid filter next.** Then build FactoryDES-1. Leave v5.12 frozen regardless of either outcome.
+
+#### 1. Reading the evidence
+
+I independently recomputed the following diagnostics from the saved records at HEAD `bfb5c73`.
+
+**(a) Substantially right, with an important attribution caveat.** The fraction of squared error accounted for by level-specific mean errors, \(\sum_l n_l\bar e_l^2/\sum_i e_i^2\), is:
+
+| Moving veto | All levels | Excluding 30 min |
+|---|---:|---:|
+| R4 | 69.4% | 51.0% |
+| R20 | 83.4% | 71.0% |
+| P4 | 69.8% | 50.3% |
+| P20 | 84.0% | 71.7% |
+
+This establishes systematic error on these rows. It does not identify its entire cause as emulator discrepancy. The prior boundary alone forces underestimation at 30. That level contributes 38% of total R4 squared error through its mean bias alone. The correction targets upper-level response discrepancy and vanishes below 12 minutes. Retrieval has demonstrated little ability to repair the shared bias, but impossibility is too strong.
+
+**(b) The trade-off is real. “Only when exact revisits are a minority” is false.** I recomputed v5.15's nine close-gap settings using signed MAE differences, main streams, \(n\le3\).
+
+- Among accepted queries, first visits save 0.1545 minutes with the mixture, revisits lose 0.0403.
+- The implied break-even revisit fraction is **79.3% among accepted queries**, or 66.5% among all queries.
+- Actually, 3,230 of 4,904 accepted queries were revisits (65.9%). The mixture still reduced their pooled MAE from 0.450 to 0.424.
+
+The workdoc's approximate 63% uses positive-part aggregates. None of these fractions is universal. The seven lost gap-5 settings remain decisive against adoption.
+
+**(c) Right jointly.** The hazard-only flat bridge is informative. On missed R4 its RMSE is 0.771, moving flat 0.790, constant flat 8.916. The hazard provides substantial jump protection by itself. Diffusion contributes strongly to coverage and continuous tracking. Neither component's individual necessity in the borrowing arm is established.
+
+**(d) Right as a descriptive PlantSim result.** The grid is exact for its discretized model. True-boundary RMSE is practically indistinguishable. Stress improvements are 5.7–12.5% on PlantSim, considerably smaller on synthetic slope/mixed trajectories.
+
+Especially revealing, **98.5% of the delayed-R4 grid advantage in pooled squared error occurs in the first two batches after changes**, and 81.3% of the missed-R4 advantage occurs in those two batches at missed changes. This suggests a numerical jump-recovery problem.
+
+Sources include the [v5.15 tables](figs/recall/s15/v5.15/tables.md) and [v5.16 tables](figs/recall/s16/v5.16/tables.md).
+
+#### 2. Ranking
+
+1. **Moving-grid audit.** A bounded experiment could establish a better scalar filtering implementation without changing the statistical model. At 1,024 particles, the probability that *no uniform-redraw particle* lands in a specified one-minute interval is \((1-.02/29)^{1024}=49.3\%\). At 4,096 it is 5.9%. This gives a concrete competing explanation to test.
+2. **FactoryDES-1.** Highest scientific value for independent transfer. Retain consultation 26's design. Its implementation and verification cost more, and it cannot settle the numerical question or confirm PlantSim.
+3. **Common causal boundaries against the paper.** Necessary before a general comparative claim. Resolve numerical comparability first. Historical redraws remain weak evidence of superiority.
+
+I would undertake no further borrowing-rule development now.
+
+#### 3. Proposed v5.17 specification
+
+**Scope.** New `tools/recall_grid/` package. Moving dynamics, unchanged likelihood, noise floor, selection, smoothing, six-batch refresh and veto. No correction or dispersion. Flat and veto throughout.
+
+**Data.**
+
+- 24 fresh seeds 2700–2723. Use v5.14's emulator-plus-noise generator, distinct inputs sampled without replacement. Four-row streams of eight 12-batch segments, a random permutation of levels 7, 14, 16, 24 repeated twice. True, two-batch-late and alternate-missed boundaries as v5.16.
+- Same seeds, 50 uninterrupted 20-row batches with \(\theta_t=11.5+8.5\sin(2\pi t/20+\phi)\), independently uniform phase. Independent input, noise and phase generators.
+- Historical R4/R20/P4/P20 controls, seeds 2800–2805 paired respectively with splits 600–605. Include delayed/missed R4 and uninterrupted mode 0 separately.
+
+**Arms.**
+
+- Grid 1,201 and numerical reference 4,801. Keep the likelihood's minimum-SSE grid unchanged. Invert the piecewise-linear density correctly for interval endpoints.
+- Systematic-resampling PF at 512, 1,024, 1,201 and 4,096 particles, matching history and query counts.
+- At 1,024 additionally test stratified ancestor resampling and, separately, systematic ancestors with stratified uniform redraws, randomized rounding of \(Mh\) and randomized assignment preserving the transition marginals.
+- Four independent PF repetitions per stream. Include the existing implementation as a reference. Benchmark efficient sequential continuation after refresh for both implementations.
+
+**Frozen decision.** Require all four:
+
+1. Against 4,801 points, posterior-mean RMS difference ≤0.005 minutes, 99th-percentile endpoint difference ≤0.01 and ≥99.5% veto agreement among fired queries.
+2. Every true-boundary setting versus standard 1,024 PF has RMSE and early first/revisit MAE degradation ≤0.01 minutes, coverage loss ≤0.01 at 5–25 minutes.
+3. Across fresh delayed, missed and drift families, equally weighted mean RMSE ratio ≤0.95 against standard 1,024 PF, paired bootstrap upper 95% bound below one, and each family ≤1.02 times its best PF comparator. Require separately for flat and veto.
+4. End-to-end processing time no greater than efficient 1,024 PF, including smoothing and likelihood evaluation.
+
+Score each PF repetition before averaging. Resample independent stream seeds. Report recovery by lag, redraw counts, ESS, memory and latency. Historical results are descriptive.
+
+Failure of (1) invalidates the numerical comparison. Failure elsewhere retains the grid as a reference only. If stratification closes the gap, credit finite-particle approximation. Avoid claiming improved retrieval or multidimensional scalability.
+
+**Cost:** approximately 1–2 hours on six single-thread workers. My BRPC development timing measured 0.19–0.22 seconds per smoothed batch at 4,096 particles, the dominant expense.
+
+Read-only review completed. No files changed or reserved seeds/splits used.
+
+### Action
+Recomputed (a) and (b) from the records: they agree; the two entries in recall_versions.md and the messages to Michael were corrected. Next: v5.17, the moving-grid audit
+(docs/notes/v517_spec.md), then FactoryDES-1.
