@@ -2187,3 +2187,40 @@ BRPC smoke checks passed for zero-dispersion identity, random-stream isolation a
 No files changed, protected seeds or splits executed, or v5.15 results accessed.
 
 **Action.** The three label and wording points fixed before the results were summarised.
+
+## Consultation 33 (2026-12-22): code review of the v5.16 screen
+
+### Question
+Code review 33, read-only (no file changes). Repo BRPC, branch recall-v5.2, HEAD: the v5.16 screen (constant theta inside a segment), docs/notes/v516_spec.md (your consultation 31, plus ten
+decisions made before the run), code tools/recall_const/{grid,arms,stress,gen_v516,run_v516,summarize_v516,test_v516}.py, figs/recall/logs/s16_v516_run.sh, workdoc section "v5.16" at the end of
+rolled_cusum_modeling_workdoc.md. The run has been started while you review; its results stay unread until your answer. DO NOT open anything in figs/recall/s16/ and never run seeds
+1090-1092, 2500-2559, 2600-2639 or splits 500-529 (development seeds 9000+ are fine).
+An independent review reimplemented the grid filter, stored laws, refresh, veto, dispersion and boundary conditions and recomputed every reading and family from development records: no defect
+there. It found that the particle filter's own noise could trip the precondition; decision 4 was amended (95 % of batches within 0.05 min instead of an sd limit) before any study run.
+Disclosure: while checking the development smoke on two redraws, the implementer saw that all constant arms fail the two R4 boundary families; no code changed after that because of it.
+Choices to confirm: decisions 1-10; one shared flat-start law per segment under constant dynamics even when a missed change merges two levels; PlantSim mode 2 counting although a third of its
+rows recur; the general claim asked of families that hardly use memory.
+Anything that would make the results wrong or misleading? Ranked list with file:line, or say the results can be read. At most 350 words.
+
+### Answer
+**The results can be read.** I found one numerical issue that could affect reading 4 and three interpretation issues, ranked below.
+
+1. **Coverage can be overstated.** `tools/recall_const/grid.py:67–75`, `rolled_cusum_modeling_workdoc.md:8884`  
+   `np.interp` linearly interpolates the CDF. The documented piecewise-linear density requires quadratic inversion within each cell. On development P20 seed 9003, split 953, batch 14, the upper endpoint is 10.00209 min versus 9.99944 with exact inversion and 9.99744 with 24,001 points. Truth is 10. Across four development redraws, this understated every candidate’s coverage loss by 0.005 in both P20 and R20. Preserve the frozen calculation and check sensitivity before accepting a borderline pass. For same-grid inversion, only saved endpoints within 0.00605 min of truth can flip.
+
+2. **Stress replication needs qualification.** `gen_v516.py:185–190`, `summarize_v516.py:473–496,703–714`  
+   Keep mode 2. Across development seeds 9000–9019, repeated rows averaged 34.2% overall and **39.9% of scored rows**. Their benefit need not be equal across dynamics. Label mode 2 as replay stress and mode 0 as one dataset. R4’s boundary intervals resample 30 redraws sharing three orders and the same physical rows.
+
+3. **Missing promised intervals.** `docs/notes/v516_spec.md:31`, `summarize_v516.py:519–535`  
+   Reading 2 supplies seed values and reading 4 supplies aggregate coverage. Add paired seed intervals for both, explicitly descriptive given three seeds.
+
+4. **Inherited synthetic dependence.** `calib/run_synthetic_mixed_thetaCmp.py:121–125,174–176,199–201`  
+   Identically seeded generators couple jump timing to inputs. I recovered both change batches from the two smallest first-batch inputs on 100/100 development seeds. Neither arm explicitly exploits this.
+
+**Decisions 1–10 are defensible**, including amended decision 4. One shared posterior after a missed change correctly exposes constant dynamics’ failure mode. Low-memory families legitimately test general tracking, although they establish little about retrieval. The disclosed development preview warrants no redesign.
+
+Read-only BRPC checks completed. Study results and protected seeds/splits remained untouched.
+
+### Action
+Results can be read. Outcome: reading 4 fails by 0.126 or more of coverage, so point 1 (about 0.005) cannot matter and the promised extra intervals (point 3) were not added; the qualifiers of
+point 2 are in the v5.16 entry of recall_versions.md. Point 4 is inherited from the paper's generator and noted.

@@ -1058,3 +1058,19 @@ figs/recall/s15/v5.15/{tables.md, summary.json}. Veto decisions held fixed; borr
   too much gain, mostly at 10-20 rows). The first two misses are tiny, the gap-5 one is not.
 - Reading: widening trades exact-revisit gain for near-repeat protection. At b 4 and gaps 1-3 the mixture beats the veto on average when fewer than about 63 % of the borrowing
   entrances are true revisits (0.069 saved against 0.040 lost); a rough figure from aggregates that count positive parts only. No arm is adopted.
+
+## v5.16 (2026-12-22): constant theta inside a segment (exploratory) - no arm passes; stop, no retuning
+Spec docs/notes/v516_spec.md (consultation 31, ten decisions before the run), code 7890e34 (reviews: independent twice, consultation 33), 260 runs, seeds 2600-2639 + real redraws,
+figs/recall/s16/v5.16/{tables.md, summary.json}. All filters on a 1,201-point grid; precondition (grid = particle filter under true boundaries) holds in every part.
+- Accuracy: constant veto R4 RMSE 0.678 against moving veto 0.731, at 10-25 min 0.433 against 0.481. The gain is at 5 and 10 min (10 min 0.472 -> 0.218), none at 15-30 min.
+- Coverage of the 95 % interval, 5-25 min (reading 4): R4 0.931 -> 0.678, R20 0.825 -> 0.446, P4 0.929 -> 0.468, P20 0.847 -> 0.443. The intervals shrink around biased means. Every arm fails.
+  Consultation 33's point on interval ends concerns about 0.005 of coverage, against losses of 0.126 and more: it cannot change this verdict.
+- Near-repeats (reading 3): undispersed constant memory does more harm than the moving veto (n <= 3 excess 0.217 against 0.147; real 15 min 0.258 against 0.144); mixture keeps all of the
+  moving veto's synthetic revisit gain (0.126 / 0.192 against 0.126 / 0.199) with 59 % of its excess (limit 50 %).
+- General claim: fails in all twelve families, by 1.4 to 11.6 times, worst with missed changes (R4 8.92 min against 0.77) and even with boundaries two batches late (5.66 against 0.79).
+  Mode 0 is one data set, mode 2 a replay stress (about 40 % of its scored rows recur), and R4's boundary intervals resample redraws of the same rows.
+- Hence q and h are the protection against wrong boundaries and against overconfidence; they stay.
+- By-product (no reading, needs its own check before use): the grid computes the same moving model more accurately. Equal to the particle filter under true boundaries; when theta moves without a
+  boundary its RMSE is 6-13 % lower on the PlantSim streams (mode 0 uninterrupted 0.996 -> 0.872; R4 missed, veto, 0.878 -> 0.769; R4 late, veto, 0.847 -> 0.789).
+- Error that remains (diagnostic, all batches, true boundaries): systematic underestimation at a level makes up 69 / 70 / 84 % (R4 / P4 / P20) of the moving veto's squared error; mean error
+  -0.64, -0.04, -0.26, -0.27, -0.68, -1.11 min at 5, 10, 15, 20, 25, 30 min on R4 (30 is the edge of the box). Retrieval and dynamics cannot remove it; the frozen v5.12 correction targets it.
