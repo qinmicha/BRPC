@@ -2322,3 +2322,36 @@ Read-only review completed. No files changed or reserved seeds/splits used.
 ### Action
 Recomputed (a) and (b) from the records: they agree; the two entries in recall_versions.md and the messages to Michael were corrected. Next: v5.17, the moving-grid audit
 (docs/notes/v517_spec.md), then FactoryDES-1.
+
+## Consultation 35 (2026-12-22): code review of the v5.17 grid audit
+
+### Question
+Code review 35, read-only (no file changes). Repo BRPC, branch recall-v5.2, HEAD: the v5.17 screen (numerical audit of the moving grid filter), docs/notes/v517_spec.md (your consultation 34 plus ten
+decisions made before the run), code tools/recall_grid/{particles,exact,arms,gen_v517,timing,run_v517,summarize_v517,noise_v517,test_v517}.py, figs/recall/logs/s17_v517_run.sh, workdoc section
+"v5.17" at the end of rolled_cusum_modeling_workdoc.md. The run has been started while you review; its results stay unread until your answer. DO NOT open anything in figs/recall/s17/, never run
+seeds 1090-1092, 2700-2723, 2800-2805 or splits 500-529, 600-605 (development seeds 9000+ are fine), and keep any computation light until about 80 minutes from now have passed: a timing step runs at the end.
+An independent review reimplemented the grid arm, the interval inversion and all four readings, checked by simulation that the three sampling schemes target the same model with unbiased evidence, and
+confirmed that the standard 1,024 arm is the existing filter: no defect.
+Choices to confirm: decisions 1-10, in particular reading 2 on the fresh setting only, reading 4 on total time (the grid is slower on drift in the smoke) with the 0.90 undecided zone.
+Anything that would make the results wrong or misleading? Ranked list with file:line, or say the results can be read. At most 350 words.
+
+### Answer
+**The accuracy results can be read.** I endorse decisions 1–8, including fresh-only reading 2 and aggregate-time reading 4. Decisions 9–10 are reasonable safeguards, but require manual enforcement.
+
+Ranked findings, with Python paths relative to `tools/recall_grid/`.
+
+1. **High — Reading 4 can falsely pass.** `summarize_v517.py:62,411–427`, `test_v517.py:688–695`. The verdict still uses 1.00. I confirmed that a synthetic ratio of 0.91 produces “all four readings hold.” Apply decision 9 manually. Above 0.90, report undecided and withhold adoption. The margin is reasonable given the development timing, although it provides no mathematical guarantee.
+
+2. **High — Timing validity and retry are manual.** `summarize_v517.py:184–189`, `figs/recall/logs/s17_v517_run.sh:42–45,60–65`. I confirmed that CPU/wall 0.80 and final load 3.2 pass validation. Check the unrounded diagnostics before interpreting timing, perform the specified single retry if necessary, and retain the second result.
+
+3. **Medium — Equivalence after refresh is overstated.** `arms.py:118–124,144–152`, `test_v517.py:253–272`, `rolled_cusum_modeling_workdoc.md:9001–9005`. Continuation retains the particles that determined the frozen veto. Replay draws fresh particles conditional on the stored history. Consequently, the selected estimate can have a different marginal distribution even though each component separately preserves its law. The test examines components separately. A small BRPC toy experiment confirmed this possibility. Keep the comparison, but qualify the equivalence and the claimed direction of RMSE bias.
+
+4. **Low — Development noise calculation reverses coverage’s failure tail.** `noise_v517.py:109–112`. Coverage needs standard minus grid. The actual study summary gets this right.
+
+Report any drift slowdown explicitly and avoid calling the timed PF the fastest possible implementation (`summarize_v517.py:472–473,540`).
+
+No files changed, study outputs opened, or prohibited seeds or splits run.
+
+### Action
+Accuracy results can be read. Decisions 9 and 10 are applied by hand when the timing is read (points 1 and 2); the frozen summary is not edited. The equivalence after the refresh (point 3) and the
+reversed coverage tail of the development noise tool (point 4) are stated in the v5.17 entry of recall_versions.md.

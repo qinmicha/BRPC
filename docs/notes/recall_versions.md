@@ -1076,3 +1076,17 @@ figs/recall/s16/v5.16/{tables.md, summary.json}. All filters on a 1,201-point gr
 - Error that remains (diagnostic, all batches, true boundaries): systematic error per level makes up 69 / 83 / 70 / 84 % (R4 / R20 / P4 / P20) of the moving veto's squared error, 51 / 72 / 50 / 72 %
   without 30 min, the edge of the box, where underestimation is forced. Mean error -0.64, -0.04, -0.26, -0.27, -0.68, -1.11 min at 5, 10, 15, 20, 25, 30 min on R4. The cause is not identified:
   emulator discrepancy is likely, not shown. Retrieval has done little against it; the frozen v5.12 correction targets the upper levels and vanishes below 12 min, so not the error at 5 min.
+
+## v5.17 (2026-12-22): numerical audit of the moving grid filter (exploratory) - all four readings hold
+Spec docs/notes/v517_spec.md (consultation 34, ten decisions before the run), code 5a856ed (reviews: independent, consultation 35), 78 runs, fresh seeds 2700-2723 + historical rows,
+figs/recall/s17/v5.17/{tables.md, summary.json}. One model, several implementations; synthetic responses in every reading with a role.
+- Reading 1: 1,201 against 4,801 points: means 0.00001 min, interval ends 0.001 min, all vetoes equal. Reading 2: under true boundaries no difference to 1,024 particles (RMSE -0.0006 min).
+- Reading 3: late, missed and drift families, RMSE ratio to 1,024 particles: veto 0.855 / 0.876 / 0.733, mean 0.821 [0.803, 0.841]; flat mean 0.826. Slightly better than 4,096 particles too.
+  Historical rows agree (veto): R4 late 0.896, R4 missed 0.883, mode 0 drift 0.880; true boundaries 0.999-1.001.
+- Reading 4: total time 0.68 of the efficient 1,024 filter's. Slower on drift (1.07); most of the saving is in smoothing. Decision 10: the first timing had load 4.3 after it, so it was repeated once
+  (0.673, then 0.679); the second stands, although its load (3.5) was above 2 as well. Processor / wall 0.998 both times. Not near decision 9's 0.90.
+- Cause: with h = 0.02 too few particles land near the new level. Stratified redraws alone give 72 % of the gain at 1,024 particles, 4,096 particles 91 %, stratified ancestors nothing. So most
+  of the gain is the removal of particle error, not a property of the grid. Under late boundaries all of it falls in the first two batches after a change; under missed ones 87 %.
+- Caveats: the continuation after n = 6 keeps the particles that set the veto while the existing code redraws them, so the marginal law of the selected estimate can differ (consultation 35); measured,
+  the two agree (0.991 [0.962, 1.025]). The development noise tool noise_v517.py takes coverage's tail in the wrong direction; the study summary does not use it.
+- Consequence: new code uses the 1,201-point grid for one calibration parameter; where particles are needed, stratified redraws. v5.12 keeps its frozen particle filter. Nothing about retrieval.
