@@ -8790,7 +8790,8 @@ are the veto's. On v5.8's redraws, which R4 and P4 repeat, it borrows at 0 of 45
 eight of v5.14's nine gap-5 settings: reading 4's first-visit limits can hardly fail, its gains and coverage decide. (b) Two limits
 are already numbers: reading 3's is 0.072 min (half of the veto's 0.144 on v5.13's saved redraws), the R4 gain's 0.071 min (the veto
 has 0.099). (c) Prediction: in a Gaussian model of an exact revisit, with v5.14's saved errors of flat and the veto at gap 5, one tau of 1.146
-min keeps 8-53 % of the veto's gain and the mixture 57-74 %, against the 67 % that readings 2 and 4 ask for: the fixed arm is not
+min keeps 8-53 % of the veto's gain and the mixture 57-74 %, against the 67 % that reading 2 asks for (reading 4: 2/3 of the
+reference's gain, about 72 % of the veto's on R4): the fixed arm is not
 expected to pass; the mixture is a close call, least likely at 20 rows. The model ignores the emulator's shape and the transitions.
 
 **Checks** (`test_v515`, 158 with a smoke). Truncation (cdf at the quantile, edges of the box, no atom, clipping told apart);

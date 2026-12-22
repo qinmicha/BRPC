@@ -458,7 +458,7 @@ def conditions(Y: dict, a: str) -> list:
         seeds={s: m[a]["rev"]["flat_seeds"][s] - v for s, v in m[a]["rev"]["seeds"].items()})
     for r in REAL:
         c = {x: Y[r]["coverage"][x]["theta* < 30"]["all"] for x in ("original", a)}
-        add("4", r, "coverage loss against the original rule", c["original"] - c[a], "<=", LIMITS["cov"], coverage=c[a])
+        add("4", r, "coverage loss against the original rule (n <= 6, all visits, theta* < 30)", c["original"] - c[a], "<=", LIMITS["cov"], coverage=c[a])
     return out
 
 
@@ -646,7 +646,7 @@ def saved_text(X: dict) -> str:
     if not any(any(v) for v in n.values()):
         return "Flat, original and reference of the real parts were not compared with saved runs (none is here)."
     return "Flat, original and reference are the saved numbers bit for bit: " + ", ".join(
-        f"{sum(v)} of {len(v)} {'near-repeat redraws (v5.13)' if p == 'near' else p + ' redraws (v5.8)'}" for p, v in n.items()) + "."
+        f"{sum(v)} of {len(v)} {'near-repeat redraws (v5.13)' if p == 'near' else p + ' redraws (v5.8)'}" for p, v in n.items()) + " (v5.13 saved no reference for the near-repeats)."
 
 
 def main(argv=None) -> int:

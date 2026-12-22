@@ -2149,3 +2149,41 @@ Prefer undispersed, then fixed, then mixture among passes. Otherwise stop withou
 Read-only review completed. No experiments run or reserved seeds or splits used.
 
 **Action.** v5.15 runs unchanged after its review; docs/notes/v516_spec.md written before any v5.15 result.
+
+
+## Consultation 32 (2026-12-21): v5.15 code review
+
+### Question
+
+````
+Code review 32, read-only (no file changes). Repo BRPC, branch recall-v5.2, HEAD: the v5.15 screen, docs/notes/v515_spec.md (your consultation 29), code
+tools/recall_explore/{disperse,gen_v515,run_v515,summarize_v515,test_v515}.py, figs/recall/logs/s15_v515_run.sh, workdoc section "v5.15" at the end of rolled_cusum_modeling_workdoc.md.
+The run has been started while you review; its results stay unread until your answer. DO NOT open anything in figs/recall/s15/ and never run seeds 1090-1092, 2500-2559, 2600-2639
+or splits 500-529 (smoke seeds 9000+ are fine).
+An independent review verified by its own grid integration, bit-identity with saved runs and a loop recomputation of the readings that prior, replay, veto and summary are right.
+Choices to confirm: reading 3's positive excess = positive part per configuration after averaging over redraws; coverage loss in v5.8's scope (theta* < 30, all visits, n <= 6), R4 and
+P4 each; particle allocation from the original rule's own draw with stratified shifts.
+Anything that would make the results wrong or misleading? Ranked list with file:line, or say the results can be read. At most 350 words.
+````
+
+### Answer
+
+**The results can be read.** I found no defect that changes the four readings or the decision. Three reporting issues, ranked by potential to mislead:
+
+1. **Coverage horizon.** `summarize_v515.py:459–461,512–521` — The headline table says \(n\le3\) unless specified, but its R4/P4 coverage-loss rows silently use \(n\le6\), all eligible visits, \(\theta^*<30\). Label these rows explicitly. The calculation is correct.
+
+2. **Gain threshold in the prediction.** `rolled_cusum_modeling_workdoc.md:8792–8794` — The prediction compares retained fractions of the veto’s gain with 67%. Reading 4 actually requires two-thirds of the **reference’s** positive gain. For R4, the documented numbers imply approximately 72% of the veto’s gain. The implementation uses the correct denominator.
+
+3. **Overstated reproduction claim.** `summarize_v515.py:111–116,643–649` — `saved_text` implies that flat, original and reference all reproduce v5.13’s near-repeat redraws bit for bit. Only flat and original have saved counterparts there. The reference is new, as the workdoc correctly states.
+
+**All three implementation choices are sound.**
+
+- Reading 3 follows consultation 29’s positive-part convention, with equal configuration weights. Retain the per-redraw positive excess as a complementary diagnostic.
+- Applying v5.8’s coverage scope separately to R4 and P4 is a defensible, conservative interpretation of the specification.
+- Reusing the original systematic draw, randomizing scale assignments within blocks and independently rotating the shift sequences preserves the intended prior marginals and pairing. Unbiased allocation refers to prior particle counts.
+
+BRPC smoke checks passed for zero-dispersion identity, random-stream isolation and reading boundaries. An additional 400 development draws per arm confirmed allocation within two particles.
+
+No files changed, protected seeds or splits executed, or v5.15 results accessed.
+
+**Action.** The three label and wording points fixed before the results were summarised.
