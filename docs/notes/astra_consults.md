@@ -2075,3 +2075,77 @@ Prioritize that baseline and a common detected-boundary comparison on fresh data
 Read-only review completed in BRPC. Reserved seeds and splits were untouched.
 
 **Action.** Noise wording corrected; heterogeneity by level and a constant-theta baseline added to recall_versions.md (tools/diag_constant_theta.py); follow-up in consultation 31.
+
+
+## Consultation 31 (2026-12-21): constant theta inside a segment, v5.16 design
+
+### Question
+
+````
+Method design consultation 31, read-only (no file changes; never seeds 1090-1092, 2500-2559 or splits 500-529). Repo BRPC, branch recall-v5.2.
+
+Following your constant-theta baseline in consultation 30, I ran an exact 1-D grid posterior with theta constant inside each known segment, same likelihood, on the 30 R4 redraws
+(tools/diag_constant_theta.py; reused rows; history taken from the TRUE level, 0.25 U + 0.75 posterior of its last visit):
+RMSE  all levels: moving filter flat 0.774, veto 0.732 | constant flat 0.741, constant + last visit 0.666, + all visits pooled 0.661
+      10-25 min:  flat 0.479, veto 0.482 | constant flat 0.439, + last visit 0.419
+early revisit MAE: flat 0.659, veto 0.560 | constant flat 0.654, + last visit 0.527.   P20: moving 0.641, constant 0.627.
+So the filter's artificial motion (q 0.05 of [0,3] per batch = about 0.48 min, uniform hazard 0.02) costs about as much as recall gains, and it also blurs the stored history.
+The v5.15 dispersion screen (consultation 29) is implemented with the moving transition and is in code review; not run.
+
+Questions, please decide:
+1. Is this the simplest real improvement: constant theta inside a segment (exact grid for one-dimensional theta), dispersion only between visits? Or keep a small motion? Consider the
+   paper's drifting streams, missed change points and late change points: how should motion be handled honestly there? Which streams must a screen include to show the cost?
+2. How do retrieval (D_n^2 <= 0.45^2) and the veto (posterior history mass > 1/2) carry over to stored constant-theta posteriors, which are narrower? Expect near-repeats to get worse
+   without dispersion; does this change the v5.15 design, and should v5.15 run as it is first (25 min of compute) or be replaced by a combined constant-theta screen?
+3. A small pre-registered v5.16 screen: arms, data, numeric readings, stopping rule.
+4. Does it affect frozen v5.12? I assume not: v5.12 runs unchanged when the data arrive, and v5.16 would be a separate exploratory arm.
+At most 600 words.
+````
+
+### Answer
+
+**Run v5.15 unchanged after review. Preregister v5.16 before seeing its results.** The 25 minutes buy a clean answer about dispersion under the existing filter.
+
+#### 1. Constant theta is the right next improvement
+
+For known piecewise-constant segments, adopt \(q=h=0\) with a 1,201-point grid. Put uncertainty about recurrence into between-visit dispersion. I would avoid an arbitrary small positive \(q\).
+
+The R4 flat improvement of 0.033 min is comparable to the moving veto’s 0.042 gain. However, the diagnostic changes diffusion, uniform resets and numerical approximation simultaneously. The 0.666 result additionally uses oracle retrieval. Neither effect is fully isolated yet.
+
+Keep the moving model for general deployment. Diffusion accommodates drift, while the uniform hazard provides insurance against missed changes. Include a **hazard-only bridge** \(q=0,h=.02\) to distinguish their contributions.
+
+The cost of constancy can be severe. With equal-information Gaussian batches, after 12 old batches and three following an undetected jump, the constant estimate retains 80% of the old-level error.
+
+Test synthetic slope and mixed trajectories, PlantSim sinusoidal mode 0 and mixed mode 2, alongside sudden changes (Appendix E of :codex-file-citation{path="/Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/docs/paper/Online_Bayesian_Calibration.pdf" purpose="source"}). Use uninterrupted pure drift, common causal detected boundaries, and controlled delays of two batches and missed jumps. Score from the true change onward, including subsequent memory contamination. Never choose dynamics using the true stream type in a general-method comparison.
+
+#### 2. Retrieval and veto
+
+- Keep \(D_n^2\le .45^2\) and existing entrance weights. The response curves are independent of the stored theta posterior.
+- Store each closed segment’s **flat-start, full-segment posterior**. All its entrances share that law. Sum their selected weights, without multiplying their posteriors or recursively storing borrowed evidence.
+- Recompute the undispersed veto under constant dynamics. Its exact condition remains \(Z_n(H_n)/Z_n(U)>1/3\). Hold that decision fixed across constant dispersion arms, recording counterfactual reopenings and closures.
+- Retain six-batch refresh, replaying each prefix once, then freeze selection and veto while continuing likelihood updates.
+
+Narrower histories increase the pull of admitted near-repeats but may reject more conflicting ones. Net harm is empirical. This strengthens the rationale for v5.15.
+
+#### 3. Proposed v5.16 preregistration
+
+**Arms.** Cross moving and constant grids with flat, veto, veto + fixed, veto + mixture. Use v5.15’s scales unchanged. Add hazard-only flat and existing moving PF flat/veto references. Same likelihood throughout.
+
+**Data.** Thirty existing R4/R20/P4/P20 redraws, v5.13 near-repeats, and 40 fresh synthetic seeds 2600–2639 using v5.14’s 12 four-row settings, both orders and matched controls. Add the drift and boundary stresses above. No correction.
+
+**Require each constant borrowing candidate to pass all four readings**, using paired point estimates and reporting seed intervals. Gains and excesses use each model’s own flat baseline.
+
+1. R4 overall and 10–25 RMSE below constant flat and at least 2% below moving-grid veto.
+2. Every real first-visit ratio ≤1.02. R4/R20 early revisit gains ≥⅔ of positive moving-veto gains.
+3. Halve moving-veto mean positive close-gap excess at \(n=1\) and \(n\le3\), and real nominal-15 excess. Retain ≥⅔ of positive synthetic revisit gain with and without neighbours.
+4. Real 95% coverage loss ≤.02 versus moving veto at 5–25 minutes. Report early and late separately.
+
+Prefer undispersed, then fixed, then mixture among passes. Otherwise stop without retuning. A general tracking claim additionally requires RMSE ≤1.05 times moving veto in every stress family. Failure there limits adoption to known stationary segments.
+
+#### 4. Frozen evaluation
+
+**v5.12 runs unchanged.** Keep v5.16 exploratory and outside `calib/`, with no influence on frozen decisions.
+
+Read-only review completed. No experiments run or reserved seeds or splits used.
+
+**Action.** v5.15 runs unchanged after its review; docs/notes/v516_spec.md written before any v5.15 result.
