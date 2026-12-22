@@ -36,3 +36,19 @@ Existing particle-filter flat and veto are kept as references; the moving grid m
 4. Coverage of the 95 % interval, real, 5-25 min: loss <= 0.02 against moving veto; early and late separately reported.
 All four required. Preference among passes: undispersed, fixed, mixture. If none passes, stop without retuning. A general tracking claim additionally needs RMSE <= 1.05 times moving veto
 in every stress family; otherwise any adoption is limited to known stationary segments.
+
+## Decisions made after the code was written and before any run (2026-12-21; no result of a constant arm in this study seen, only the quick check quoted under "Why"; v5.15's result was known)
+1. Trapezoid masses. 2. Reading 3's gain over the nine gap 1-3 settings, as in v5.15; all twelve printed. 3. Readings 2 and 4 asked of R4, R20, P4 and P20 separately (gains: R4, R20);
+coverage from all batches at 5-25 min. 4. No reading counts if the moving grid leaves the particle filter, flat or veto, in any part: |mean difference| > 0.005 min over
+all batches, under 95 % of the batches with true level 10-30 min within 0.05 min, or under 97 % equal vetoes among the fired queries with n <= 6 (a part without one is named and does not
+fail). The 95 % is asked of R4, R20, P4 and P20, the other two of these and syn. The sd at 10-30 min, the sd at 5 min and the pooled sd are printed without a role.
+(Amended on 2026-12-22 after the code review, before any study run and without any constant arm. Why no limit on the sd: where the posterior has several modes one run of 1,024 particles is
+itself off, by an sd of 0.5 min between runs at one batch at 5 min and of 1.7 min at one at 10 min. In a simulation laid out as the study, on development redraws, an sd limit of 0.05 min
+at 10-30 min failed in 44-54 % of the sets through this noise, without any fault of the grid; the whole amended precondition (mean, 95 % and vetoes together) fails in 0-0.7 % of them.
+Known weak spot: these limits do not notice a doubled hazard. The independent recomputation of the transition in the code review covers it, and so does a test of the streams' transition
+against the filter's own density.)
+5. Stress streams are the paper's, 20 rows a batch; slope and mixed on their own box [0, 3], dispersion scales as shares of the box. 6. Detected boundaries: C-BRPC-E's alarms at its
+published settings, one set for all arms. 7. Every other true change is missed, the first included; delays and misses apply to streams with jumps. 8. The general claim is asked of every
+family (stream kind x boundary condition). PlantSim mode 2 counts although about a third of its rows recur (this helps the history of every arm); mode 0 is one data set, without replication.
+9. Added: R4 with boundaries two batches late and with missed jumps, a sudden stream with revisits, where contaminated memory matters most. Two more families of the general claim; the four
+readings do not change. 10. Code in tools/recall_const/, not tools/recall_explore/.

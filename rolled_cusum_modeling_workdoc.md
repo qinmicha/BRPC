@@ -8806,3 +8806,170 @@ ancestry, tau in the wrong unit, a shift per batch, the arm's own evidence decid
 
 **Time.** On 2 workers: syn 80 s, R4 10 s, P4 4 s, near 2 s per run, 0.6 MB per syn run; about 95 min of processor time in all, so
 some 16-25 min on 6 workers.
+
+### v5.16 constant theta inside a segment: tools/recall_const (2026-12-21)
+
+Specification (binding, written before any code; decisions 1-10 at its end, made before any run, settle what it had left open):
+`docs/notes/v516_spec.md`; design in consultations 30 and 31 of the consultation log in `docs/notes`; the diagnostic that started it:
+`tools/diag_constant_theta.py`. Exploratory: v5.12 and `calib/` are untouched, and so is `tools/recall_explore/` (v5.13-v5.15), which this
+package only imports. The code is in a package of its own (decision 10), because the runs of v5.15 refuse any new file in
+`tools/recall_explore/`. New: `tools/recall_const/` (`grid.py`, `arms.py`, `stress.py`, `gen_v516.py`, `run_v516.py`, `summarize_v516.py`,
+`test_v516.py`) and the launcher `figs/recall/logs/s16_v516_run.sh` (gitignored: `git add -f`). Implemented and tested; the study itself has
+not been run. The code was written without reading v5.15's results; they were known when decisions 1-10 were made.
+
+**The filter (`grid.py`).** theta on 1,201 equally spaced points of the prior box, masses in logs:
+
+    F_1 = P L_1,   F_n = (F_{n-1} T) L_n,   Z_n(P) = sum F_n,   posterior = F_n / Z_n,
+    T = (1 - h) [N(theta, q^2) truncated to the box, normalised per row] + h U,   L_s = the particle filter's own batch likelihoods.
+
+moving: the filter's q = 0.483 min and h = 0.02; constant: q = h = 0; hazard-only: q = 0, h = 0.02 (flat only). F_n is linear in the start law
+P, so U and the three history laws are filtered separately and mixed afterwards. Logs, because under constant dynamics a level can lose
+thousands of nats to one stretch of data and win them back (a missed jump); linear masses would have rounded it to 0 for good.
+
+**The arms (`arms.py`).** With the unchanged selection (eps 0.45, weights a_jn, `dim_screen.rule` through `core.Bank`),
+
+    P_n = 0.25 U + 0.75 sum_j a_jn H_j',   H_j' = H_j, or theta_1 | x, k ~ N(x, tau_k^2) truncated to the box with x ~ H_j (once, at entrance),
+
+fixed tau 1.146 min, mixture 0, 0.5, 1, 2 min. Stored law H_j: moving = the smoothed law of the entrance batch (exact forward-backward, what
+`ThetaPF.close_segment` estimates); constant = the flat-start posterior of the whole closed segment, one per segment, so the weights of its
+entrances add up. Nothing borrowed is ever stored. n = 1..6: selection of that n, prefix replayed once from P_n; from n = 7 on the selection and
+veto of n = 6 and the filter goes on. Veto per dynamics: the rule fires and Z_n(H_n) / Z_n(U) > 1/3 with the undispersed H_n (= v5.8's Z_n(0.75
+H_n + 0.25 U) / Z_n(U) > 1/2); the dispersed arms of the same dynamics keep it. `Stream` takes inputs and responses only: no truth, level or kind
+of stream reaches an arm.
+
+**Commands.**
+
+    bash tools/mac/job.sh start v516 -- bash figs/recall/logs/s16_v516_run.sh         # 260 runs, 6 workers (BRPC_V516_WORKERS)
+    .venv/Scripts/python -m tools.recall_const.summarize_v516                         # --dir figs/recall/s16/v5.16 --out <dir>
+    BRPC_V516_SEEDS="9000 9001" BRPC_V516_OUT=<dir> [BRPC_V516_REAL=2] bash figs/recall/logs/s16_v516_run.sh      # development
+    .venv/Scripts/python -m tools.recall_const.summarize_v516 --dir <dir> --dev
+    .venv/Scripts/python -m tools.recall_const.run_v516 manifest --out <dir> --seeds 9000 [--real 1]              # then one run:
+    .venv/Scripts/python -m tools.recall_const.run_v516 run syn_s9000 --out <dir>     # stress_s9000, near_s9000_r00, R4_ .. R4bounds_s9000_k950
+    .venv/Scripts/python -m tools.recall_const.test_v516 [t_... ...]                  # checks, about 8 min; BRPC_V516_SMOKE=<dir>: t_smoke too
+
+Runs: `R4_ R20_ P4_ P20_s<seed>_k<split>` (v5.8's 30 redraws each, every batch), `R4bounds_s<seed>_k<split>` (R4's 30 redraws again under two
+kinds of wrong boundaries), `near_s<seed>_r<redraw>` (v5.13's 30), `syn_s<seed>` and `stress_s<seed>` (seeds 2600-2639). Output
+`figs/recall/s16/v5.16/`: `manifest.json`, one JSON per run, `tables.md` (verdict first), `summary.json`; log
+`figs/recall/logs/s16_v516_run.log`. A record holds every filter as if its veto let it borrow, and the log evidence ratios of the three laws;
+the summary composes the vetoes. Guards as v5.15's: the study runs only when `calib`, `tools/recall_explore`, `tools/recall_const`,
+`tools/compare_brpc_plantsim.py`, the launcher and the specification equal HEAD (at the launch and at every run), finished JSONs are skipped,
+every run compares its code, data and design with the folder's manifest. The key also covers `calib/*.py`, which run the detector. The
+specification is not in the key; its sha256 stands beside it, and the summary refuses any other text than the launch's (a committed edit of
+the notes does not stop the runs, but it stops the summary until it is taken back). Development runs refuse the study seeds of v5.8 and
+v5.13-v5.16 and the study's split ids; seeds 1090-1092 and splits 500-529 are refused always.
+
+**Choices the specification left open** (all confirmed before any run: its decisions 1-10; the first eight can move a reading).
+1. Quadrature: U has half a share at the two end points (trapezoid rule). The diagnostic gives every point the same mass, so its end points
+   count double: up to 0.007 min at n = 1 for a posterior that leans on 1 or 30 min, RMSE 0.0005 min on one R4 redraw. With its rule
+   (`measure="points"`) the constant flat filter is the diagnostic's to 1e-13 min.
+2. Reading 1: RMSE per run over all its batches (first segment and all n included), seed means, then the three seeds; "10-25 min" = the batches
+   at 10, 15, 20 and 25 min. On the saved runs of the existing filter this gives the specification's 0.774 / 0.732 and 0.479 / 0.482.
+3. Reading 2: first ratio <= 1.02 in each of R4, R20, P4 and P20 separately; n <= 3, the stream's first segment left out (v5.8).
+4. Reading 3, excess: v5.15's definition (positive part of a setting's mean excess over the seeds, then the mean over settings), over the nine
+   settings of gap 1-3; near: the seven configurations at nominal 15 min.
+5. Reading 3, gain: the same nine settings and n <= 3, as in v5.15 (all twelve are printed without a role).
+6. Reading 4: coverage over all batches at 5-25 min, asked of each of the four real parts separately; n <= 3 and n > 3 beside it.
+7. Stress family = stream kind x boundary condition, twelve in all; the 1.05 is asked of each. RMSE per stream, mean over the settings of a
+   kind and over the seeds (R4: over the 30 redraws, which are also the units of its interval).
+8. Precondition (decision 4, amended on 2026-12-22 after the code review, before any study run and without any constant arm): the summary
+   checks that the moving grid agrees with the particle filter, flat and veto: mean difference within 0.005 min over all batches of each real
+   part and of syn; at least 95 % of the batches with a true level of 10-30 min within 0.05 min in each of R4, R20, P4 and P20; 97 % of the
+   vetoes equal among the fired queries with n <= 6 in each real part and syn (a part without one is named and does not fail). If it does not
+   hold, the verdict says so first, no reading counts and no arm is chosen. Printed without a role: the sd at 10-30 min, at 5 min and over all
+   batches, the difference that 95 % of the batches at 10-30 min stay within, the largest one.
+9. syn runs n = 1..6 (v5.14's horizon); the readings use n <= 3.
+10. The particle references are run again everywhere, stress included; the summary compares them with the saved runs (every batch of
+    `figs/recall/s13/brpc_compare`, v5.8's evidence, v5.13's near-repeats) and stops at a difference. Their random numbers are those
+    studies'.
+11. Intervals: quantiles of the piecewise linear density through the grid points. Reopened and closed decisions are counted at n <= 6 only.
+
+**The stress streams (`stress.py`; decisions 5-9).** The paper's own drifting streams, by the repository's generators, 20 rows per batch, and R4
+under wrong boundaries.
+- slope: `ThetaDrivenSlopeDataStream` with its runner's five slopes (600 observations); mixed: `MixedThetaDataStream`, main profile (drift
+  0.009, jumps 0.28 and 0.38); mode0: the 1,200 rows of PlantSim mode 0; mode2: the same rows with the runner's jump plan (plan seed = the
+  seed).
+- slope and mixed are the 1-D problem on [0, 3], not PlantSim: the grid has 1,201 points on that box, q and h are the filter's there, and the
+  dispersion scales are the same shares of the box as on [1, 30] min (one minute = 1/29). Errors in theta units; only ratios are compared.
+- Detected boundaries: the alarms of the paper's C-BRPC-E, run by its own runners with the published settings (windowed CUSUM of the batch
+  log surprise; PlantSim prior [3, 21] min; 1,024 particles, seed = the seed), one set per stream for every arm. An alarm at batch i uses
+  the batches up to i and opens a segment at i. Under drift it restarts every 4-10 batches, so memory plays almost no part on slope
+  (development seeds: the rule fires at 1 of 300 batches; mixed 7-17 of 84, mode0 51 of 120, mode2 68-158 of 171).
+- Delayed: every true change two batches late. Missed: every other true change, the first one included. Uninterrupted: pure drift only
+  (slope, mode0); there no arm has memory, so the three candidates are the constant flat filter and the reference is moving flat.
+- Scored from the first true change on (pure drift: all batches). True change = the batch with the first row after a jump; mode2's jumps fall
+  inside batches (truth: the batch mean).
+- One repair: the runners' map from theta* to the physical parameter ends at theta* = 1.087, the mixed generator goes down to 1.02; in
+  between the responses are nan (2 of 400 development streams). The map is extended below; from 1.087 on it is theirs bit for bit.
+- mode0 is one data set: a seed only moves the detector's and the reference filters' particles. mode2 shows rows again after a backward jump
+  (on average 34 % of a stream's rows, 20 development seeds): there a borrowed law can hold the very rows it is combined with, in every
+  dynamics.
+- R4 (decision 9, part `R4bounds`): the 30 redraws of part R4, 24 segments of 12 batches, every level four times, with every boundary two
+  batches late (14, 26, .., 278) and with every other true change missed (told: 24, 48, .., 264; not told: 12, 36, .., 276). Same arms, same
+  seeds, scored from batch 12, the first true change. Two more families of the general claim; the four readings use part R4 alone, whose
+  numbers this addition did not change.
+
+**What wrong boundaries do to an arm.** The arms get the boundaries of the condition and nothing that depends on the true ones.
+- Late by two: the first two batches of a level are filtered as the end of the old segment and stored with it; the query starts (n = 1) at the
+  level's third batch. A stored segment holds ten batches of its own level and two of the next (the first one twelve and two), 7 entrances (9).
+- Missed: nothing restarts. n runs on to 13, 14, .., 24, so there is no query and no retrieval at the new level, also where it is a revisit
+  (28 of the 36 missed changes in the three stream seeds; the told ones: 26 of 33): selection and veto stay those of the merged segment's first
+  six batches, and the filter carries its posterior of the old level, borrowed law included, into the new one. Moving dynamics can leave
+  through q and h; constant ones average both levels.
+- Memory of a merged segment: 19 entrances, one per window of six batches, windows across the missed change included. Under moving dynamics
+  each has the smoothed law of its own first batch given all 24 batches, which follows the change; under constant dynamics all share one law,
+  the flat-start posterior of the 24 batches of both levels. So under constant dynamics a later query can select windows of the right level
+  and still get the law of two levels.
+
+**Known before the run** (saved runs of the existing filter and arithmetic; no constant arm was evaluated on a study seed, and on the
+study's redraws only against the diagnostic, one R4 redraw, differences printed). If the moving grid repeats the particle filter, reading 1
+asks for an R4 RMSE of at most 0.717 (0.98 x 0.732) and, at 10-25 min, below the diagnostic's constant flat 0.439; reading 2 for gains of
+0.066 (R4) and 0.021 min (R20); reading 3 for at most 0.072 min on the near-repeats. The general claim cannot be expected under
+uninterrupted drift or missed changes: a constant theta averages the whole path, or both levels, whatever is borrowed. Seen by mistake in the
+smoke's tables, after the code was final: on its two development redraws of R4 every constant arm is above the 1.05 under late and under
+missed boundaries (yes / no only, no values).
+
+**Why the precondition has no limit on the sd.** Where the posterior has several modes, one run of 1,024 particles is itself off: sd between
+runs 0.48 min at a batch at 5 min, 1.7 min at one at 10 min (modes at 9.8 and 17.3 min), while four times the grid points move the grid's
+number by less than 0.001 min and more particles approach it. A few such batches decide an sd. Simulated on ten development splits laid out as
+the study (x 3 stream seeds; no constant arm), share of the sets that break a limit without any fault of the grid (range: these ten splits,
+and ten drawn from them):
+
+    limit (flat filters, 40 particle runs per redraw)      R4        P4        R20, P20   any part
+    pooled sd <= 0.05 min (first version)                  26-27 %   38-45 %   0-5 %      46-59 %
+    sd at 10-30 min <= 0.05 min (second version)           21-23 %   37-41 %   0          44-54 %
+    95 % of the batches at 10-30 min within 0.05 min       0         0         0          0       (95 % point: 0.015-0.037 min)
+    |mean difference| <= 0.005 min                         0         0         0          0
+
+The whole precondition as amended (mean, 95 % and vetoes together; flat and veto; R4, R20, P4, P20 and syn; 3-40 particle runs per redraw, 24
+synthetic seeds, 10,000 sets) is broken in 0 % of the sets of these ten splits and in 0.7 % of those drawn from them: always the mean limit, in
+R20 or P20, and almost only where the one split with a difficult segment at 5 min is drawn three times or more. The closest any set came to the
+other limits: 98.3 % of the batches within 0.05 min, 99.3 % of the vetoes equal. With an sd limit in place of the 95 % the same sets fail in
+44-53 %.
+
+What the limits notice: with the diffusion wrong by 20-25 % on purpose the 95 % is broken in every set of R4 and P4, the sd limit in 20-70 % of
+them (neither in P20); a grid shifted by one step (0.024 min) breaks the mean limit in all. Known weak spot: a hazard twice or half as large goes
+unnoticed (the sd limit only failed more often with twice the hazard, P4 64-70 % against 37-40 %). That is covered elsewhere: the code review
+rebuilt the transition and the arms independently, and `test_v516` compares the streams' own transition with the filter's density (a doubled
+hazard in the streams makes it fail).
+
+**Checks** (`test_v516`, 245 with a smoke). Dispersion against scipy's truncated normal (from points at and near both edges; first two moments
+from a stored law), mass conservation, the transition against `ThetaPF.trans_pdf`; the recursion, Z_n and the smoother against sums over all 41^4
+paths; 1,201 against 3,601 points on R20, P20 and R4 redraws (narrowest posterior 0.042 min, 1.7 steps: means within 1e-4 min, interval ends
+0.005, every veto the same); the constant flat filter, and one borrowed prior, against `tools/diag_constant_theta.py` itself on one R4 redraw;
+the particle references = nine saved runs of v5.8, v5.13 and v5.14 bit for bit, the moving grid against them (mean difference -0.0002 +- 0.0007
+min flat, -0.0007 +- 0.0009 veto; sd 0.014-0.016 above 5 min, 0.04-0.05 at 5 min) and against 50 repeats of smoother and filter, and at two
+batches with several modes (5 and 10 min) against repeats with 1,024 and 4,096 particles (the error falls with their number, the grid is unmoved
+by four times its points); the selection = `core.Bank.query`'s; Z(0.75 H + 0.25 U) / Z(U) > 1/2 iff Z(H) / Z(U) > 1/3 on 726 priors; one law per
+segment, weights added, one replay per prior; only x and y of a batch are ever read; the stress streams = the runners' batches, the detector
+causal, the 1-D problem = `dim_screen.screen_stream` bit for bit; R4 under wrong boundaries: the stream is part R4's; told the true boundaries
+the same code gives part R4 in every number of all 288 batches; told the wrong ones it gets x, y, those boundaries, a seed, the stream number and
+the particle count, nothing else, and other true changes and truths alter no number of a filter; before the first true change every filter has
+part R4's numbers (the summary stops otherwise); a missed change starts no query; what a merged and a late segment store; the four readings do
+not move when these families do; the summary's definitions on the saved runs of the existing filter = v5.8's and v5.14's summaries, 0.141 / 0.111
+and 0.144; every reading at its limit, within and beyond the tolerance and at nan; preference, general claim, precondition (what has a limit and
+what has no role); the summary = loops over the raw records on made-up runs and on a smoke; tampered records, seeds, manifests, another
+specification than the launch's, uncommitted code or specification, the launcher with a stand-in python. Each of 77 faults injected on purpose
+made a check fail.
+
+**Time.** On 2 workers: stress 105-208 s, R4bounds 32 s, P4 26 s, syn 21 s, R4 14 s, P20 7 s, R20 6 s, near 3 s per run, plus 3 s to start;
+about 2.9 hours of processor time in all, so some 30-45 min on 6 workers. About 0.7 MB per stress run, 70 MB in all.
