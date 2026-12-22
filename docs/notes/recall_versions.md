@@ -1021,3 +1021,16 @@ seeds 2300-2302, figs/recall/s13/v5.13/{tables.md, summary.json}.
 - Near-repeats (real mode-0 responses, theta* about 1.3 min below nominal 15): the rules borrow 70-100 %, the veto lets 70-97 % through, error +0.11 to +0.24 min over flat. This is
   the open weakness: retrieval and the veto separate levels 5 min apart, not levels about 1 min apart.
 The constants were fitted on these same rows: a check of the arithmetic, not a confirmation.
+
+## v5.14 (2026-12-21): when does the v5.8 veto work? PlantSim-like synthetic (exploratory, adopts nothing)
+Spec docs/notes/v514_spec.md (consultations 25, 28), code 9607083 in tools/recall_explore/, 100 seeds 2400-2499 (synthetic: our emulator + N(0, 0.10^2)),
+figs/recall/s14/v5.14/{tables.md, summary.json}. All three readings hold in 16 of 36 settings; every failure is reading 1 (first visits); readings 2 and 3 hold in 36 of 36.
+- First-visit early MAE ratio of the veto to flat, midpoints 12.5 / 17.5 / 22.5 min:
+  gap 1: b4 1.30 / 1.05 / 0.98, b10 1.25 / 1.37 / 1.26, b20 1.03 / 1.42 / 1.34; gap 2: b4 1.31 / 1.59 / 1.63, b10 1.02 / 1.27 / 1.63, b20 1.00 / 1.02 / 1.19;
+  gap 3: b4 1.10 / 1.24 / 1.53, b10 1.00 / 1.00 / 1.06, b20 1.00 / 1.00 / 1.00; gap 5: b4 1.00 / 1.00 / 1.04, b10 and b20 1.00.
+- Limit: safe from a gap of 5 min at 4 rows (1.04 at 22.5 min), about 3 min at 10 rows, 2-3 min at 20 rows. Worst excess +0.27 to +0.37 min (gap 2-3, b 4, 17.5-22.5 min).
+- The veto improves on the original rule by at least 0.01 in 13 settings, but makes first visits slightly worse in several close-gap ones (gap 1 at 17.5-22.5 min, gap 2 at b 4):
+  there it mostly blocks beneficial borrowing (e.g. 17.5 min, gap 1, b 10: blocked 1 harmful / 29 beneficial).
+- Right borrowing is almost never lost (0-6 of 600). At revisits the retrieved mixture carries up to half its weight on the neighbouring level at small gaps, which costs up to
+  about half of the control's gain.
+- With the simulator discrepancy the map is nearly the same (17 of 36). The responses come from our own emulator: a statement about the rule, not about the factory.
