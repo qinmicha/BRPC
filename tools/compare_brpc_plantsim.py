@@ -703,7 +703,7 @@ MATCHED = ("Reading the rows.  *As published*: their detector, prior and noise. 
            "points and our prior [1, 30], their noise sigma_eps 0.05.  *Matched noise*: the same with sigma_eps 0.10 = the floor of our "
            "noise scale (our filter uses s_t^2 = max(0.10^2, smallest SSE of the batch / N)).  0.10 is our constant (the emulator's "
            "error on held-out simulator rows), not theirs.  The matched-noise rows are the like-for-like comparison: same rows, change "
-           "points, prior and noise level; what is left is the rest of the filter and, for original and veto, recall.")
+           "points, prior and noise floor (ours exceeds the floor in 11-30 % of batches, theirs is fixed); what is left is the rest of the filter and, for original and veto, recall.")
 SEEDNOTE = ("All arms are redraws of the same 1200 rows, so the per-seed differences are not independent replications.")
 COLNOTE = ("First-visit columns leave out the stream's first segment (as the v5.8 tables do); RMSE, MAE and MAE n > 3 over all "
            "batches include it.")

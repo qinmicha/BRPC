@@ -1996,3 +1996,82 @@ Describe 1–3 minutes as a **resolution-dependent negative-transfer region**. R
 Read-only analysis completed in BRPC. No files changed or reserved seeds or splits used.
 
 **Action.** Adopted as docs/notes/v515_spec.md; v5.12 stays frozen; new code in tools/recall_explore/.
+
+
+## Consultation 30 (2026-12-21): review of the comparison with the paper's methods
+
+### Question
+
+````
+Review 30, read-only (no file changes; never seeds 1090-1092 or splits 500-529). Repo BRPC, branch recall-v5.2, HEAD.
+
+Files: tools/compare_brpc_plantsim.py, tools/test_compare_brpc_plantsim.py, figs/recall/s13/brpc_compare/{tables.md, summary.json, runs/}, entry "Comparison with the paper's
+methods on PlantSim" at the end of docs/notes/recall_versions.md. Ignore the uncommitted v5.15 files in tools/recall_explore/ (work in progress).
+Purpose: is our PlantSim theta error lower than that of the paper's methods (B-BRPC-E, C-BRPC-E, B-BRPC-RRA), and why? An independent reviewer recomputed all headline numbers from
+runs/ and found no code bug.
+
+1. Is the matched-noise comparison like for like (change points, prior, noise, particle count, scoring)? Anything that still handicaps their methods or ours?
+2. Are the conclusions in recall_versions.md and the tables.md notes supported, without overclaiming? In particular "practically equal" on the paper's stream and "the gain is recall
+   at revisits" on R4.
+3. RRA's Table 1 mean is not reproduced (1.499 +- 0.401 against 1.048 +- 0.411): 7 of our 10 runs redraw theta from U[3, 21] while the truth is 30 min. Can you find a cause in the
+   repo (RNG or seeding, profile, network file, batch handling, version differences)?
+4. What comparison would a referee ask for next, and is it worth running before the new PlantSim data arrive?
+Ranked findings with file:line. At most 500 words.
+````
+
+### Answer
+
+#### Review 30 — ranked findings
+
+**Verdict:** No convincing advantage on the paper’s stream. On R4, the advantage over all three BRPC variants is credible, conditional on known change points and repeated levels.
+
+#### 1. High — “Matched noise” overstates comparability
+
+`tools/compare_brpc_plantsim.py:349–351,459–461,702–706`, `calib/recall/dim_screen.py:742–745`
+
+Rows, change points, uniform base prior, 1,024 particles per filter and post-update scoring match. BRPC fixes σ at 0.10. Recall exceeds it in **18/60 PAPER batches and 668/5,184 R4 batches**.
+
+I replayed C-E’s oracle particle filter in memory, reproducing every saved estimate exactly, then supplied recall’s adaptive noise.
+
+| RMSE (min) | PAPER | R4 |
+|---|---:|---:|
+| C-E, fixed | 0.701 | 0.780 |
+| C-E, adaptive | **0.691** | 0.774 |
+| Flat | 0.695 | 0.775 |
+| Veto | 0.695 | **0.735** |
+
+This strengthens both substantive conclusions. Rename the comparison “matched noise floor.”
+
+Other differences remain. Recall uses bounded moves, stratified initialization and repeated filtering from segment starts. BRPC uses unbounded ESS-triggered moves. B-E/RRA additionally suffer the acknowledged mass-normalization issue (`tables.md:110`). Compute budgets differ.
+
+#### 2. High — The R4 explanation holds, with important limits
+
+`docs/notes/recall_versions.md:1040–1044`, `tables.md:32–43,82–84,356–358`
+
+“Practically equal” is defensible descriptively. The observed PAPER differences are under one second, without a prespecified equivalence margin.
+
+On R4, veto equals flat on **all 1,296 first-visit batches** and borrows on 3,884/3,888 revisit batches. It beats flat on 17/18 redraws. Original already achieves 0.738, so borrowing supplies nearly all the benefit.
+
+However, 5 and 30 minutes account for more than the entire net squared-error reduction. Restricting to 10–25 minutes gives veto 0.487 versus flat 0.479. Report this heterogeneity and retain the reused-data caveat.
+
+#### 3. Medium — RRA’s mechanism is explained, its reproduction gap remains unresolved
+
+`calib/restart_bocpd_hybrid_260319_gpytorch.py:262–334`, `tables.md:100,108`
+
+All seven costly runs restart fully at zero-based batch 51. The other three restart discrepancy-only at 50. Instrumented replays confirmed the distinction for seeds 2 and 3.
+
+Method-order RNG cannot explain RRA because it runs first (`calib/run_plantSim_v3_std.py:175–177,996–1014`). The historical 50-batch cap yields 0.775 and excludes the fifth change.
+
+The strongest provenance discrepancy is the paper’s 256–256–128 network versus the committed 128–64–32 network (`calib/v3_utils.py:1657–1669`, `calib/run_plantSim_v3_std.py:802–804`, Appendix E.2 of :codex-file-citation{path="/Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/docs/paper/Online_Bayesian_Calibration.pdf" purpose="source"}). Causality remains unverified.
+
+#### 4. Next comparison
+
+`tools/compare_brpc_plantsim.py:27–31,380–400`
+
+A referee should request a constant-θ Bayesian baseline within known segments. My in-memory uniform-grid check gives **0.738 R4 RMSE**, nearly tying veto, although early revisit MAE remains 0.662 versus 0.558.
+
+Prioritize that baseline and a common detected-boundary comparison on fresh data. Further redraw sweeps have little value.
+
+Read-only review completed in BRPC. Reserved seeds and splits were untouched.
+
+**Action.** Noise wording corrected; heterogeneity by level and a constant-theta baseline added to recall_versions.md (tools/diag_constant_theta.py); follow-up in consultation 31.

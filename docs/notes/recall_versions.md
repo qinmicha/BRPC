@@ -1042,3 +1042,8 @@ tools/compare_brpc_plantsim.py, figs/recall/s13/brpc_compare/{tables.md, summary
 - Our setting (R4, 4 rows, replay, 18 redraws): veto 0.735, flat 0.775, their filter at equal information 0.788 / 0.780 / 0.784. The gain is recall at revisits (early MAE 0.558
   against 0.669 for C-E). On P4 (3 runs) their C-E at equal information is better (0.677 against 0.708).
 - RRA's Table 1 mean is not reproduced (1.499 against 1.048); B-E's only in the median. Our methods were developed on these rows, so the comparison favours us.
+- By level (consultation 30, recomputed): the R4 RMSE gain of the veto over flat comes from 5 and 30 min (1.123 -> 1.010, 1.181 -> 1.112); at 10-25 min there is none
+  (0.479 -> 0.482; early revisit MAE 0.393 -> 0.389). "Matched noise" means the same floor; with our adaptive noise C-E gets 0.691 / 0.774 (paper's stream / R4, consultation 30).
+- Constant theta inside a known segment (tools/diag_constant_theta.py; exact grid posterior, same likelihood; quick diagnostic on the reused rows, 30 R4 redraws, history taken
+  from the true level, so no wrong retrieval is possible): R4 RMSE flat 0.741 (moving filter 0.774), with the last visit's history 0.666 (moving filter with veto 0.732); at
+  10-25 min 0.439 / 0.419 against 0.479 / 0.482; P20 0.627 against 0.641. The filter's artificial motion inside a segment costs about as much as recall gains.
