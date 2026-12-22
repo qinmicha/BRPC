@@ -26,9 +26,11 @@ from another computer. If you have it directly from us: "More info", then "Run a
 
 **Success** looks like this: `Verification passed` near the start, and at the end `FINISHED: all 3600 rows are done.`
 
+- Leave the files in `outputs` as they are until the end: every start checks that the finished rows are unchanged.
 - Stop with Ctrl+C at any time; nothing is lost if the PC restarts. Start RUN.bat again and it goes on where it was. If the window
   was closed instead, first end a leftover "Plant Simulation" in the Task Manager.
 - A run that fails twice is left out, never filled in. If rows are missing at the end, start RUN.bat once more.
+- If a message asks you to end a Plant Simulation in the Task Manager: the one without a window, not one you opened yourself.
 - If Plant Simulation is not found, the message shows the name to use: `RUN.bat --prog_id <name>`.
 - A model file in another place: `RUN.bat --model "D:\folder\DBCsystem_v3.spp"`.
 
@@ -36,7 +38,8 @@ from another computer. If you have it directly from us: "More info", then "Run a
 
 ## If a check fails
 
-If it says `VERIFICATION FAILED` or `SIMULATION TIME CHECK FAILED`, no new row was run. Please do not adjust the model. Send back
+If it says `VERIFICATION FAILED`, `SIMULATION TIME CHECK FAILED`, `INPUTS CANNOT BE READ BACK` or `RANDOM NUMBER SETTINGS CHANGED`,
+it has stopped to keep wrong numbers out; finished rows are safe. Please do not adjust the model. Send back
 `panels.meta.json` and `run_log.txt` from `outputs`, and tell us, as far as known: which copy of the model file this is; how the
 earlier data were produced (by a Python script, or inside Plant Simulation); how many replications one value stands for; which
 random number seed or variant was used.
