@@ -1009,3 +1009,15 @@ seeds 1120-1122, figs/recall/s11/v5.11/{tables.md, summary.json}.
 - v5.9 readings: veto and fixed meet reading 1 in l0k0 (coverage 0.904, tails 0.036 / 0.060) but not 2 (24 / 26) or 3 (score 0.121 vs flat 0.113). l1k0 fails all.
 Conclusion (per consultation 20): no mitigation claim; 1-D keeps eps 0.45 / W 0.25 without the veto and its l1k4 intervals are reported as useful, marginally
 conservative, conditionally heterogeneous and directionally miscalibrated. 1-D tuning stops; PlantSim waits for the requested data.
+
+## v5.13 (2026-12-21): matched-history retrieval audit (exploratory, adopts nothing)
+Spec docs/notes/v513_spec.md (consultations 24, 25), code 3b30412 in tools/recall_explore/ (reviews: independent, consultation 28), 30 redraws of the 1,199 mode-1 rows,
+seeds 2300-2302, figs/recall/s13/v5.13/{tables.md, summary.json}.
+- Derived eps schedule (docs/notes/eps_batch_derivation.md section 6): misses 3-8 % with one history window, 2-6 % with seven; adjacent admissions 0-1 %.
+  Fixed 0.20 misses 18-26 % / 6-17 %; fixed 0.45 misses 0-3 % / 0 % but admits 25-38 % of adjacent levels (almost only 20-25 min). At 10 min the schedule still misses 17-37 %
+  with one window.
+- With the batch size held fixed, seven windows instead of one cut the misses of 0.20 (e.g. b 4, n 1, 10 min: 60 % -> 13 %): the candidate count matters, as derived.
+- Harm of a wrong 5-min-away level is about 1 % (20-25 pair) and only at 4 rows with 30 min involved (30 <- 25: +0.13 min); the veto removes it.
+- Near-repeats (real mode-0 responses, theta* about 1.3 min below nominal 15): the rules borrow 70-100 %, the veto lets 70-97 % through, error +0.11 to +0.24 min over flat. This is
+  the open weakness: retrieval and the veto separate levels 5 min apart, not levels about 1 min apart.
+The constants were fitted on these same rows: a check of the arithmetic, not a confirmation.
