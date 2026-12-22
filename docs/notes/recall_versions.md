@@ -1047,3 +1047,14 @@ tools/compare_brpc_plantsim.py, figs/recall/s13/brpc_compare/{tables.md, summary
 - Constant theta inside a known segment (tools/diag_constant_theta.py; exact grid posterior, same likelihood; quick diagnostic on the reused rows, 30 R4 redraws, history taken
   from the true level, so no wrong retrieval is possible): R4 RMSE flat 0.741 (moving filter 0.774), with the last visit's history 0.666 (moving filter with veto 0.732); at
   10-25 min 0.439 / 0.419 against 0.479 / 0.482; P20 0.627 against 0.641. The filter's artificial motion inside a segment costs about as much as recall gains.
+
+## v5.15 (2026-12-21): between-visit dispersion of borrowed history (exploratory) - neither arm passes; stop, no retuning
+Spec docs/notes/v515_spec.md (consultation 29), code 5ebfb85 (reviews: independent, consultation 32), 150 runs, seeds 2500-2559 + real redraws,
+figs/recall/s15/v5.15/{tables.md, summary.json}. Veto decisions held fixed; borrowed law widened by N(0, tau^2) once at entrance.
+- Close gaps (1-3 min, b 4), positive first-visit excess n <= 3 / n = 1: veto 0.137 / 0.267, fixed 0.052 / 0.107, mixture 0.068 / 0.135 min. Revisit gain with / without the neighbour:
+  veto 0.131 / 0.196, fixed 0.060 / 0.091 (46 %), mixture 0.090 / 0.137 (69-70 %).
+- Real near-repeats at nominal 15 min: excess 0.144 -> 0.001 (fixed), 0.005 (mixture).
+- Failures: fixed readings 2 and 4 (loses half the gain); mixture reading 1 at n = 1 (0.1347 against 0.1336) and reading 4 (R4 gain 0.0707 against 0.0712; 7 of 9 gap-5 settings lose
+  too much gain, mostly at 10-20 rows). The first two misses are tiny, the gap-5 one is not.
+- Reading: widening trades exact-revisit gain for near-repeat protection. At b 4 and gaps 1-3 the mixture beats the veto on average when fewer than about 63 % of the borrowing
+  entrances are true revisits (0.069 saved against 0.040 lost); a rough figure from aggregates that count positive parts only. No arm is adopted.
