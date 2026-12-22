@@ -37,3 +37,15 @@ and all historical results.
 - 1 fails: the numerical comparison is invalid. 2, 3 or 4 fails: the grid stays a reference only. No retuning after the run.
 - If stratification closes the gap, the gain is credited to the finite-particle approximation, not to the grid as such.
 - A pass supports the grid as the scalar implementation of the same filter in new code. It says nothing about retrieval, several calibration parameters, or v5.12, which keeps its particle filter.
+
+## Decisions made after the code was written and before any study run (2026-12-22)
+No accuracy comparison of the grid with a particle arm on a fresh stream had been seen; the timing ratio of the development smoke had (0.68 in total, 1.08 on drift).
+1. Reading 2 is asked of the fresh true-boundary setting; R4, R20, P4 and P20 are printed beside it, without a role. 2. Reading 4 is asked of the total time over the four fresh settings; every setting is
+printed, and the report must say that the grid is slower on drift if it is. 3. "Best particle arm" = the lowest mean RMSE among the six specified particle arms (not the existing implementation).
+4. Late and missed families are scored from the first true change on, drift on all 50 batches; the first segment is no first visit. 5. A family's ratio is the ratio of seed means; the three are averaged
+equally; one set of 2,000 seed resamples. 6. Reading 1 pools all fresh batches; vetoes at fired queries with n <= 6. 7. The share of the grid's gain that each particle variant reaches is printed without a verdict.
+8. Timing: alone after the runs, first four fresh seeds, medians of three passes; the 1,024 filter in its fastest valid form.
+Known risk: reading 3's mean ratio fails through noise in about 6 % of studies if the true ratio is 0.93 and 23 % if it is 0.94.
+9. (After the code review.) The timed 1,024 filter re-filters a segment when it closes, as the existing code does. Reusing its flat pass would raise the ratio by about 0.07 (0.68 -> 0.75 on the development
+smoke); if the measured ratio is above 0.90, reading 4 is reported as undecided. 10. The timing is valid if processor time / wall time >= 0.98 and the load average after it is <= 2; otherwise
+timing.json is deleted and the timing step run once more, and that second result stands with its load reported.

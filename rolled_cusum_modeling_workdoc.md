@@ -8973,3 +8973,190 @@ made a check fail.
 
 **Time.** On 2 workers: stress 105-208 s, R4bounds 32 s, P4 26 s, syn 21 s, R4 14 s, P20 7 s, R20 6 s, near 3 s per run, plus 3 s to start;
 about 2.9 hours of processor time in all, so some 30-45 min on 6 workers. About 0.7 MB per stress run, 70 MB in all.
+
+### v5.17 numerical audit of the moving grid filter: tools/recall_grid (2026-12-22)
+
+Specification (binding, committed before any code): `docs/notes/v517_spec.md`; design in consultation 34 of the consultation log in
+`docs/notes`. Question: is a 1,201-point grid a better implementation than the particle filter of the SAME moving recall model? Nothing about
+retrieval. Exploratory: v5.12 and `calib/` stay frozen, `tools/recall_explore/` and `tools/recall_const/` are only imported. New:
+`tools/recall_grid/` (`particles.py`, `exact.py`, `arms.py`, `gen_v517.py`, `timing.py`, `run_v517.py`, `summarize_v517.py`, `noise_v517.py`,
+`test_v517.py`) and the launcher `figs/recall/logs/s17_v517_run.sh` (gitignored: `git add -f`). Implemented and tested; the study itself has
+not been run. How the grid compares in accuracy with the particle filters on the fresh families of the development smoke was neither read nor
+printed.
+
+**One model.** theta_{s+1} | theta_s ~ T(theta_s, .) = (1 - h) N(theta_s, q^2) truncated to the box + h U(box), q = 0.483 min, h = 0.02, the
+batch likelihoods L_s with the noise scale max(0.10^2, min SSE / rows), the selection (eps 0.45), W = 0.25, six-batch refresh, smoothed stored
+laws, and the veto Z(H) / Z(U) > 1/3. All of it is v5.8's / v5.16's code. What differs between the arms is how the integrals are computed:
+
+- `grid1201` (candidate), `grid4801` (numerical reference): v5.16's `grid.Dynamics` (`predict`, `run`, `stored`). The min-SSE search keeps its
+  own 1,201 points for every arm.
+- `pf512`, `pf1024` (standard), `pf1201`, `pf4096`: systematic resampling, as many query as history particles.
+- `pf1024 ancestors`, `pf1024 redraws`: the two stratified schemes below, in the history filter and in the query filters.
+- `existing`: `tools/recall_explore/core.Bank` as it is, 1,024 particles.
+- Four repetitions of every particle arm (other stream numbers), `existing` included.
+
+**The standard arm and the existing implementation.** The existing code answers the query after batch t by replaying the segment from its
+prior with the generator (seed, stream number, t, 712). At n = 1 .. 6 the standard arm does exactly that, for flat and for the borrowing
+filter, so all its numbers (estimate, sd, interval, evidence, effective sample size, stored laws) are the existing ones bit for bit; the
+summary checks this in every record and stops otherwise. From n = 7 on the selection is frozen and the standard arm goes on from the filter of
+n = 6, one step per batch, where the existing code replays 7, 8, 9, .. batches with a new generator each time. The numbers then differ, the
+law of every single estimate does not: both are the same bootstrap filter over the same batches (checked with 150 runs each way over 24
+batches). Only the dependence between batches differs: errors of a continuing filter persist. A repetition's RMSE is the root of a mean, so
+with more spread between repetitions its average is, if anything, slightly smaller: this favours the standard arm, not the grid.
+
+**The schemes keep the model (derivation).** Let F be everything drawn before a step, W_j the normalised weights, A_i the ancestor and
+theta'_i the new position of particle i. Two properties are enough:
+
+    (A)  E[number of i with A_i = j | F] = M W_j;
+    (B)  for every single i:  theta'_i | F, A_1 .. A_M  ~  T(theta_{A_i}, .).
+
+They give E[(1/M) sum_i f(theta'_i) | F] = (1/M) sum_i E[(T f)(theta_{A_i}) | F] = sum_j W_j (T f)(theta_j) for any f. The evidence of a
+filter from the prior P is prod_s u_s with u_s = (1/M) sum_i L_s(theta_i) before weighting. With f = L_t,  u_{t-1} E[u_t | F] = (1/M) sum_j
+L_{t-1}(theta_j) (T L_t)(theta_j), and so on back to the first batch, where the systematic draw from P is unbiased for any f: E[prod_s u_s] =
+Z_t(P). Nowhere do the particles have to be independent of each other, so Z(R) and Z(U), and with them lam = Z(R) / (Z(R) + Z(U)), remain
+valid estimates (lam consistent, as before). The smoother uses the stored particles, their filter weights and the density of T only, which are
+the same objects in every scheme.
+
+- Stratified ancestors: u_i = (i + V_i) / M with independent V_i. The expected number of points in an interval of length W_j is M W_j: (A).
+  Moves as before: (B).
+- Stratified redraws: K = floor(M h + V), so E K = M h = 20.48 (20 or 21). The K redrawn particles are a random subset drawn independently of
+  the ancestors, so P(i redrawn) = E K / M = h for every i. In random order they get lo + (hi - lo) (k + V_k) / K, k = 0 .. K - 1: given that
+  i is chosen its k is uniform on 0 .. K - 1, so its position is uniform on the box. The others take the truncated Gaussian step: (B). Both
+  random choices matter: systematic resampling leaves the particles in the order of their old positions' indices, so taking the first K
+  particles, or handing out the strata in the particles' order, would tie the redraws to the old positions.
+- What stratification can do: the chance that no redrawn particle falls into a given minute of the box is (1 - h / 29)^M = 49 % at 1,024
+  independent draws, 44 % at 1,201, 70 % at 512, 6 % at 4,096, and 35 % for 1,024 with stratified redraws (strata of 1.4 min: 1 - 1/s + 1/(6
+  s^3), s = 29 / K). The number of redraws does not change.
+
+**Interval ends (`exact.py`).** Density f = p / w at the points (p the masses, w the trapezoid masses of U), linear between them. For the
+target u in the cell [x_i, x_i + D] with mass C_i below it and r = u - C_i, the quantile is x_i + d with d = 2 r / (f_i + sqrt(f_i^2 + 2
+(f_{i+1} - f_i) r / D)). v5.16's code, which interpolates the distribution function linearly, is unchanged; the two rules differ by up to
+0.003 min. Mean and sd are v5.16's own numbers. For the particles the ends stay `dim_borrow.wquantile`'s.
+
+**Data (`gen_v517.py`).** Fresh (SYNTHETIC RESPONSES of our emulator + N(0, 0.10^2)), seeds 2700-2723. four: 384 of the 1,192 distinct input
+combinations, four per batch; levels: a random permutation of 7, 14, 16, 24 min, then the same one again, 12 batches each; boundaries true,
+all two batches late (14, 26, .., 86), every other one missed (told: 24, 48, 72). drift: 50 batches of 20 other combinations, theta_t = 11.5 +
+8.5 sin(2 pi t / 20 + phi), one segment. Generators `default_rng([517, seed, k])`: k = 0, 1, 2 inputs, noise, order of four; 3, 4, 5 inputs,
+noise, phase of drift. Historical, no role: v5.8's R4 (also late and missed), R20, P4, P20 at seeds 2800-2805 with splits 600-605, and mode 0
+(one data set; the six seeds move the particles only).
+
+**Commands.**
+
+    bash tools/mac/job.sh start v517 -- bash figs/recall/logs/s17_v517_run.sh         # 78 runs on 6 workers (BRPC_V517_WORKERS), then the timing alone
+    .venv/Scripts/python -m tools.recall_grid.summarize_v517                          # --dir figs/recall/s17/v5.17 --out <dir>
+    BRPC_V517_SEEDS="9000 9001" BRPC_V517_OUT=<dir> bash figs/recall/logs/s17_v517_run.sh          # development, each seed once in every part
+    .venv/Scripts/python -m tools.recall_grid.summarize_v517 --dir <dir> --dev        # written, not printed
+    .venv/Scripts/python -m tools.recall_grid.run_v517 manifest --out <dir> --seeds 9000          # then one run, or the timing:
+    .venv/Scripts/python -m tools.recall_grid.run_v517 run four_s9000 --out <dir>     # drift_s9000, mode0_s9000, R4_ R20_ P4_ P20_s9000_k950
+    .venv/Scripts/python -m tools.recall_grid.run_v517 timing --out <dir>
+    .venv/Scripts/python -m tools.recall_grid.noise_v517 <dir>/four_s*.json <dir>/drift_s*.json [--sims 4000]     # noise of the readings, development seeds only
+    .venv/Scripts/python -m tools.recall_grid.test_v517 [t_... ...]                   # checks, about 6 min; BRPC_V517_SMOKE=<dir>: t_smoke too
+
+Output `figs/recall/s17/v5.17/`: `manifest.json`, one JSON per run, `timing.json`, `tables.md` (verdict first), `summary.json`; log
+`figs/recall/logs/s17_v517_run.log`. Guards as v5.16's: the study runs only when `calib`, `tools/recall_explore`, `tools/recall_const`,
+`tools/recall_grid`, the launcher and the specification equal HEAD (at the launch and at every run); finished JSONs are skipped; every run
+compares its code, data and design with the folder's manifest (the key covers all of `calib`); the specification's sha256 stands beside the
+key and the summary refuses another text. Development runs need seeds and an output folder, refuse the study seeds of v5.8 and v5.13-v5.17 and
+the studies' split ids, and never write into the study's folder; seeds 1090-1092 and splits 500-529 are refused always.
+
+**Definitions of the readings** (`summarize_v517.py`; flat and veto separately, tolerance 1e-9, point values decide). RMSE of a repetition on
+a stream = root of the mean squared error of the posterior mean over the scored batches. Every repetition is scored, then averaged, then the
+stream seeds.
+
+1. grid1201 - grid4801 over every batch of the four fresh settings pooled: RMS of the posterior means' differences; 99th percentile of the
+   absolute differences of the interval ends (lower and upper pooled); share of equal vetoes among the fired queries with n <= 6 (later
+   batches keep that decision). In the veto arm each grid keeps its own decisions.
+2. Fresh, true boundaries: grid minus standard in RMSE (all batches), MAE at n <= 3 of first visits (without the stream's first segment) and
+   of revisits, and coverage (all batches; every level lies in 5-25 min).
+3. Per family (four late, four missed, drift): R = mean RMSE of the grid / mean RMSE of the standard. T = mean of the three R; its interval:
+   2,000 resamples of the 24 seeds, the same ones for both arms and all families, percentiles. Each family: the grid's mean RMSE against the
+   lowest mean RMSE of the six particle arms.
+4. Time of the grid / time of the efficient 1,024 filter (below).
+
+**Choices the specification leaves open** (defaults taken; the first seven can move a reading).
+1. Reading 2, "every true-boundary setting": the historical results have no role by the specification, so the only setting asked is the fresh
+   one. R4, R20, P4 and P20 are printed beside it with the same measures.
+2. Reading 4 asks one number, the time over all four fresh settings together. In the drifting stream alone the grid is slower (1.08 times):
+   nothing is stored or borrowed there, and 1,201 points cost more than 1,024 particles. It evaluates the emulator at the very points of the
+   min-SSE search; a filter that shares those evaluations is faster there too (0.61). The reading uses the version without sharing.
+3. Scored batches of the late and missed families: from the first true change on, v5.16's rule (before it all conditions are the same). Drift:
+   all 50.
+4. "Mean RMSE ratio": ratio of the means over the seeds in each family, then the plain mean of the three, not the mean of ratios per seed.
+5. "Best particle arm": the lowest of six noisy means (the six arms of the specification; `existing` is a reference and does not count).
+6. Reading 1: the four fresh settings pooled over batches; the borrowing filters where the rule fires are printed too.
+7. "Repeated twice": one permutation, played twice, so every boundary is a real change; an independent second permutation could put the same
+   level twice in a row.
+8. The stratified ancestors act at every resampling step, not at the start and not at the draw from the borrowed prior: at n = 1 all arms with
+   1,024 particles have the same flat particles.
+9. The arms, and the three boundary conditions of a stream, share generators, so they are paired; repetitions do not.
+10. `existing` gets four repetitions with the standard arm's stream numbers.
+11. "Closes the gap" has no number in the specification. Printed: the share (1 - T_a) / (1 - T) of the grid's gain that arm a reaches; no
+    verdict hangs on it.
+12. Mode 0 is run for all six historical seeds, marked as one data set.
+
+**Timing (`timing.py`).** Not measured while workers compete: the launcher starts it as one process after the last worker has ended, and it
+refuses to start while a run of the study is going on or while one is missing. One thread (checked by the summary; load of the machine and
+processor seconds are recorded). A pass takes a fresh stream from its first to its last batch and starts from nothing: per batch the mean
+curve, min SSE, distances and selection, the likelihood evaluations of the implementation, both filters, the evidence, mean and interval; per
+closed segment the forward filter and the smoother. First four seeds, all four fresh settings, three passes each in alternating order, median
+per stream, sum. Reading 4 compares
+- `grid`: one evaluation of 1,201 points per batch, used by the filters, the replays and the smoother;
+- `pf1024`: the fastest valid form of the standard filter: flat in one pass, the borrowing filter replayed at n = 1 .. 6 from the generator of
+  the segment's first batch (common random numbers with flat), then both go on. A new evaluation of 1,024 particles at every step (87 steps
+  against 132 as scored for three segments of 12 batches, two of them closed). Beside them, without a role: the grid with shared evaluations,
+  the filter as scored, `existing`; latency per batch and per closing, peak memory, bytes kept per batch.
+
+**Could a reading fail through noise alone?** (`noise_v517.py`; run before the design was final on development seeds 9200-9247, all six
+particle arms on the first 24 of them, fresh parts.) The tool may not tell how the grid compares with the particles in accuracy: it centres
+every difference and rescales every ratio before it uses them, and a test makes sure its report does not change by a word when the grid's
+errors are made smaller. A simulated study = 24 of these seeds drawn with replacement with all their scores, and for every seed and particle
+arm four repetitions drawn anew from its own (the particles' noise so counts twice: the chances are on the safe side). 10,000 simulated
+studies:
+
+    reading  quantity                                  standard error in a study     limit    chance of failing through noise alone
+    1        RMS of the means' differences             value 0.000006 min            0.005    none
+             interval ends, 99th percentile            value 0.0005 (four) - 0.0015  0.01     none
+             equal vetoes                              0 of 3,561 differ             99.5 %   about 0.1 % that even one differs (*)
+    2        RMSE, first, rev, coverage                0.0007-0.0011                 0.01     < 0.1 % for all eight, also if the grid is truly 0.005 worse
+    3        mean ratio T                              1.1-1.4 % of it               0.95     true ratio 0.90: 0 %; 0.92: 1 %; 0.93: 6 %; 0.94: 23 %; 0.95: 52 %
+             upper end of its interval                                               1        at most 2 % (true ratio 0.95)
+             best of six particle arms                 0.5-6 % of the ratios         1.02     0.1-0.3 % if the grid is exactly the limit of many particles (**)
+    4        time ratio                                0.675-0.680 over the repeats  1        none
+
+(*) The two grids' log evidence ratios differ by 1e-4 at most, 1e-5 as a rule; 4 % of the evidence lies within half a nat of the cut. One
+differing veto would matter: a single batch 0.45 min apart already breaks the 0.005 over 8,112 batches. (**) The weak spot of the
+specification. The reference is a minimum over six noisy means, and the noisy ones have standard errors of 2 % (1,024) to 6 % (512), so a
+lucky one can undercut the rest. What protects the reading is that noisy filters are also less accurate: with every arm at its own level on
+the development seeds (particles against particles; the levels are not printed) and the grid at that of 4,096 particles the reading fails in
+0.1 % (flat) and 0.3 % (veto) of the studies; if the grid were truly 1 % worse than 4,096 particles, in 12 and 15 %, although the limit is 2
+%. If all six arms and the grid were equally accurate, a case the development seeds do not support, it would fail in 92 %. No limit was
+changed. For scale: v5.16's published ratios on the historical counterparts of the three families average 0.90 (flat) and 0.89 (veto).
+
+**Checks** (`test_v517`, 250 with a smoke). Schemes: offspring counts (A), for every single one of 64 particles the redraw probability and the
+uniform position of its redraws, K and the strata, random order, the whole law of a step from points at and near both edges, resampling and
+moving together on a function only redraws reach; the scheme acts at every step of both filters. Evidence: the mean of 6,000 estimates from 64
+particles over four batches with an unmarked change = the exact value, flat and borrowing, for every scheme (within 1-2 %); lam against the
+grid's ratio on a development stream. Every scheme converges to the grid's posterior means also right after an unmarked change (a development
+redraw of R4: one run's distance there falls from 4.2 / 3.6 / 1.6 min with 256 particles to 0.15 / 0.12 / 0.01 with 8,192; systematic,
+ancestors, redraws). History filter and smoother = `ThetaPF.close_segment` bit for bit. Standard arm = `core.Bank` bit for bit at n <= 6
+(fresh and R20 streams), the same law afterwards, and so has the version for the timing. Interval ends: a triangular density, 40 rough
+densities with empty cells against a cell-by-cell integral, one-point laws at the edges, and consultation 33's case (9.99944 against 10.00209
+by v5.16's rule, 9.99744 with 24,001 points). Grid arm = v5.16's moving grid on development redraws and on its saved study run R4_s1080_k400
+with true, late and missed boundaries (selections equal, means within 1e-14 min, evidence 1e-14); the first repetition of the standard arm =
+that run's saved particle filter at n <= 6. Streams: inputs, noise, order and phase recomputed from their generators. Boundaries and labels by
+hand; the late and the missed code path told the true boundaries gives the true condition in every number of every arm; before the first true
+change all conditions agree; a missed change starts no query; memory of merged segments. Only x and y of a batch are ever read; other truths
+change no number. The readings: each of the 24 conditions at its limit, inside and beyond the tolerance and at nan; the summary = loops over
+the raw records on made-up runs and on a smoke; historical rows and `existing` cannot move a reading; tampered records, manifests, seeds,
+splits, another specification, uncommitted code, the launcher with a stand-in python (the timing runs last and alone). The noise tool gives
+known chances back and its report does not change by a word when the grid's errors are made smaller. Each of 138 faults injected on purpose
+made a check fail.
+
+**Smoke and time.** The launcher on seeds 9000 and 9001 with two workers (14 runs and the timing): every record passed the summary's checks,
+its measures and readings = loops over the raw records; its accuracy tables were not opened. Seconds per run: R4 840, P4 282, four 248, R20
+159, P20 139, mode0 108, drift 83; the 78 runs of the study: 4.75 hours of processor time. v5.16's runs took 1.3 times as long on six workers
+as on two, so about 60-70 min on six workers, then 4-5 min for the timing alone. 0.8-1.3 GB of memory per worker (the six R4 runs come first),
+about 80 MB of output. Timing on the smoke's two seeds (seconds, not accuracy): grid 0.68 of pf1024 over the four settings (0.53 true, 0.53
+late, 0.58 missed, 1.08 drift), 0.43 with shared evaluations (0.61 in drift); the filter as scored 1.15. Closing a segment: 8 ms against 75
+ms; one batch: 6.7 against 7.1 ms (median). Transition matrix of the grid: 12 ms, once, 11.5 MB. `existing` needs 2.8 times pf1024's time on
+the four-row streams and 11 times on 50 uninterrupted batches.
