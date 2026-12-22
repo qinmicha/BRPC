@@ -1862,3 +1862,40 @@ All runner references below are to `tools/plantsim_generate/run_plantsim.py`.
 **Verified:** All 3,600 inputs, balance, isolation, panel-local `t`, historical references and hashes agree. The sandbox blocked temporary files, and approval for the test rerun failed. Real COM remains untested. No files changed.
 
 **Action.** Randomness convention kept; all five runner findings fixed before the kit is sent.
+
+
+## 28. code review of v5.13 / v5.14 (2026-12-21)
+
+### Question
+
+````
+Code review, read-only (no file changes; you may run `OMP_NUM_THREADS=1 MPLCONFIGDIR=/private/tmp/claude-501/s/202570774666/scratchpad/mpl .venv/Scripts/python -m tools.recall_explore.test_recall_explore`;
+never seeds 2300-2302, 2400-2499, 1090-1092).
+
+HEAD on recall-v5.2 implements docs/notes/v513_spec.md and docs/notes/v514_spec.md (your consultation 25): tools/recall_explore/ and figs/recall/logs/s13_v513_run.sh,
+s14_v514_run.sh. An independent review rebuilt 1,050 v5.13 evaluations and v5.14 conditions from the frozen primitives (bit-identical), and found: v5.13 reading 1 does not
+discriminate inside 5-25 min (eps 0.45 admits only 20<->25; conditional harm ~1 %), harm is at 30<-25 and in the near-repeats, where the veto lets borrowing through
+(nominal 15 min, truth ~13.75: +0.15..+0.29 min at b 4); reading 2 there is carried by the 5-min level; v5.14's coverage reading rarely binds. The v5.13 summary now leads
+with rates and harm rather than a verdict.
+Choices to confirm are listed in the workdoc section (last part of rolled_cusum_modeling_workdoc.md). Anything wrong or misleading before launch? Ranked list with file:line,
+or say ready to run (each separately). At most 350 words.
+````
+
+### Answer
+
+**v5.13 — Ready to generate.** Confirm choices 1–4. Equal ordered-pair weighting matches the derivation’s §6. Retain the equal-query sensitivity. Leading with rates and conditional harm is the right change.
+
+1. **Conditional-harm intervals target a different mean.** `tools/recall_explore/summarize_v513.py:264–265,400`. The point estimate weights each admission equally, whereas the interval weights each admitting redraw equally. These differ whenever admission counts vary. Bootstrap whole redraws and recompute the pooled conditional mean, excluding resamples with zero admissions.
+2. **Headline counts mix populations.** `summarize_v513.py:366–376`. The displayed harm concerns ε=.45, K1, selected pairs. `left()` counts every rule, configuration and potentially every pair. Restrict it to the displayed population or explicitly label the broader count.
+3. Say **almost exclusively** 20↔25. Development records show 840/867 admissions (`rolled_cusum_modeling_workdoc.md:8669`).
+
+**v5.14 — Ready to generate.** Confirm choices 5–7, including pooled early coverage and six-batch descriptive trajectories.
+
+1. **The information-bound claim overreaches.** `tools/recall_explore/summarize_v514.py:54–55`, `docs/notes/astra_consults.md:1719`. The 1.65 nats calculation concerns 22 versus 23 minutes specifically. It precludes simultaneous 90%/5% discrimination under shared history. It establishes no necessary failure of the MAE, gain or coverage readings.
+2. **Revisit counts have different denominators.** `summarize_v514.py:143–145,275–277`. Right borrowing lost requires a right-level window, whereas the adjacent harmful/beneficial/tie breakdown includes every blocked revisit. Align or distinguish those populations.
+
+**Shared launch caveat.** `run.py:83–86`, `s13_v513_run.sh:80,115`, `s14_v514_run.sh:78,111`. Workers compute their manifest key without checking the launch manifest. Mid-run code or data changes can leave incompatible JSONs that resume silently skips. Summaries catch this later. Keep both fixed throughout.
+
+Eight read-only BRPC test groups and both launcher syntax checks passed. Full-suite temporary-directory approval failed. No files changed or excluded seeds run.
+
+**Action.** v5.13 run from 3b30412; summary and text points fixed before v5.14 starts.

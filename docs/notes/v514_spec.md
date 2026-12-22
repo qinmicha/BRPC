@@ -23,3 +23,6 @@ Mitigation is claimed separately, only where the first-visit ratio improves on t
 Report paired seed intervals, firing, wrong borrowing admitted / avoided, right borrowing lost, error by n, and a map over gap x b of where all three readings hold.
 Expected in advance (consultation 25): at a 1-min gap and b = 4, twelve rows carry about 1.65 nats against the 2.376 needed for 90 % acceptance at 5 % false acceptance, so some
 failures there are unavoidable for any rule.
+
+## Clarification (before any v5.14 run; consultation 28)
+The 1.65-nats figure concerns 22 against 23 min only and precludes 90 % / 5 % discrimination under shared history there; it does not show that the readings above must fail.
