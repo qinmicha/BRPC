@@ -8635,17 +8635,22 @@ generator after its launch therefore needs a new folder; the summaries are not i
 
 **Summaries.** Both check every record first (design, identities, errors against estimates, distances against firing).
 v5.13, in this order: missed exact matches by level and admitted adjacent levels by ordered pair, per configuration, n and rule,
-before / after the veto (with the 10 % / 5 % targets and 95 % t intervals over the redraws); the harm where a wrong level is admitted,
-per pair: MAE ratio and minutes against flat over only those comparisons, and what of them the veto still borrows; the same with 30
-min (diagnostic); near-repeats (descriptive): borrow rate of the rule and of the veto and error against flat, by b; feasible eps; one
-window against seven; then, as a secondary table, readings 1 and 2 of the specification. No verdict is drawn on those two: reading 1
-averages over the comparisons without an admission, which have flat's error, and at eps 0.45 nearly every admission inside 5-25 min is
-of the pair 20-25 min, so it hardly tells the rules apart; reading 2 measures eps 0.45 without the veto against itself, and its gain
-comes almost wholly from the 5-min level. The table prints both counts.
-v5.14: the three readings per midpoint, gap and b with 95 % intervals over the seeds, the gap x b map, mitigation apart, firing, wrong
-borrowing admitted / avoided, right borrowing lost, coverage, error by n, controls, the discrepancy arm. Reading 3 (coverage loss
-<= 0.02) rarely binds, because the 95 % intervals cover almost always whatever the rule: "all three hold" is in practice readings 1
-and 2; the summary says so with the number of settings where 3 fails and where it alone decides, and the coverages.
+before / after the veto (with the 10 % / 5 % targets and 95 % t intervals over the redraws); the harm where a wrong level is
+admitted, per pair: MAE ratio and minutes against flat pooled over only those comparisons (interval: whole redraws resampled, the
+same pooled mean recomputed, resamples without an admission left out), and what of them the veto still borrows; the same with 30
+min (diagnostic); near-repeats (descriptive): borrow rate of the rule and of the veto and error against flat, by b; feasible eps;
+one window against seven; then, as a secondary table, readings 1 and 2 of the specification. No verdict is drawn on those two:
+reading 1 averages over the comparisons without an admission, which have flat's error, and at eps 0.45 the admissions inside 5-25
+min are almost exclusively of the pair 20-25 min, so it hardly tells the rules apart; reading 2 measures eps 0.45 without the veto
+against itself, and its gain comes almost wholly from the 5-min level. The table prints both counts.
+v5.14: the three readings per midpoint, gap and b with 95 % intervals over the seeds, the gap x b map, mitigation apart, firing,
+wrong borrowing admitted / avoided, right borrowing lost (by error, of the matches with a right-level window only; other blocked
+revisits apart), coverage, error by n, controls, the discrepancy arm. Reading 3 (coverage loss <= 0.02) rarely binds, because the
+95 % intervals cover almost always whatever the rule: "all three hold" is in practice readings 1 and 2; the summary says so with
+the number of settings where 3 fails and where it alone decides, and the coverages. The 1.65 against 2.376 nats of the
+specification concern 22 against 23 min (midpoint 22.5, gap 1) at b = 4 only: no rule can accept the right level 90 % and the
+wrong one at most 5 % of the time there, even with a known shared history; that does not by itself mean that the MAE, gain or
+coverage readings must fail.
 
 **Readings of the text (choices to confirm).** (1) Adjacent levels: the eight ordered pairs of 5-25 min equally weighted (the ratio
 with the five query levels equally weighted is printed beside it). (2) The twelve-batch history = the natural six, then the six from
@@ -8654,7 +8659,7 @@ the unused rows, so its first entrance has the natural history's distances. (3) 
 control is descriptive. (6) v5.14's coverage pools first visits and revisits, n <= 3. (7) n = 1..6 are run although the readings use
 n <= 3 (A' has six batches; error by n is asked for).
 
-**Checks** (`test_recall_explore`, 188 with the smokes, 30 s): rebuilt v5.8 R4 and R20 runs (seed 1080, split 400) = the saved
+**Checks** (`test_recall_explore`, 190 with the smokes, 31 s): rebuilt v5.8 R4 and R20 runs (seed 1080, split 400) = the saved
 records of `figs/recall/s08/v5.8` bit for bit in distances, windows, estimates (flat, original, W 0.02), errors, evidence and
 posteriors, and the veto = `summarize_v58.read_plant`'s; `screen_stream` on v5.14's main stream and on a v5.13 comparison at each eps
 of the rules = the generators' numbers bit for bit; rows, nesting, near-repeat substitution; history isolation (another history or
@@ -8666,7 +8671,7 @@ both launchers; launchers with a stand-in python.
 
 **Smokes (development seeds 998, 999; not results).** v5.13, 2 x 10 redraws. They are redraws of the study's own rows, so they preview
 it. Missed with one window: 18-28 % at eps 0.20, 0-3 % at 0.45, 1-9 % with the schedule, most of it at 10 min. Admitted: 0 % at 0.20,
-0-1 % with the schedule, 25-35 % at 0.45, of which 840 of 867 are the pair 20-25 min; none after the veto. Where that pair is admitted
+0-1 % with the schedule, 25-35 % at 0.45, almost exclusively the pair 20-25 min (840 of 867); none after the veto. Where that pair is admitted
 the harm is small: at b = 4, one window, ratio 1.011 (+0.008 min) for a 25-min query against 20 min and 0.990 the other way; at b = 10
 and 20 within 0.4 % of flat. With 30 min (diagnostic), b = 4: 30 against 25 min 1.110 (+0.147 min), 25 against 30 min 0.921; the
 veto removes both. **Near-repeats are where harm appears and the veto lets it through** (descriptive, n = 1, theta* about 1.3 min

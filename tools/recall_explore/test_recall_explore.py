@@ -403,6 +403,8 @@ def t_readings():
         t = Z3.readings(fake3(missed=m, admitted=a))["targets"]["b20 K1"]["0.45"]["2"]
         ok(f"v5.13 targets, missed {m}, admitted {a}: {want}", (t["missed"], t["admitted"]) == want)
     V = Z3.readings(fake3(ratio=1.03))
+    ok("the 20-25 pair in words: almost exclusively from 90 % of the admissions on", "almost exclusively" in Z3.close_text(dict(close=840, admitted=867))
+       and "partly" in Z3.close_text(dict(close=80, admitted=100)))
     ok("v5.13: no verdict on the readings and no adoption, no list of cells that meet both; the caveat counts the admissions at eps 0.45, those "
        "of the pair 20-25 min and the 5-min share of its gain", V["verdict"] == "exploratory: nothing is adopted and no verdict is drawn"
        and set(V) == {"verdict", "targets", "operational", "caveat"} and len(V["operational"]) == 7
@@ -603,10 +605,19 @@ def loops3(recs: dict, Y: dict) -> list:
                 want = [(o["used"], len(w)), *((a, sum(y[0] for y in z)) for a, z in zip(o["by_n"], v))]
                 if w:
                     d = [y[3] - y[2] for y in w]
-                    per = [np.mean([z[u][3] - z[u][2] for z in v if z[u][0]]) for u in range(len(recs)) if any(z[u][0] for z in v)]
+                    per = [[z[u][3] - z[u][2] for z in v if z[u][0]] for u in range(len(recs))]      # per redraw
+                    has = sum(bool(z) for z in per)
                     want += [(o["ratio"], sum(y[3] for y in w) / sum(y[2] for y in w)), (o["diff"], np.mean(d)), (o["worst"], max(d)),
                              (o["harmful"], sum(a > 1e-9 for a in d)), (o["beneficial"], sum(a < -1e-9 for a in d)),
-                             (o["redraws"]["mean"], np.mean(per)), (o["redraws"]["n"], len(per))]
+                             (o["redraws"], has)]
+                    if has > 1 and k == "b4 K7of12":                  # whole redraws resampled, the pooled mean of each resample
+                        m = []
+                        for c_ in M.boot_weights(len(recs), G3.TAG).astype(int):
+                            y = [a for z, r_ in zip(per, c_) for a in z * r_]
+                            m += [sum(y) / len(y)] if y else []
+                        want += list(zip(o["ci"], np.quantile(m, (0.025, 0.975)))) + [(o["ci"][0] - 1e-9 <= o["diff"] <= o["ci"][1] + 1e-9, True)]
+                    elif has == 1:
+                        want += [(math.isnan(o["ci"][0]) and math.isnan(o["ci"][1]), True)]
                 bad += [f"{k} {cell} where {x[1:]} {j}" for j, (a, b_) in enumerate(want) if abs(a - float(b_)) > 1e-9]
         for n in (1, 2, 3):
             F, s, a = Y[k]["feasible"][str(n)], sorted(v for x in ex for v in dm[(*x, n)]), sorted(v for x in ad for v in dm[(*x, n)])
@@ -641,7 +652,11 @@ def loops4(recs: dict, Y: dict) -> list:
         want += [(c["H"], sum(x["H"] for x in e)), (c["borrow"], sum(x["use"] for x in e)), (c["blocked"], sum(x["H"] and not x["use"] for x in e)),
                  (c["avoided"], sum(x["H"] and not x["use"] and x["original"] - x["flat"] > 1e-9 for x in e)),
                  (c["lost"], sum(x["H"] and not x["use"] and x["original"] - x["flat"] < -1e-9 for x in e)),
-                 (c["right"], sum(x["H"] and x["right"] for x in e)), (c["right_lost"], sum(x["H"] and x["right"] and not x["use"] for x in e))]
+                 (c["right"], sum(x["H"] and x["right"] for x in e)), (c["right_lost"], sum(x["H"] and x["right"] and not x["use"] for x in e)),
+                 (c["other_blocked"], sum(x["H"] and not x["right"] and not x["use"] for x in e))]
+        w = [x["original"] - x["flat"] for x in e if x["H"] and x["right"] and not x["use"]]
+        want += [(c["right_lost_by_error"]["harmful"], sum(d > 1e-9 for d in w)), (c["right_lost_by_error"]["beneficial"], sum(d < -1e-9 for d in w)),
+                 (sum(c["right_lost_by_error"].values()), c["right_lost"])]
         if part == "first":
             want += [(z["first"]["ratio"][c], mae(c) / mae("flat")) for c in ("veto", "original", "reference")]
             want += [(z["first"]["improvement"], (mae("original") - mae("veto")) / mae("flat"))]
@@ -713,9 +728,21 @@ def t_summary513():
         cv = J["readings"]["caveat"]
         ok("... in the asked order: misses and admissions by level and pair, harm where admitted, 30 min, near-repeats, the readings later with their "
            "caveat; the lines above come first", at == sorted(at) and J["readings"]["headlines"] == [x[2:] for x in md.splitlines() if x.startswith("- **")]
-           and f"{cv['admitted']} of {cv['comparisons']} early comparisons are admitted, {cv['close']} of them the pair 20-25 min" in md
+           and f"{cv['admitted']} of {cv['comparisons']} early comparisons are admitted, and at eps 0.45" in md and Z3.close_text(cv) in md
            and cv["admitted"] == sum(r["rules"]["0.45"]["fired"][i] for r in recs.values() for i in range(len(r["queries"]["n"]))
                                      if r["queries"]["kind"][i] == "adjacent" and 30 not in (r["queries"]["hist"][i], r["queries"]["query"][i])))
+        def adm(ks, rs, pairs, veto):
+            return sum(r["rules"][c]["fired"][i] and (not veto or r["rules"][c]["lam"][i] > 1 / 3) for r in recs.values() for c in rs
+                       for i in range(len(r["queries"]["n"])) if r["queries"]["kind"][i] == "adjacent" and r["queries"]["config"][i] in ks
+                       and (r["queries"]["query"][i], r["queries"]["hist"][i]) in pairs)
+        near_, edge = ((25, 20), (20, 25)), ((25, 30), (30, 25))
+        inner = [(a, b) for a in (5, 10, 15, 20, 25) for b in (a - 5, a + 5) if 5 <= b <= 25]
+        every = ("K1", "K1of12", "K7of12")
+        t = lambda ps, all_: (f"borrows in {adm(('K1',), ('0.45',), ps, True)} of the {adm(('K1',), ('0.45',), ps, False)} admissions these ratios are",
+                              f": {adm(every, G3.RULE_EPS, all_, True)} of the {adm(every, G3.RULE_EPS, all_, False)}).")
+        ok("... what the veto still borrows is counted over the admissions the ratios are taken over; the count over all rules, configurations and "
+           "pairs is labelled as that", all(x in J["readings"]["headlines"][2] for x in t(near_, inner))
+           and all(x in J["readings"]["headlines"][3] for x in t(edge, edge)))
         z = X[998, 0]["queries"]
         n15 = [(r, i) for r in recs.values() for i in range(len(r["queries"]["n"])) if r["queries"]["kind"][i] == "near" and r["queries"]["query"][i] == 15
                and r["queries"]["b"][i] == 20]
@@ -776,7 +803,7 @@ def t_summary514():
         ok("... the map: per midpoint, gap and b, all three readings; the count of the verdict; the discrepancy arm marked diagnostic; tables whole",
            J["readings"]["none"]["n_hold"] == n and f"hold in {n} of 36 settings" in md and "DIAGNOSTIC, no role" in md
            and Z4.reading3_text(J["readings"]["none"]["reading3"]) in md and whole(md) and md in out
-           and "SYNTHETIC RESPONSES" in md and Z4.NOTE_1 in md and len(J["measures"]["none"]) == 36
+           and "SYNTHETIC RESPONSES" in md and Z4.NOTE_1 in md and "does not mean that the MAE, gain or coverage readings must fail" in md and len(J["measures"]["none"]) == 36
            and all(J["readings"]["none"]["holds"][f"{m:g}"][f"{g:g}"][str(b)] == Y["none"][Z4.skey(m, g, b)]["all"] for m, g, b in Z4.SETTINGS))
         mit = [k for k, z in Y["none"].items() if z["first"]["improvement"] >= 0.01 - 1e-9]
         ok("... mitigation separately, where the first ratio is at least 0.01 below the original's", J["readings"]["none"]["mitigation"] == mit)

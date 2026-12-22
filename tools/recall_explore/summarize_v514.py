@@ -24,7 +24,9 @@ Unit of uncertainty = the seed (paired: inputs, noise and filter randomness shar
 per-seed differences, 95 % percentile intervals (2000 resamples of the seeds) of ratios.  The readings use the point values.
   wrong borrowing   first visits where the original rule fires (every window is of the other level): admitted = the veto borrows,
                     avoided = the veto blocks; by error: blocked harmful / beneficial / tie (tie = |difference| < 1e-9).
-  right borrowing   revisits where the original rule fires with a window of the right level within eps: lost = the veto blocks.
+  right borrowing   revisits where the original rule fires with a window of the right level within eps: lost = the veto blocks, by error
+                    harmful / beneficial / tie of these lost ones only.  Other revisits blocked (the rule fired on the wrong level's
+                    windows alone) are counted apart.
   weight on wrong   (revisits) mean of 1 - the selection's weight on the right level.
 Arm "discrepancy" (+ 0.025 h(theta*)): the same numbers, diagnostic, no role."""
 from __future__ import annotations
@@ -51,8 +53,10 @@ CELLS = ("flat", "original", "veto", "reference")
 SETTINGS = tuple((m, g, b) for m in G.MIDS for g in G.GAPS for b in G.SIZES)
 PARTS = {"first": ("main", "first"), "rev": ("main", "rev"), "control": ("control", "rev")}
 EARLY = 3
-NOTE_1 = ("Expected in advance (consultation 25): at a 1-min gap and b = 4, twelve rows carry about 1.65 nats against the 2.376 needed for "
-          "90 % acceptance at 5 % false acceptance, so some failures there are unavoidable for any rule.")
+NOTE_1 = ("Expected in advance (consultation 25), for 22 against 23 min (midpoint 22.5, gap 1) at b = 4 only: twelve rows carry about 1.65 nats, "
+          "below the 2.376 needed to accept the right level 90 % of the time and the wrong one at most 5 %, even with a known shared history. "
+          "No rule can reach both rates at once there. The bound says nothing about the other settings, and by itself it does not mean that "
+          "the MAE, gain or coverage readings must fail there.")
 skey = lambda m, g, b: f"{m:g} min, gap {g:g}, b {b}"
 
 
@@ -142,7 +146,9 @@ def counts(R, i: np.ndarray) -> dict:
     q = SimpleNamespace(n=R.n[i], H=R.H[i], borrow=R.borrow[i], lam={S8.LAM: R.lam[i]}, err={k: v[i] for k, v in R.z.err.items()})
     out = S8.counts([q], lambda x: np.ones(len(x.n), bool))
     r = R.H[i] & (R.same[i] > 0)
-    return dict(out, right=int(r.sum()), right_lost=int((r & ~R.borrow[i]).sum()))
+    z = S8.counts([q], lambda x: r)              # the right-level matches only: blocked = lost + avoided + tie by error
+    return dict(out, right=int(r.sum()), right_lost=z["blocked"], right_lost_by_error=dict(harmful=z["avoided"], beneficial=z["lost"], tie=z["tie"]),
+                other_blocked=out["blocked"] - z["blocked"])
 
 
 def measure(R, arm: str, s: tuple, W: np.ndarray) -> dict:
@@ -269,12 +275,15 @@ def tables(X: dict, V: dict, dev: str, seeds) -> str:
                       ti(z["control"]["main_minus_control"]["veto"])] for k, z in Y.items()])
         md += ["## Borrowing, early queries", "",
                "Wrong borrowing at first visits: original fires = admitted by the veto + avoided; blocked = harmful / beneficial / tie by "
-               "error. Right borrowing at revisits: original fires with a right-level window; lost = blocked. Weight on the wrong level: "
-               "mean over the revisits' selections."]
+               "error. Right borrowing at revisits: original fires with a right-level window; lost = blocked by the veto, "
+               "with harmful / beneficial / tie of these lost ones only; other revisits blocked = original fired on the wrong level's windows "
+               "alone. Weight on the wrong level: mean over the revisits' selections."]
         md += table(["setting", "first: queries", "original fires", "admitted", "avoided", "blocked harmful / beneficial / tie",
-                     "rev: right borrowing", "lost", "blocked harmful / beneficial / tie", "wrong weight at revisits", "control: lost"],
+                     "rev: right borrowing", "right lost", "right lost: harmful / beneficial / tie", "other revisits blocked", "wrong weight at revisits",
+                     "control: right lost"],
                     [[k, str(a["eligible"]), str(a["H"]), str(a["borrow"]), str(a["blocked"]), f"{a['avoided']} / {a['lost']} / {a['tie']}",
-                      str(r["right"]), str(r["right_lost"]), f"{r['avoided']} / {r['lost']} / {r['tie']}", f4(z["wrong_weight"]["rev"]),
+                      str(r["right"]), str(r["right_lost"]), " / ".join(str(v) for v in r["right_lost_by_error"].values()), str(r["other_blocked"]),
+                      f4(z["wrong_weight"]["rev"]),
                       f"{c['right_lost']} of {c['right']}"]
                      for k, z in Y.items() for a, r, c in ((z["counts"]["first"], z["counts"]["rev"], z["counts"]["control"]),)])
         md += ["## Coverage of the 95 % interval, early: first / rev / both; width (minutes) first / rev"]

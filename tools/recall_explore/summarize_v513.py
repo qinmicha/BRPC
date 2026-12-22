@@ -22,7 +22,9 @@ Unit of uncertainty = the redraw (paired: every rule, configuration and history 
 intervals over the redraws' values, 95 % percentile intervals of ratios from 2000 resamples of the redraws.  Redraws are of the same
 1,199 rows: the intervals say how much the redraw matters, not how other rows would behave.
   where admitted  the harm conditional on admission: per ordered pair, only the early adjacent comparisons where the rule fires: MAE ratio
-                  to flat and mean error - flat in minutes, with a 95 % t interval over the redraws that have such a comparison; what of
+                  to flat and mean error - flat in minutes, both pooled over those comparisons, with the 95 % percentile interval of that
+                  same pooled mean: whole redraws resampled (2000), the pooled mean recomputed, resamples without an admission left
+                  out (no interval where fewer than two redraws have one); what of
                   them the veto still borrows.  Averages over every comparison hide this: one that is not admitted has flat's error.
   feasible eps    (before the veto) lo = the smallest eps that misses at most 10 % of the exact comparisons, hi = the largest smallest
                   distance bound below which at most 5 % of the adjacent ones are admitted (every eps < hi); feasible: lo < hi.
@@ -251,7 +253,7 @@ def harm(R, K: Cube, rule: str, kind: str, pairs) -> dict:
     return out
 
 
-def where_admitted(R, K: Cube, rule: str, pair: tuple) -> dict:
+def where_admitted(R, K: Cube, rule: str, pair: tuple, W: np.ndarray) -> dict:
     """The early comparisons of an ordered pair at which the rule fires (module text, where admitted), and those the veto borrows."""
     i, z = K.rows("adjacent", (pair,), NS)[0], R.veto[rule]          # [n, redraws]
     e, f, d = R.err[rule], R.err["flat"], M.untie(R.err[rule] - R.err["flat"])
@@ -261,8 +263,14 @@ def where_admitted(R, K: Cube, rule: str, pair: tuple) -> dict:
         j = i[u]
         o = out[name] = dict(used=int(u.sum()), by_n=[int(v.sum()) for v in u])
         if j.size:
-            o.update(flat=float(f[j].mean()), mae=float(e[j].mean()), ratio=M.ratio(e[j], f[j]), diff=float(d[j].mean()),
-                     redraws=M.tint([d[i[u[:, r], r]].mean() for r in range(K.U) if u[:, r].any()]), worst=float(d[j].max()),
+            tot = {k: np.where(u, v[i], 0.0).sum(0) for k, v in (("e", e), ("f", f), ("d", d), ("n", np.ones(len(e))))}      # per redraw
+            has = int((tot["n"] > 0).sum())
+
+            def ci(a, b, tot=tot):               # sum a / sum b of the resampled redraws; 0 / 0 (no admission) is nan, left out by boot
+                with np.errstate(invalid="ignore", divide="ignore"):
+                    return M.boot(lambda w: (w @ tot[a]) / (w @ tot[b]), W)
+            o.update(flat=float(f[j].mean()), mae=float(e[j].mean()), ratio=M.ratio(e[j], f[j]), diff=float(d[j].mean()), redraws=has,
+                     ci=ci("d", "n") if has > 1 else [M.NAN] * 2, ratio_ci=ci("e", "f") if has > 1 else [M.NAN] * 2, worst=float(d[j].max()),
                      harmful=int((d[j] > 0).sum()), beneficial=int((d[j] < 0).sum()), tie=int((d[j] == 0).sum()))
     return out
 
@@ -295,7 +303,7 @@ def measures(R) -> dict:
             feasible={str(n): feasible(R, K, n, W) for n in NS}, mae={cell: mae(R, K, cell, W) for cell in CELLS},
             edge={cell: mae(R, K, cell, W, ((EDGE, EDGE),), EDGE_PAIRS) for cell in CELLS},
             harm={r: {k: harm(R, K, r, k, p) for k, p in (("adjacent", PAIRS), ("exact", EXACT))} for r in G.RULE_EPS},
-            where={r: {pname(p): where_admitted(R, K, r, p) for p in PAIRS + EDGE_PAIRS} for r in G.RULE_EPS},
+            where={r: {pname(p): where_admitted(R, K, r, p, W) for p in PAIRS + EDGE_PAIRS} for r in G.RULE_EPS},
             near={str(v): near(R, K, C.LEVELS.index(v)) for v in G.NEAR})
         o["level_mae"] = {cell: {str(lev(l)): mae(R, K, cell, W, ((l, l),), tuple(p for p in PAIRS if p[0] == l)) for l in IN}
                           for cell in CELLS}
@@ -347,6 +355,13 @@ def rng(v, pct: bool = False, sign: bool = False) -> str:
     return (a if a == b else f"{a}-{b}" if pct else f"{a} to {b}") + " %" * pct
 
 
+def close_text(cv: dict) -> str:
+    """Of which pair the early admissions at eps 0.45 are (every configuration), in words fixed by the count."""
+    s = cv["close"] / cv["admitted"] if cv["admitted"] else M.NAN
+    return ("at eps 0.45 the early admissions are " + ("almost exclusively" if s >= 0.9 else "partly") + f" of the pair 20-25 min ({cv['close']} of "
+            f"{cv['admitted']}, all configurations)")
+
+
 def headlines(X: dict) -> list:
     """The lines tables.md starts with, every number from the measures."""
     one, seven = [k for k, (b, c) in zip(KEYS, CONF) if G.K_OF[c] == 1], [k for k, (b, c) in zip(KEYS, CONF) if G.K_OF[c] == 7]
@@ -360,8 +375,7 @@ def headlines(X: dict) -> list:
                     f"{rng(al(seven, r, 'missed'), True)} with seven")
         adm.append(f"{r}: {rng(al(KEYS, r, 'admitted'), True)}, after the veto {rng(al(KEYS, r + ' + veto', 'admitted'), True)}")
     out.append("**Missed exact matches** (over b and n, before the veto): " + "; ".join(miss) + ".")
-    out.append("**Admitted adjacent levels**: " + "; ".join(adm) + f". At eps 0.45, {cv['close']} of the {cv['admitted']} early admissions are "
-               "of the pair 20-25 min.")
+    out.append("**Admitted adjacent levels** (over b, n and configurations): " + "; ".join(adm) + ". " + close_text(cv).capitalize() + ".")
 
     def cond_txt(ps, conf="K1"):
         t = []
@@ -369,11 +383,17 @@ def headlines(X: dict) -> list:
             z = [(pname(p), X[f"b{b} {conf}"]["where"][REF_CELL][pname(p)]["no veto"]) for p in ps]
             t.append(f"b {b}: " + ", ".join(f"{p} {o['ratio']:.3f} ({o['diff']:+.4f} min)" if o["used"] else f"{p} not admitted" for p, o in z))
         return "; ".join(t)
-    left = lambda ps: sum(X[k]["where"][r][pname(p)]["veto"]["used"] for k in KEYS for r in G.RULE_EPS for p in ps)
-    out.append(f"**Harm where a wrong level is admitted** (eps 0.45, one window; ratio to flat): {cond_txt(CLOSE)}. The veto still borrows in "
-               f"{left(PAIRS)} of all such comparisons.")
-    out.append(f"**With 30 min** (diagnostic, the edge of the prior box; eps 0.45, one window): {cond_txt(EDGE_PAIRS)}. The veto still borrows in "
-               f"{left(EDGE_PAIRS)}.")
+
+    def left(ps):
+        """What the veto still borrows of the admissions shown (eps 0.45, K1, the pairs ps), then of every rule's in every configuration."""
+        def n(ks, rs, qs):
+            z = [X[k]["where"][r][pname(p)] for k in ks for r in rs for p in qs]
+            return f"{sum(o['veto']['used'] for o in z)} of the {sum(o['no veto']['used'] for o in z)}"
+        every = PAIRS if ps is CLOSE else ps
+        return (f"The veto still borrows in {n([f'b{b} K1' for b in G.SIZES], [REF_CELL], ps)} admissions these ratios are taken over (over all rules, "
+                f"configurations and {'pairs of 5-25 min' if ps is CLOSE else 'both pairs with 30 min'}: {n(KEYS, G.RULE_EPS, every)}).")
+    out.append(f"**Harm where a wrong level is admitted** (pair 20-25 min, eps 0.45, K1, n <= 3; ratio to flat): {cond_txt(CLOSE)}. {left(CLOSE)}")
+    out.append(f"**With 30 min** (diagnostic, the edge of the prior box; eps 0.45, K1, n <= 3): {cond_txt(EDGE_PAIRS)}. {left(EDGE_PAIRS)}")
     for v in sorted(G.NEAR, reverse=True):
         t = []
         for b in G.SIZES:
@@ -397,13 +417,13 @@ def where_rows(X: dict, pairs) -> list:
                 a, v = w["no veto"], w["veto"]
                 if a["used"]:
                     rows.append([k, r, pname(p), f"{a['used']} of {w['queries']} ({' '.join(map(str, a['by_n']))})", f4(a["flat"]), f4(a["ratio"]),
-                                 f"{sg(a['diff'])} [{sg(a['redraws']['lo'])}, {sg(a['redraws']['hi'])}]", sg(a["worst"]),
+                                 f"{sg(a['diff'])} [{sg(a['ci'][0])}, {sg(a['ci'][1])}] ({a['redraws']})", sg(a["worst"]),
                                  f"{a['harmful']} / {a['beneficial']} / {a['tie']}",
                                  f"{v['used']}" + (f": {f4(v['ratio'])}, {sg(v['diff'])}" if v["used"] else "")])
     return rows
 
 
-WHERE_HEAD = ["configuration", "rule", "query <- history", "admitted (n = 1 2 3)", "flat MAE", "ratio to flat", "error - flat (min)", "worst",
+WHERE_HEAD = ["configuration", "rule", "query <- history", "admitted (n = 1 2 3)", "flat MAE", "ratio to flat", "error - flat (min) [95 %] (redraws)", "worst",
               "harmful / beneficial / tie", "still borrowed with the veto: ratio, error - flat"]
 
 
@@ -443,8 +463,10 @@ def tables(X: dict, R: dict, dev: str, seeds, units: int) -> str:
            "Levels and pairs equally weighted; [95 % t interval over the redraws] before the veto. No pass requirement."]
     md += table(["configuration", "n", "rule", "missed", "<= 0.10", "admitted", "<= 0.05"], rows)
     md += ["## 2. Harm where a wrong level is admitted (5-25 min, early)", "",
-           "Only the comparisons where the rule fires against an adjacent level's history; a pair without a row was never admitted. [95 % t "
-           "interval over the redraws with an admission]; harmful / beneficial by error against flat."]
+           "Only the comparisons where the rule fires against an adjacent level's history; a pair without a row was never admitted. "
+           "Ratio and error - flat are pooled over those comparisons; [95 % percentile interval of the same pooled mean, whole redraws "
+           "resampled, resamples without an admission left out]; (redraws with an admission; '-' with one: no interval). " + close_text(R["caveat"]).capitalize()
+           + ". Harmful / beneficial by error against flat."]
     md += table(WHERE_HEAD, where_rows(X, PAIRS))
     md += ["## 3. Diagnostic with 30 min (the edge of the prior box; in no number above)", "", "### Harm where admitted"]
     md += table(WHERE_HEAD, where_rows(X, EDGE_PAIRS))
@@ -480,7 +502,7 @@ def tables(X: dict, R: dict, dev: str, seeds, units: int) -> str:
     cv = R["caveat"]
     md += ["## 7. Readings 1 and 2 of the specification (secondary)", "",
            "**Read with care.** Reading 1 averages over every adjacent comparison, and one without an admission has flat's error: at eps 0.45 "
-           f"{cv['admitted']} of {cv['comparisons']} early comparisons are admitted, {cv['close']} of them the pair 20-25 min, so inside 5-25 min "
+           f"{cv['admitted']} of {cv['comparisons']} early comparisons are admitted, and {close_text(cv)}, so inside 5-25 min "
            "the reading hardly tells the rules apart; section 2 has the harm where a wrong level is admitted. Reading 2 measures eps 0.45 "
            "without the veto against itself, so that cell meets it by construction when its gain is positive; the 5-min level carries "
            f"{rng(cv['five_min_share'].values(), True)} of that gain (above 100 %: other levels lose).", "",
