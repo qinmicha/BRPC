@@ -24,7 +24,7 @@ def show(name, res, d):
     for a, b in ((1, 7), (8, 14), (15, 30), (17, 30)):
         k = (A.theta >= a) & (A.theta <= b); q = [d[v] for v in range(a, b + 1) if v < 30]
         print(f"  theta {a:2d}-{b:2d}: mean residual {res[:, k].mean():+.4f} (per refit {np.round(res[:, k].mean(1), 4)}), RMSE {np.sqrt((res[:, k]**2).mean()):.4f}, RMS d {np.sqrt(np.mean(np.square(q))):.2f} min")
-    print("  d at 15/20/25/28/29:", [round(float(d[v]), 2) for v in (15, 20, 25, 28, 29)])
+    print("  d at 15/20/25/28/29 (refits: RMS over repetitions):", [round(float(d[v]), 2) for v in (15, 20, 25, 28, 29)])
 
 def frozen_d(c):
     return {v: G[(w[A.theta == v, None] * (y[A.theta == v, None] - c[A.theta == v]) ** 2).sum(0).argmin()] - v for v in range(1, 31)}
@@ -39,5 +39,5 @@ for r in range(3):
         f, _ = L.fit(A.take(fold != j), (9400 + r, j, 1, 0), "full", (1,)); p, e = ev(f, A.take(fold == j))
         out[r, fold == j] = y[fold == j] - p; tot = tot + e
     outds.append(tot.argmin(1))
-f = lambda a: {v: np.mean([g[q[v - 1]] - v for q in a]) for v in range(1, 31)}
+f = lambda a: {v: np.sqrt(np.mean([(g[q[v - 1]] - v) ** 2 for q in a])) for v in range(1, 31)}  # root mean square over the repetitions (consultation 42), so without a sign
 show("REFITS of the recipe, on their own training rows (3)", np.array(inn), f(inds)); show("REFITS, rows not seen (3 x 5 folds)", out, f(outds))

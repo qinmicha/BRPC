@@ -1121,10 +1121,13 @@ tools/diag_frozen_nn.py. nn_std.bundle.joblib against refits of its recorded rec
 | | mean residual (standardised) | RMSE | RMS theta displacement, 17-29 min |
 |---|---|---|---|
 | frozen file, on the 1,600 training rows | +0.0353 | 0.0427 | 0.69 min |
-| 3 refits, on the rows they were fitted to | +0.0029, -0.0085, -0.0062 | 0.0175 | 0.09 min |
-| 3 x 5 refits, on rows not seen | +0.0132, -0.0086, +0.0053 (means of five) | 0.0316 | 0.08 min |
+| 3 refits, on the rows they were fitted to | +0.0029, -0.0085, -0.0062 | 0.0175 | 0.14 min |
+| 3 x 5 refits, on rows not seen | +0.0132, -0.0086, +0.0053 (means of five) | 0.0316 | 0.21 min |
 
 - The frozen file misses its own training rows (theta displacement -0.32 / -0.52 / -0.86 min at 15 / 20 / 25 min); the refits do not. How the file was trained (seed, epochs, which epoch was kept, exact rows) is not recorded;
   the cause of its offset is therefore unknown.
 - So v5.3-v5.7 corrected, and v5.12 is about to test the correction of, a defect of this file. The specification of v5.19 took the refit as reference, not the file in use; that is why it says little about the file.
 - Not yet shown: that a refit removes the filter's theta error on physical rows. No refit has been evaluated on them.
+- Corrected the same day (consultation 42): the refits' displacements were first given as 0.09 and 0.08 min, because signed values were averaged over the repetitions before squaring.
+- Consultation 42 adds: our loading of the file is right; its errors on the recorded optimisation, validation and test rows fit the recorded split; 64 refits have mean residuals between -0.031 and +0.022, none as
+  large as the file's +0.035; one of 16 fits stopped at 50 epochs has the same offset. Too short a training is a credible cause, not a proven one.

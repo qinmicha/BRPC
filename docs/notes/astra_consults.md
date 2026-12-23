@@ -2857,3 +2857,101 @@ No study seeds, real scores or running-study outputs were accessed.
 
 ### Action
 Results read after this answer.
+
+## Consultation 42 (2026-12-23): the defective weight file, and v5.20
+
+### Question
+Consultation 42, read-only. Repo BRPC, branch recall-v5.2, HEAD. Read the last two entries of docs/notes/recall_versions.md, figs/recall/s19/select/select.md and tools/diag_frozen_nn.py.
+v5.19 stage 1 failed its outer check (12 % against 20 %) because its reference, a refit of the network's own recipe, is already almost unbiased at high theta. The file in use, nn_std.bundle.joblib, has a mean residual of +0.035 at
+theta 17-30 even on the 1,600 rows it was presumably trained on, displacement about -0.3 to -1.0 min; refits have 0.003-0.013 in size and under 0.1 min. So the bias we corrected since v5.3 is a defect of one weight file.
+v5.19 ends and is not rescued. Questions:
+1. Check the finding on simulator rows yourself. Could anything else produce it (another split, other scalers, other data, last instead of best epoch), and can the weights tell which? Any mistake of ours in loading the file?
+2. Design v5.20, short: the filter study of v5.19's stage 2 with the plain refitted recipe in place of the file. My proposal: primary emulator = the recorded recipe fitted to the 1,600 rows, no selection, several prespecified
+   training seeds (each used as an emulator of its own, so that the result is not one lucky file), old adaptive noise; the average of those networks and candidate 2 as secondary arms without a role. Say how many seeds, which seed
+   numbers, the readings and limits, what is averaged over what, and how variation between training seeds is judged. Is it honest to leave out v5.19's variance model now? No physical row has met a refit yet.
+3. What happens to v5.12 (tag frozen, waiting for new PlantSim data) and to the comparison with the paper's methods, which use the same file? Which second, separately frozen evaluation should stand ready before the data come?
+4. What exactly should we ask the author of the file about its training?
+At most 900 words; mark computed against inferred. Do not evaluate refits on physical rows.
+
+### Answer
+#### Consultation 42 — the frozen network and v5.20
+
+Reviewed `recall-v5.2` at `506daf1`. Computations used BRPC, CPU. No files changed. No refit was evaluated on physical rows.
+
+#### 1. The finding
+
+**Computed.** I confirm the offset, with one important correction to the diagnostic.
+
+| Emulator | Mean residual, 17–30 | RMSE, 17–30 | RMS displacement, 17–29 |
+|---|---:|---:|---:|
+| Frozen, training split | +.0353 | .0427 | .687 min |
+| Three refits, training split | −.0039 | .0175 | .141 min |
+| Three five-fold refits, unseen rows | +.0033 | .0316 | .215 min |
+
+[diag_frozen_nn.py, line 42](tools/diag_frozen_nn.py#L42) averages signed displacements across repetitions **before squaring**. Its .09 and .08 therefore benefit from cancellation. I pooled squares as v5.19 does. The improvement survives, but individual refits cannot generally be credited with errors below .1 min.
+
+**Loading is correct.** I compared the original runner’s transform and network classes with `dim_real`. Identical weights, standardized inputs, responses and predictions on all 1,600 rows. Independent double-precision evaluation differed by at most \(7.0\times10^{-7}\). The simulator CSV and NPZ agree exactly.
+
+**Further computed checks.**
+
+- Under the recorded split, frozen RMSE at θ 1–14 is .128 on the 1,440 optimization rows, .238 on the 160 validation rows and .269 on the 400 test rows. This strongly supports the recorded partition. Upper-level mean residuals are +.0356, +.0320 and +.0351 respectively.
+- Applying scalers from 100 alternative 80/20 splits to the frozen weights gives upper residuals from +.0068 to +.0794, measured on the original scale. Scaling provenance matters.
+- I ran the original recipe with **64 Torch seeds, 0–63**, validation split fixed at zero. Best-checkpoint upper residuals ranged from −.0308 to +.0216, median absolute .0084. Final checkpoints ranged from −.0355 to +.0221.
+- **A shorter training budget can reproduce the phenomenon.** Among 16 exploratory 50-epoch fits, seed 12 gave +.0350, RMSE .0441 and displacement RMS .741 min. With 200 epochs allowed, its best checkpoint gave −.0168 and .376 min.
+
+**Inferred.** The deployed emulator has an unusually large coherent error. Insufficient training is a credible explanation. Different data, transformations, optimization randomness or checkpointing remain possible. The recorded runner correctly clones and restores the best state. The bundle contains only eight CUDA-saved parameter tensors. They establish dimensions, but cannot identify training provenance.
+
+One additional clue: `notebooks/simulation_trial.ipynb` saves the same filename with hidden widths 128–128–64. That recorded run cannot have produced these 128–64–32 weights.
+
+#### 2. v5.20 — proposed freeze
+
+Close v5.19 permanently. Ask whether drawing an ordinary refit improves filtering relative to the deployed file.
+
+**Primary.** Twenty separate six-input networks, Torch seeds **52000–52019**, fixed original 1,600 rows, fixed validation split zero, recorded 200-epoch recipe and best checkpoint. Deterministic CPU. Freeze every network and digest before physical evaluation. No exclusions or selection.
+
+Comparators, each flat and veto:
+
+- A, frozen file, primary reference.
+- B, frozen file plus v5.7 leave-one-level-out correction, descriptive.
+- C, each ordinary refit, primary.
+- Mean prediction of the twenty C networks and candidate 2 (five nine-feature networks, seeds 52020–52024), descriptive only.
+
+Retain v5.19’s stage-2 grid, dynamics, exact intervals, frozen retrieval fingerprints and six-batch refresh. Recompute smoothing, history, veto evidence and adaptive variance \(\max(.10^2,\min_\theta SSE/N)\) per emulator.
+
+R4/R20/P4/P20, true boundaries, deduplicated 180-row geometry, seeds 3610–3612, paired splits 800–829. Uninterrupted mode 0, 60 batches of 20, once per uncorrected emulator.
+
+**All readings required**, C against A.
+
+1. Each stream, flat and veto separately, all-batch RMSE ratio ≤.95. At 5 and 10 separately, deterioration ≤.05 min. Mode 0 ratio ≤1.05.
+2. Each stream and rule, central 95% coverage over 5–25 ≥.90, loss ≤.02 overall and ≤.05 per level. Interval score no worse.
+3. Each stream, early first-visit veto/flat MAE ≤1.02, excluding the initial segment.
+4. R4 and R20 separately, early revisit gain (flat minus veto MAE) ≥⅔ of A’s positive gain, otherwise ≥0.
+
+Early means \(n\le3\). Report signed level errors, PIT, width, early/late coverage, absolute first-visit excess and results excluding 30.
+
+**Aggregation.** Score each run first, average splits within stream seed, then stream seeds, then training seeds equally. Form ratios afterward. Never average primary predictions. Additionally require ≥16/20 networks individually improve RMSE across all eight stream/rule combinations. Publish every seed’s readings, SD, range and leave-one-training-seed-out verdicts. Training variation supplies no independent physical replication.
+
+**Omitting conditional variance is honest.** This new experiment isolates mean replacement under the existing noise rule. Declare the change now, retain every calibration safeguard, and make no conditional-variance claim. No rescue or retuning.
+
+#### 3. Delivery and paper
+
+Keep `recall-v5.12-frozen` unchanged. It tests whether labelled commissioning data repair this deployed emulator while preserving borrowing safety. Structural discrepancy remains unidentified.
+
+Before delivery, explicitly amend the reservation and separately freeze **the paired A-versus-C grid evaluation** on the same three panels and splits, including weights, code, thresholds and aggregation. Separate verdicts, no selection between studies. Three independent panels still imply minimum two-sided sign-flip \(p=.25\).
+
+Preserve the original paper reproduction. Rerun B-E, C-E and RRA with every identical refit, matching information and noise wherever supported. Separate within-method emulator gains from within-emulator recall gains.
+
+#### 4. Ask the author
+
+For bundle SHA256 `d66ba37b83c0…`, request:
+
+- Exact generating script, commit, command and whether an existing checkpoint was reused.
+- Simulator version, NPZ hash, row order, training/validation/test indices, feature order and units.
+- Saved scaler means and SDs, signed-log constant and transformation order.
+- Architecture, optimizer, learning rate, batches, epoch budget, patience, best and final epochs, validation-loss trace and actual saved checkpoint.
+- Initialization and shuffle seeds, Torch/CUDA versions, device, and several reference predictions on identified simulator rows.
+
+The original training log and scaler objects would be especially valuable.
+
+### Action
+Accepted. The diagnostic's RMS displacements of the refits were too small (signed displacements averaged over repetitions before squaring); corrected. Specification docs/notes/v520_spec.md.
