@@ -3308,3 +3308,89 @@ Read-only at `b2a999a`, using BRPC. No reserved seeds or splits used.
 
 ### Action
 Diagnosis corrected in docs/notes/recall_versions.md. v5.22 unchanged. Pooled emulator with simulator-calibrated, correlated uncertainty: v5.23, specification next. A second output of the plant model: optional question to Michael, never a condition for the delivery.
+
+## Consultation 49 (2026-12-23): v5.23, design details
+
+### Question
+Consultation 49, read-only, design details of v5.23 before any code (your recommendation (a)+(b) in consultation 48). Repo BRPC, branch recall-v5.2, HEAD. Never use seeds 1090-1092 or splits 500-529; v5.12 and its companion stay frozen.
+My proposal, please correct it:
+1. Emulator P: mean of E's 100 frozen networks (figs/recall/s21). Nothing is trained on or selected by plant rows.
+2. Out-of-fold residuals: 10 folds of the 1,600 simulator rows (stratified by theta level), 100 networks of the same recipe per training part, their mean predicts the held-out rows (1,000 trainings, minutes on this machine), and their centred predictions give the spread. New training seeds.
+3. Scale: s^2(x, theta) = c0^2 + c1^2 v(x, theta), v = variance between networks, two numbers c0, c1 by Gaussian maximum likelihood on the out-of-fold residuals, rows inside the plant's box weighted 4 (as in v5.19), no floor of 0.10. Is two parameters right, or should it depend on theta directly, given 133 in-box rows and six at 5 min?
+4. Correlation share rho in [0, 1] by maximum likelihood of the joint density of held-out blocks of rows with the same theta level, S[(1-rho) I + rho U U'] S. Does a block of simulator rows with different inputs outside the box identify the rho that matters for 4 or 20 rows of the plant? If not, what would?
+5. Filter: latent coefficients z ~ N(0, I) shared by a whole segment, K = 64 draws (scrambled Sobol, antithetic), one grid filter per draw with predictions f + s sqrt(rho) U z and independent noise s sqrt(1-rho), mixture by evidence, update by update. Checked against the exact joint Gaussian at constant theta. Is K = 64 enough when evidence concentrates over 12 batches of 4 or 10 of 20? What diagnostic (effective number of draws) should stop the study?
+6. Recall: the emulator's error is the same function on every visit of a level, so history and query are not independent given theta. v5.8 ignores that. With z known to be shared by the whole stream instead of a segment, z could be learnt online over all levels. Is that right, better, or dangerous (it would learn real plant discrepancy through the wrong basis)? As main arm, as secondary arm, or leave out?
+7. Arms: A; P with the 0.10 floor; P with s(x, theta) independent; P with the correlated likelihood; each flat and veto. Streams R4, R20, P4, P20, mode 0, fresh redraws (stream seeds 3800-3802, splits 860-889). Descriptive, readings fixed beforehand: paired prequential log score, RMSE by level, coverage by level and interval score, early revisit gain; each step judged against the one before. Which limits would you write down, honestly, given that these rows were used many times?
+8. What result would make you say: stop working on the emulator?
+At most 600 words, formulas where needed, ending with the final specification.
+
+### Answer
+#### Consultation 49 — v5.23 design
+
+Read-only review at `b317595`. No experiments run. Both frozen evaluations remain untouched.
+
+**Proceed, with the independent calibrated likelihood primary and correlation conditional on numerical validation.**
+
+#### 1. Emulator and scale
+
+Accept P. Verify all 100 E digests. Its fitting is simulator-only, although the decision to pool follows inspection of plant results.
+
+Accept 1,000 trainings, seeds 52300–53299. Refit transformations and early stopping within folds. Convert predictions to the common response scale before calibration. Group identical inputs.
+
+Keep two nonnegative parameters,
+
+\[
+s_i^2=a+bv_i,\qquad v_i=\frac1{99}\sum_j(f_{ij}-\bar f_i)^2.
+\]
+
+Fit by weighted Gaussian likelihood as proposed. No .10 floor. Spread already depends on θ. Report signed and standardized residuals by load, θ band and box membership. Six observations cannot support a separate five-minute scale.
+
+#### 2. Correlation
+
+**Change the folds.** The [simulator counts](figs/recall/s19/select/select.md#L64) show that ordinary balanced tenfold stratification could leave zero same-level in-box pairs.
+
+Hold each level’s in-box rows together, balancing remaining rows across folds. This yields **28 blocks, 301 within-block pairs**, maximum block size ten.
+
+Fit one \(\rho\) by summed in-box block log likelihood, fixing \(s\), normalizing each centered network vector \(U_i\) to unit norm, retaining the determinant. Require \(0\le\rho<1\). Report the likelihood profile and leave-one-level-out estimates.
+
+Outside-box blocks identify the target only under a transport assumption. Even the proposed blocks cannot validate twenty-row or long-segment dependence. That requires fresh simulator batches at plant-design inputs, preferably with independent repetitions separating simulator variability from emulator error.
+
+#### 3. Integration
+
+K=64 is a pilot. For each prior separately, monitor cumulative evidence weights
+
+\[
+w_{kt}=Z_{kt}/\sum_jZ_{jt},\qquad ESS_t=1/\sum_kw_{kt}^2.
+\]
+
+Mix before computing the veto. Smooth each draw and combine using final segment evidence.
+
+The [actual geometry](calib/recall/dim_real.py#L65) includes P4’s 45 batches and uninterrupted mode 0’s 60. Test both.
+
+My proposed numerical limits are minimum ESS 16, independent scrambles agreeing within .005 min RMS posterior mean, .01 min 99th-percentile interval endpoints, .001 nat/row mean log score and 99.5% veto agreement. Check exact constant-θ Gaussian integration and finer grids too. Escalate 64→256→1,024 before reading comparative results. Failure stops the correlated arm.
+
+#### 4. Recall
+
+Reset \(z\) per segment. A stream-wide coefficient is scientifically plausible but confounds emulator error, genuine discrepancy and θ. It also requires joint history conditioning to avoid double counting. Leave it out of v5.23.
+
+#### 5. Readings and stopping
+
+The [legacy adaptive variance](tools/recall_refit/filters.py#L5) consumes current responses. Use fixed .10 A/P for proper prequential comparisons, retaining adaptive A/P as historical references. Forecast before current retrieval or veto refresh, using the preceding decision.
+
+Prespecify descriptive margins per stream and rule.
+
+- Log-score gain ≥.01 nat/row, interval score no worse.
+- Overall RMSE deterioration ≤2%, at 5 and 10 minutes ≤.05 min each.
+- Central 95% coverage ≥90% over 5–25, reported individually.
+- Early first-visit ratio ≤1.02, revisit gain retaining two-thirds of positive predecessor gain.
+
+Report every contrast. Redraws measure sensitivity, never independent confirmation.
+
+**Stop emulator development** if pooling removes upper-level bias and neither uncertainty extension materially improves prediction and five-minute inversion. Pursue an additional observable. If both improve, freeze and await independent validation.
+
+#### Final specification
+
+A(.10) → P(.10) → calibrated diagonal → segment-correlated, flat and veto, plus adaptive references. Preserve v5.21 dynamics, A fingerprints and refresh. R4/R20/P4/P20, seeds 3800–3802, splits 860–889, mode 0 once without recall. Simulator-only calibration, numerical gates before scoring, no retuning or adoption verdict.
+
+### Action
+Accepted throughout: docs/notes/v523_spec.md, written before any code.
