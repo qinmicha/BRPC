@@ -3133,3 +3133,48 @@ Keep v5.12 primary and unchanged, including its particle filter. Publish both ve
 
 ### Action
 Accepted. Specifications docs/notes/v521_spec.md and docs/notes/v521_companion_spec.md, both written before any v5.21 score. Mode 0 is no longer called the paper's setting.
+
+## Consultation 46 (2026-12-23): v5.21 and the companion, code review before launch
+
+### Question
+Consultation 46, read-only code review before launch. Repo BRPC, branch recall-v5.2, HEAD (git show HEAD). Two studies you asked for in consultation 45, not run yet: v5.21 (docs/notes/v521_spec.md) and the companion of v5.12 on the delivered panels (docs/notes/v521_companion_spec.md). Code: tools/recall_nine/, launchers figs/recall/logs/s21_v521_run.sh and s21_companion_run.sh, last section of rolled_cusum_modeling_workdoc.md.
+Prohibitions: do not compute or look at theta errors of any new network on the plant's real responses; never use training seeds 52000-52199, stream seeds 3610-3612 or 3700-3702, or splits 800-859; 1090-1092 and 500-529 only as names. Artificial responses, training seeds 9450+, stream seeds 9550+ and splits 950+ are fine. Do not edit files.
+State: an independent reviewer checked it twice. First round: the scores and the blinding were right; the companion's network guard depended on the bytes numpy writes, so a library update before the delivery would have stopped every job. That and seven smaller points are repaired and checked again (stand-in delivery run through v5.12's own freeze procedure in a clone). The author's tests: 315 checks, 274 injected faults all caught. The tests were not repeated after a last edit of one workdoc sentence and one launcher comment. Not exercised by anybody: v5.21's study path with real responses and the study's seeds.
+Interpretations where the specifications were silent, please judge them:
+a. E against F and E against B "better" = ratio of mean RMSE <= 0.95 and at least 80 % of the ensembles lower than their partner.
+b. The generator is set to E's state before F's first epoch, so batch orders match; F's initial weights are its own.
+c. The companion may start only after v5.12's full study launch, recognised by the START line in v5.12's log (1,080 runs, frozen tag and commit, this file). Its results are not required to exist.
+d. A network's identity is the sha256 of its file; the companion needs v5.21's freeze record and E's 100 files committed and unchanged.
+e. v5.21's freeze step closes both studies: from then on neither code nor specifications change. v5.21's score is known before the companion runs; the companion is reported whatever v5.21 shows.
+Questions: 1. Does the code do what both specifications say: networks, pairing, arms, the 96 and 95 conditions, aggregation, the comparisons E/F and E/B, leave-one-out? 2. Can anything let a score influence a choice, or let a failed or partial run end as a verdict? 3. Is anything in the companion going to be regretted after the delivery, when it can no longer be changed? 4. Is anything in (a) to (e) wrong?
+End with, for each study, "OK to launch" / "OK to freeze" or "Blocking" and the points. At most 500 words.
+
+### Answer
+#### Consultation 46 — pre-launch review
+
+Reviewed `recall-v5.2`, HEAD `5ff9bd1`. No files changed. No prohibited seeds or real-response errors used.
+
+**1. Specification compliance — yes.**
+
+- E reproduces v5.19 candidate 2 through v5.20’s training function. F matches validation subsets, batch permutations, budget and evaluation precision. Predictions are averaged within ensembles, scores across ensembles.
+- A, cross-fitted B, E and F are assembled correctly. B’s exclusion from v5.21 P20 and inclusion in the companion P20 are both correct.
+- The moving grid, adaptive variance, A-based fingerprints, emulator-specific likelihoods, memory and veto are consistent with v5.20.
+- Aggregation, ratios last, all 96/95 conditions, first-visit exclusions, revisit limits, omission verdicts requiring 16/19, descriptive comparisons and panel-level reporting are correct.
+
+I independently exercised both scoring and reporting paths in BRPC using artificial records covering 121 and 120 jobs. The condition counts, comparison scopes, omission boundary and nonfinite-value rejection checked out. I also verified matching batch orders for 50 permitted training-seed pairs across 200 epochs. I did not repeat the complete author suite.
+
+**2. Blinding and failures.** I found no score-dependent choice in either study. A freshly computed verdict requires complete, validated inputs. Two operational qualifications remain.
+
+- Both launchers’ `there()` predicates (lines 43 and 38 respectively) trust nonempty files. I reproduced a simulated resume that skipped a missing filter NPZ because its JSON and both report files existed. An already-written verdict can therefore survive subsequent input loss or corruption. Both study directories are currently absent. This does not compromise the initial calculation. If recovering damaged outputs, regenerate the report after restoring the inputs.
+- The companion checks the freeze record against current HEAD, without independently establishing when that record was committed. Preserve the original freeze commit and record its full SHA-256 before inspecting results. Compare the freeze digests of both reports at publication.
+
+**3. Delivery risk.** The network-byte repair is sound. The frozen v5.12 paths match its tag. Preserve the BRPC environment, and use the same library versions for v5.12 and its companion to maintain identical stream generation. I found no delivery-specific blocker.
+
+**4. Interpretations.** I accept (a) through (e). The symmetric descriptive comparison is defensible. F’s independent initialization is appropriate. A genuine full-study START satisfies the ordering requirement. File-level identity is appropriate. Unconditional publication and the pre-score freeze remain essential procedural commitments.
+
+**v5.21 — OK to launch.** No blocking findings. Preserve the freeze commit and observe the recovery qualification.
+
+**Companion — OK to freeze.** No blocking findings. Retain the frozen artifacts, run `ready` after committing them, and publish regardless of either earlier outcome.
+
+### Action
+Launched as committed (5ff9bd1); the test file passed again on that commit. The freeze record and E's files are committed as soon as the freeze step ends, before any score is read, and the record's sha256 is written into docs/notes/recall_versions.md. If an output is ever lost and restored, both report files are deleted and made again. Library versions: docs/notes/v521_environment.txt.
