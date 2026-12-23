@@ -1153,3 +1153,5 @@ Spec docs/notes/v520_spec.md (consultation 42), code 6653eef (independent review
 - Consultation 45 (recomputed from the records): E beats A in all 240 paired runs, but as judged by v5.20's own conditions it misses 6 of 95: coverage at 10 min in R20 and P20 (0.77 -> about 0.70, four conditions), early
   first-visit ratio 1.026 in R4 (excess 0.008 min), early revisit gain in R20 (0.0118 against 0.0131 min). In mode 0 it is worse below 5 min (RMSE 1.26 -> 1.41). At 5 min in P20 it depends on single networks (0.43 to 0.87 with
   one left out). Mode 0 is the drift experiment, not the setting of the paper's Table 1 (mode 1 in the original order), as the table first said.
+
+v5.21 launched 2026-12-23. Freeze record figs/recall/s21/freeze.json, sha256 `10f3ecf860f3a7058cc8d531b07fddc1a215482a2216da1445396a292df961e4`, committed while the filter jobs ran and before any score was read. The report of the companion must name the same digest.
