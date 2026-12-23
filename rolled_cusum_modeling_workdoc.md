@@ -9555,3 +9555,195 @@ gain needs a reference above zero; `Frozen.load` needs the digest; the report al
 **Consultation 40.** Blocked the first version: the scale of a choice (choice 8 above), now closed and tested bit for bit. Also: a choice.json that
 contradicts itself is not frozen; the variance audit is descriptive, because the residuals behind a row's variance come from means that may have used
 that row. choice.json holds the job's seconds, so the frozen file of a repeated run has the same numbers but another digest.
+
+### v5.20 ordinary refits in place of the one weight file: tools/recall_refit (2026-12-23)
+
+Specification `docs/notes/v520_spec.md` (binding, committed before this code); background: consultation 42 and the v5.19 section above. Question: does
+an ordinary refit of the recorded recipe, in place of `nn_std.bundle.joblib`, lower the recall filter's theta error on PlantSim, with honest intervals
+and with the veto's value kept? Exploratory: calib/, the file in use, v5.12 and the other tools/ stay as they are and are only imported. When this was
+written no study seed had been run and NO REFIT HAD MET A RESPONSE OF THE PLANT: the networks of every run so far had learned A's own curve + noise
+and filtered artificial responses. The plant's responses met emulator A only, in the comparison with v5.17's records, which says yes or no.
+
+**Commands** (repository root; python = `conda run -n BRPC python`, on the Mac `.venv/Scripts/python`; by hand with OMP_NUM_THREADS=1, as the launcher
+sets it)
+
+    bash tools/mac/job.sh start v520 -- bash figs/recall/logs/s20_v520_run.sh        the study: six workers, figs/recall/s20
+    BRPC_V520_REFITS="9400 9401" BRPC_V520_NINE="9420 9421" BRPC_V520_STREAMS="9500 9501" BRPC_V520_SPLITS=1 BRPC_V520_OUT=/some/folder \
+        BRPC_V520_WORKERS=2 bash figs/recall/logs/s20_v520_run.sh                    development: all five settings or none; the workers are free
+    python -m tools.recall_refit.test_v520 [t_rows ...]                              the checks (BRPC_V520_SMOKE=/some/folder: that development run too)
+    python -m tools.recall_refit.faults_v520 [number ... | from-to]                  faults the checks have to catch
+
+What the launcher calls, `python -m tools.recall_refit.run_v520`:
+
+    precheck                                                                         the constants of the code are those of the specification
+    manifest --out FOLDER (--study | --refits S .. --nine S .. --streams S .. --splits N)     FOLDER/manifest.json, or the check that the one there is
+                                                                                     the same
+    jobs fit | freeze | filter | report --out FOLDER                                 the names of a part's jobs
+    run JOB --out FOLDER [--study]                                                   FOLDER/JOB.json; a fit job also the network and a filter job its
+                                                                                     arrays (JOB.npz), report also report.md
+
+The study starts only from committed files (calib, the five packages tools/recall_*, the specification, the four data files and the launcher equal to
+HEAD, checked at the launch and at every job; files called .DS_Store do not count). The launcher sits in the gitignored figs/: `git add -f
+figs/recall/logs/s20_v520_run.sh`. Read `report.md` first, its first sentence is the verdict; `report.json` has the numbers.
+
+**Files.** `networks.py` rows, training, saved networks, the five emulators, their diagnostics on simulator rows; `streams.py` streams, visits, B's
+corrections; `filters.py` one stream under every emulator; `scores.py` laws, scores, averages, readings; `report.py` report.md; `run_v520.py` jobs,
+manifest, guards; `test_v520.py`; `faults_v520.py`.
+
+**The emulators.** f(x, t) = the predicted standardised response at the inputs x and theta = t minutes:
+
+    A      f_A, the file in use (sha256 d66ba37b83c0..), the reference
+    B      f_A(x, t) + a h(t),   h(t) = (t / 20) clip((t - 12) / 3, 0, 1)                v5.7's correction, a by level, see below; descriptive
+    C_s    the recorded recipe with training seed s = 52000 .. 52019; primary, each an emulator of its own
+    D      (1 / 20) sum_s f_C_s(x, t)                                                    descriptive
+    E      the mean of five networks on v5.19's nine features, s = 52020 .. 52024        descriptive
+
+One interface for all, A's: y_sim(standardised x [N, 5], standardised theta [M]) -> [M, N] on A's standardised response. C_s IS `PlantSimEmulator` with
+other weights: same class, transforms, single precision. E is v5.19's `learners.Fit` (nine features of the raw inputs, double precision). A's
+constants (c of the signed logarithm; means and sds of inputs, theta and response) are those the recorded pipeline fits to the 1,600 rows, so a refit
+has them anyway; every fit job checks this bit for bit and stops otherwise.
+
+**Training.** The 1,600 rows of the recorded split, inputs and responses as `calib/run_plantSim_v3_std.init_pipeline` hands them to the training. The
+recipe is v5.19's `learners.train_network` (ReLU 128-64-32, AdamW 1e-3 and weight decay 1e-6, batches of 128, squared error, 160 validation rows, stop
+after 30 epochs without a gain of 1e-6, at most 200, weights of the best epoch, CPU, one thread, deterministic kernels), bit for bit
+`NNModelTorchStd.fit`. That function has ONE number for PyTorch (initial weights, order of the batches) and for the draw of the validation rows. C needs
+two: the training seed for PyTorch and the recorded 0 for the rows. So `torch_seed(s)` hands PyTorch s where the function asks for 0, and stops unless
+it was asked exactly once. E keeps v5.19's convention, one number for both.
+
+**The filter** is v5.17's grid arm, imported (`tools/recall_grid/arms.py`): theta on 1,201 points of [1, 30] min, U = uniform, moves
+T(t, .) = 0.98 N(t, q^2) truncated to the box + 0.02 U, q = 0.05 x 29 / 3 = 0.483 min. For the batch b (x_i, y_i, i = 1 .. N) under emulator f:
+
+    SSE_b(t) = sum_i (y_i - f(x_i, t))^2        s_b^2 = max(0.10^2, min_t SSE_b(t) / N)        log L_b(t) = -SSE_b(t) / (2 s_b^2)
+    flat        after n batches of a segment: the filter from U
+    history     H_n = sum_j a_jn S_j,  S_j = the stored smoothed law of batch j of an earlier closed segment;  borrowing: the filter from
+                0.25 U + 0.75 H_n
+    veto        borrow only if log Z(H_n) - log Z(U) > log(1 / 3), Z(P) = the likelihood of the segment's batches under the prior P; decided at
+                n = 1 .. 6, then kept
+
+FROM A IN EVERY ARM: the standardisation of the responses, the mean curves, the distances D^2_jn and with them the entrances and weights a_jn (D^2 <=
+0.45^2, a ~ exp(-n D^2)). FROM THE ARM'S OWN EMULATOR: SSE, s_b^2, L_b, S_j, H_n's laws, both filters, Z(H_n), Z(U) and so the veto. An emulator's
+evaluation at the 1,201 points serves the minimum and the likelihood; B adds a h(t) to A's, D averages C's. All emulators of a job get the same stream
+object: that is the pairing. PIT = the share of a law below the truth, from the piecewise linear density that gives the interval ends (v5.17's
+`exact.py`), so P(theta <= upper end) = 0.975 exactly.
+
+**The streams** (the boundaries are the true ones):
+
+| stream | rows | batches | segments | first visits + revisits scored |
+| --- | --- | --- | --- | --- |
+| R4 | 176 of the 180 screened rows of each level 5, 10 .. 30 min | 264 of 4 | 24 | 5 + 18 |
+| R20 | the 180 screened rows of each level | 54 of 20 | 12 | 5 + 6 |
+| P4 | the 180 screened rows of each level | 270 of 4 | 6 | 5 + 0 |
+| P20 | all 200 rows of each level | 60 of 20 | 6 | 5 + 0 |
+| mode 0 | the 1,200 rows in order, theta moves all the time | 60 of 20 | 1 | none: no history, veto = flat |
+
+R4, R20, P4 are v5.7's streams (`make_real_stream`, `--row_split v55`): without the duplicate row (rows 47 and 180 of mode 1, at 5 min, are equal) and,
+at 15-30 min, without the split's 20 calibration rows. In R4 and R20 the stream seed sets the order of the levels; P4 and P20 take them in the order
+5, 10 .. 30. The stream seed also sets which 180 rows of a level are screened, the split id their order and the calibration block (its last digit). For
+P20 the split id alone counts: its 30 streams differ, but the stream seed changes nothing. B's amplitude a comes from v5.7's code and calibration rows
+(`emu_corr`, form v57), cross-fitted: batches at 15, 20, 25, 30 min from the version that has not seen the level, those at 5 and 10 min from the one
+fitted to all upper levels; each version is a whole run with its own veto. B IS NOT DEFINED FOR P20, whose stream contains the calibration rows, nor
+for mode 0 (the specification asks for no correction there); the report shows "-".
+
+**Scores of a run.** e = posterior mean - truth in minutes (truth in mode 0: the mean theta of the batch's rows); early = n <= 3; [lo, hi] = the
+central 95 % interval:
+
+    RMSE              root mean square of e over all batches, or over those at one level
+    coverage          share of the batches at 5-25 min with lo <= truth <= hi (to 1e-9), or of those at one level
+    interval score    mean over the batches at 5-25 min of (hi - lo) + 40 [(lo - truth)+ + (truth - hi)+]
+    first, revisits   mean |e| of the early batches of segments at a new level (without the stream's first segment) / at a level seen before
+
+**Averages**, in this order and always with equal weights: the ten splits of a stream seed, the three stream seeds, for C the twenty training seeds;
+ratios, differences and gains last, from these averages.
+
+**The readings.** 96 conditions, all required, C against A, tolerance 1e-9:
+
+    1 (26)    each of the eight stream-rule combinations: RMSE_C / RMSE_A <= 0.95; RMSE_C - RMSE_A <= 0.05 min at 5 and at 10 min
+              mode 0: RMSE_C / RMSE_A <= 1.05
+              at least 16 of the 20 networks: mean over the eight RMSE lower than A's
+    2 (64)    each combination: coverage_C >= 0.90; coverage_A - coverage_C <= 0.02, and <= 0.05 at each of 5, 10 .. 25 min; score_C <= score_A
+    3 (4)     each stream: first_C(veto) / first_C(flat) <= 1.02
+    4 (2)     R4, R20:  g = revisits(flat) - revisits(veto):  g_C >= (2 / 3) g_A if g_A > 0, else g_C >= 0
+
+Without a role: the same 96 for every network alone, with sd (n - 1), smallest and largest value and the number of networks that meet them; the verdict
+with every training seed left out; the number of networks that are better in each of the eight combinations separately; A to E: RMSE, signed error,
+RMSE and coverage by level, coverage early and late, width, interval score also with 30 min, mean PIT and its shares below 0.1 and above 0.9, first
+visits with the absolute excess (veto minus flat), revisits; readings, RMSE and first visits / revisits without the batches at 30 min; the networks on
+the 1,600 simulator rows (mean residual and RMSE at 8-14, 15-30, 17-30 min and in the physical box, v5.19's displacement as root mean square over the
+levels, squares pooled, epochs, best epoch, validation error).
+
+**Order, freezing, blinding.** Four parts, a part starts when all jobs of the part before have ended, and every job checks this by itself too:
+
+1. fit (25 jobs): one network each, saved as `net_<seed>.npz`; its sha256 and its diagnostics in the JSON.
+2. freeze (1): `freeze.json` with the sha256 of every network file and record, of the four data files, of the code and the specification, with commit,
+   seeds and library versions, and the diagnostics of A, D and E. Refused if a filter job has left anything in the folder. Once it is there no network
+   is fitted again.
+3. filter (121): P4, R4, P20, R20 for three stream seeds and ten splits, mode 0. Every job first compares every file of the freeze record with its
+   digest, and keeps the record's own digest.
+4. report (1): checks the digests again, every run's launch, freeze record, arrays (sha256), stream (rebuilt), emulators; then scores. If one of the 96
+   conditions has no number it stops: a defect is no verdict.
+
+In the fit and freeze jobs the process cannot open a file of physical rows once the manifest is checked (its digest reads their bytes, no row). `filters.record` refuses refits on the plant's responses unless it gets the
+freeze record of a study. Neither the log nor a job's words hold a result. The manifest holds seeds, constants, digests of code and data and the versions
+of Python and six libraries; an edit or an update during the study stops the jobs that have not started, and a launch into a folder made with others is
+refused, naming what differs. A launch after an interruption runs only what is missing; if a job fails, no later part starts, the log says MISSING, the
+exit code is 1 and there is no report (only if the report job itself is cut off between its two files does report.md stand alone; report.json counts).
+DEVELOPMENT RUNS ARE BLIND BY CONSTRUCTION: other seeds only (networks 9400-9499, streams 9500-9599, split ids from 900; the study's and v5.12's are
+refused), another folder, artificial responses in the streams (A's curve + 0.10 e), and networks that have learned A's own curve + 0.10 e at the 1,600
+inputs instead of the simulator's responses. So no development folder holds a score of a refit on the plant's rows, nor how far a refit of the
+simulator lies from A. Their report says so in its first sentence. In them C must look worse than A, because A made the responses.
+
+**Random numbers.** PyTorch: the training seed. Validation rows: `train_test_split(random_state=0)` for C, the training seed for E. Streams: those of
+`make_real_stream` for (stream seed, split id); split ids of the study 800-809, 810-819, 820-829 for the stream seeds 3610, 3611, 3612, so the
+calibration block of v5.7 is the last digit. Development: the artificial responses of the training rows `default_rng([520, 1, first training seed])`,
+of mode 0 `default_rng([520, 2])`, of the other streams `dim_real.emu_response`. The filter draws nothing. The same job gives the same bytes in
+another process.
+
+**Choices the specification leaves open** (defaults taken before any refit met a response of the plant)
+1. P20: the stream of v5.8 and v5.17, all 200 rows of a level. The specification names the 180-row geometry for R4, R20 and P4 "and P20" beside it;
+   consultation 42 wanted all four on it, but v5.7's code has no such stream (it refuses 20 rows per batch there). So the one duplicate row stays in P20,
+   as in every earlier P20 result.
+2. B on P20 and mode 0: not defined, shown as "-", no substitute.
+3. "At 5 and at 10 min at most 0.05 min worse": the RMSE over the batches at that level, C minus A.
+4. "Interval score no worse": at 5-25 min like the coverage in the same reading; with the batches at 30 min it stands beside, without a role.
+5. "Lost at any level": the five levels 5-25 min. At 30 min, the end of the box, a central interval cannot hold the truth.
+6. Mode 0 has a role in reading 1 only (its ratio); its coverage and width are reported.
+7. "Each have a lower RMSE than A averaged over the eight": the plain mean of the eight RMSE in minutes, not of ratios; strictly lower, without
+   tolerance. With one training seed left out 80 % is kept: 16 of the 19 networks left (15 would be 79 %). For one network alone the condition is that
+   network.
+8. C's validation rows by random state 0, E's by the training seed (v5.19's convention, one number for both), because the specification gives E seeds
+   only.
+9. "Late" = n > 3. PIT: mean, and the shares in the two outer tenths.
+10. The 400 held-out simulator rows stay unread; the diagnostics are on the 1,600 rows the networks were trained on, 160 of which chose the epoch.
+11. What the specification does not name stays as in v5.17: at most 32 entrances, weights from 1e-4; an interval end within 1e-9 min of the truth
+    covers it.
+
+**What the study cannot tell.** The twenty networks share rows and validation rows, so their spread is that of initial weights and batches only. The 30
+runs of a stream use the same 1,200 physical rows again and again; the averages are precise about these rows, not about the plant. All 96 conditions
+are required and eight of them (interval score) have no margin: an emulator exactly as good as A would miss some of them by chance. How often a truly
+better emulator misses one of the 96 was not simulated.
+
+**Checks** (`test_v520`, 197 with the check of a development launch, a little over two minutes). NETWORKS: C's weights = `NNModelTorchStd.fit` on the
+recorded pipeline's inputs bit for bit, with the training seed for PyTorch and 0 for the validation rows, and not with one number for both; E the same
+training code on the nine features. EMULATORS against a direct evaluation: C = `PlantSimEmulator` built from a bundle with its weights (bit for bit),
+pair by pair in double precision; E from its features by hand; B = the simulator of v5.7's own corrected stream; D = the mean of C's predictions, not
+a network with mean weights. A AGAINST v5.17: R4, R20, P4, P20 and mode 0 of v5.17 (stream seed 9500, split 900, the plant's responses, emulator A):
+means, log evidence, distances and selection bit for bit, sds and interval ends to the six decimals v5.17's record keeps; on the 180-row geometry the
+numbers of v5.17's classes called directly. EVERY ARM: the whole filter written once more with plain matrices from each emulator's own curves and A's
+distances (noise variances, means, sds, ends, PIT, evidence, for all emulators on a piece of R20, for four on a piece of R4). A among all emulators =
+A alone, bit for bit; another network in the place of one moves its own arm and D, nothing else; other truths move the PIT only. STREAMS: rows,
+responses, visits, geometry, calibration rows, seeds. SCORES, averages, the 96 conditions by loops: each alone just beyond its limit, just inside and
+within the tolerance; 30 random tables; every network alone and left out. THE REPORT: verdict first, also after a pass and in a development run; every
+value, limit and yes or no read back from its text. THE RUNNER: a complete small study with stand-ins (streams that call themselves real but hold
+artificial responses): order of the parts, freeze, 18 ways to spoil a frozen file or the freeze record, 12 to spoil an array, edits of code, data,
+constants, libraries and specification, uncommitted files, foreign folders, resuming; all seeds of the study and of v5.12 refused in development. A
+fit job in a process of its own cannot open `physical_data.csv`; two processes save the same bytes. The launcher with a stand-in python. FAULTS:
+`faults_v520` changes a copy of the package, the launcher or the specification in 161 ways; each text is there exactly once, each fault made a check
+fail (three of them stop the code by its own words).
+
+**Time.** Development launch with all 25 networks, two stream seeds, one split, two workers (artificial responses): 4 to 5 s per network, freeze 32 s;
+per filter job, seconds: R4 31, P4 28, P20 24, R20 21, mode 0 21; report 1 s. The study: 30 sets of four streams = 52 minutes of processor time, so
+about 10 to 15 minutes on six workers in all; at most 0.6 GB of memory per worker; about 60 MB of output. Emulators share the evaluations (B with A, D
+with C), the mean curves, distances and selections; nothing had to be cut.
+
+**Independent review.** No finding that changes a number. A separate filter and a separate implementation of the 96 conditions agree everywhere they were compared (300 made-up tables, a development launch). Changed after it: the
+5-25 min mask has a tolerance, every imported module of the five packages is in the manifest, three sentences.
