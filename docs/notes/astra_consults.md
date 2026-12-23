@@ -2601,3 +2601,32 @@ No files changed or factory runs performed.
 
 ### Action
 Accepted: factory unchanged, gate strengthened. docs/notes/v518_spec.md freezes consultations 36 and 37; the study code is written only if the gate passes.
+
+## Consultation 38 (2026-12-22): code review of FactoryDES-1, stage 1
+
+### Question
+Code review 38, read-only (no file changes). Repo BRPC, branch recall-v5.2, HEAD: stage 1 of v5.18 (FactoryDES-1), docs/notes/v518_spec.md (your consultations 36 and 37 plus five decisions made before
+any run), code tools/factory_des/{factory,reference,designs,emulator,gate,run_v518,test_v518,faults_v518}.py, launcher figs/recall/logs/s18_v518_gate.sh, workdoc section "v5.18 FactoryDES-1, stage 1" at the
+end of rolled_cusum_modeling_workdoc.md. The study has NOT been started: a numerical gate failure ends it without a rerun, so it waits for your answer. Never run seeds 3500-3502, 3510-3512 or 1090-1092;
+development seeds 9100+ only; do not compute gate statistics or coarse / fine revenue differences on the specified factory.
+An independent reviewer wrote a third simulator from the specification alone: 5,700 runs agree bit for bit; the gate formulas, emulator training and random streams were recomputed. No defect in the verdict logic.
+Decide: 1. gate item 1 pools the SD over the two levels compared (your text was silent; over all six levels it would fail by nominal arithmetic): is this what you meant? 2. Are the workdoc's listed open
+choices acceptable? 3. Anything that would make the gate verdict wrong or misleading? Ranked list with file:line, or say "launch". At most 350 words.
+
+### Answer
+**Launch.** Reviewed `recall-v5.2` at `bceed15`. No verdict-changing defect found. No files changed, simulations run or gate statistics computed.
+
+**1. Pooling — yes.** `tools/factory_des/gate.py:45–61` implements the intended comparison. Each adjacent revenue fall should be measured against the individual-response dispersion at those two levels, including input variation. Saturation at 5 and 10 minutes has no bearing on whether 20 and 25 are distinguishable. The original wording was ambiguous. The explicitly recorded pre-run resolution is defensible.
+
+**2. Open choices — accept all fourteen.** `rolled_cusum_modeling_workdoc.md:9237–9258`. In particular, independent gate sampling with replacement, training-only standardization, the Poisson representation of failures, design-weighted averages and freezing the coarse noise estimate before fine simulation are appropriate.
+
+**3. Ranked nonblocking findings**
+
+1. **Interpretation** — `tools/factory_des/gate.py:135–137`, `docs/notes/v518_spec.md:61–62`. “Does not contain the intended contrast” overstates what failure establishes. Prefer “did not establish the intended contrast under the prespecified gate.” Sampling variability or excessive emulator error can cause failure even when structural discrepancy exists. The stopping rule remains absolute.
+2. **Uncertainty** — `tools/factory_des/gate.py:90–99`. Deleting a design changes its level’s weight. For a linear pooled mean, the implemented jackknife variance is \(\sum_L (n_L-1)^2s_L^2/[n_L(N-1)^2]\), whereas fixed-stratum weighting gives \(\sum_L n_Ls_L^2/N^2\). The reported SE is slightly understated here. Treat margin ratios as approximate diagnostics, especially near a maximum’s switching point.
+3. **Unbiasedness** — `rolled_cusum_modeling_workdoc.md:9212–9214`. Restrict that claim to the corrected mean-square and operating-variance components. Replications share designs, so the flattened item-1 variance slightly underestimates marginal population variance. Keep the frozen empirical threshold.
+
+None warrants changing the gate, delaying launch or permitting a numerical rerun.
+
+### Action
+Launched as reviewed. The wording of point 1 and the caveats of points 2 and 3 are used in the v5.18 entry of recall_versions.md.

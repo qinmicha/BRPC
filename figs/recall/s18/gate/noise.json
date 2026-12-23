@@ -1,0 +1,1 @@
+{"sigma2": 0.00476964805426997, "sigma": 0.06906263862805974, "runs": 3000, "frozen": {"emulator": "6e28c003b7eed1af82ecbc8efb88dbce45a61da7227ebef444c819c655ce5f76"}, "version": "v5.18 stage 1", "name": "noise", "manifest": "da2a44125e31a494c7d82a9556dd46695a488f52e2a4e6ced8731fd8541adb37", "development": false, "seconds": 0.039775583893060684}

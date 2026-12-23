@@ -1090,3 +1090,17 @@ figs/recall/s17/v5.17/{tables.md, summary.json}. One model, several implementati
 - Caveats: the continuation after n = 6 keeps the particles that set the veto while the existing code redraws them, so the marginal law of the selected estimate can differ (consultation 35); measured,
   the two agree (0.991 [0.962, 1.025]). The development noise tool noise_v517.py takes coverage's tail in the wrong direction; the study summary does not use it.
 - Consequence: new code uses the 1,201-point grid for one calibration parameter; where particles are needed, stratified redraws. v5.12 keeps its frozen particle filter. Nothing about retrieval.
+
+## v5.18 (2026-12-22): FactoryDES-1, stage 1 - the blind gate failed (items 2, 3, 4); the testbed ends, no calibration verdict
+Spec docs/notes/v518_spec.md (consultations 26, 36, 37), code bceed15 (reviews: independent with a third simulator, consultation 38), figs/recall/s18/gate/{gate.md, gate.json}.
+- Revenue identifies theta (item 1 holds). At 15-30 min the structural part is 0.00027 against 0.0021 for four times the emulator error and 0.0012 for a quarter of the operating variance; no single upper level
+  passes item 4 (margins -2 to -3 standard errors, approximate). At 5 min there is structure (0.038), at 25 and 30 min practically none.
+- Meaning: the gate did not establish the intended contrast. Processing variability and failures change queueing, not ten-day revenue, once the line has spare capacity. No evaluation data were generated.
+
+## Diagnostic (2026-12-22, quick, unreviewed): the PlantSim bias at 15-30 min is mostly the emulator's own fitting error
+tools/diag_emulator_bias.py. Prompted by v5.18: if queueing leaves no trace at low load, why is PlantSim 0.7-1.1 min off there?
+- The frozen NN misses its own simulator's held-out rows in the same direction: mean residual +0.035 (standardised) at theta >= 17 min, about as large as on physical rows (+0.017 to +0.040).
+- A Gaussian process fitted to the same 1,600 simulator training rows (no physical row): first-order theta shift on physical rows -0.31 -> +0.18 (15 min), -0.28 -> +0.17 (20), -0.71 -> +0.07 (25),
+  -1.05 -> +0.12 (30); at 5 and 10 min no clear gain (0.37 -> 0.46, -0.19 -> -0.03), and its overall test RMSE is worse (0.258 against 0.189, all in the congested region).
+- So simulator and physical rows agree closely at low load; earlier rounds treated an emulator defect as discrepancy (v5.4 looked at 24 in-box test rows only and could not tell +0.022 from zero).
+- Limits: first-order shifts, not filter runs; one GP, its features chosen by hand; physical rows seen before. Needs a prespecified round.
