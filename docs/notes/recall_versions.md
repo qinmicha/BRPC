@@ -1155,3 +1155,21 @@ Spec docs/notes/v520_spec.md (consultation 42), code 6653eef (independent review
   one left out). Mode 0 is the drift experiment, not the setting of the paper's Table 1 (mode 1 in the original order), as the table first said.
 
 v5.21 launched 2026-12-23. Freeze record figs/recall/s21/freeze.json, sha256 `10f3ecf860f3a7058cc8d531b07fddc1a215482a2216da1445396a292df961e4`, committed while the filter jobs ran and before any score was read. The report of the companion must name the same digest.
+
+## v5.21 (2026-12-23): nine-feature ensembles of five on fresh seeds - FAIL, 12 of 96 conditions missed (readings 1, 2, 4); not adopted, no retuning
+Spec docs/notes/v521_spec.md, code 5ff9bd1 (independent review twice, consultation 46), run 10:21-12:39 CST, all 143 jobs, figs/recall/s21/report.md.
+- Overall theta error clearly lower than with A: RMSE ratio E / A 0.71-0.74 in all eight stream-rule combinations, 0.889 in mode 0; 18 of 20 ensembles lower (16 asked).
+  RMSE veto A -> E: R4 0.717 -> 0.521, R20 0.626 -> 0.452, P4 0.715 -> 0.529, P20 0.642 -> 0.458. From 15 to 25 min it falls from 0.27-0.70 to 0.06-0.12.
+- Missed: RMSE at 5 min in R20, P20 (+0.20 to +0.27, limit +0.05) and P4 (+0.054); interval score at 20 rows (+0.51 to +0.75); early revisit gain R4 (0.0710, limit 0.0734) and R20 (0.0137, limit 0.0224).
+  No verdict turns with one ensemble left out. 6 of 20 ensembles pass everything alone; the spread between training draws is large and sits at 5 min (E - A at 5 min from -0.56 to +1.75).
+- v5.20's E had been a better than average draw at 5 min (R20 veto 0.342, now 0.452 on average over 20).
+- E against F 0.80, 14 of 20 pairs: not separated by the rule (16 asked). E against B 0.98: not separated; B (uses plant labels) is better at 20 rows, E at 4 rows.
+- Companion of v5.12: frozen as planned, unchanged by this result.
+
+Diagnostic after the reading (exploratory; tools/diag_low_theta.py, tools/diag_low_theta_curve.py): the 5-min problem looks like one of the data, not mainly of the network.
+- At the plant's inputs the mean curve of the 100 networks changes by only 0.021 (4 min) and 0.037 (3 and 6 min) of the standardised response against 5 min; two ensembles differ there by 0.033, the noise floor is 0.10. At 10 min
+  the slope is 0.16 per min. Revenue hardly depends on theta below about 6 min; a single 20-row batch cannot tell 2 from 6 min (curve reaches the 0.10 floor only below 2 and above 6 min).
+- The theta that fits a whole level (200 rows) best, against the truth: 5 min mean -0.75, sd 1.04 over the ensembles; at 10-30 min mean at most 0.07, sd at most 0.10. A: -0.55, -0.10, -0.25, -0.30, -0.70, -1.05 at 5 ... 30 min.
+- The mean of all 100 networks as one emulator: within 0.05 min of the truth at every level, 5 min included (there the fit is flat, so this is weak evidence).
+- RMS residual of the ensembles at the truth is 0.06 / 0.12 / 0.02 / 0.01 / 0.01 / 0.01 at 5 ... 30 min: the constant floor 0.10 is far too wide from 15 min on (coverage 1.00 there).
+
