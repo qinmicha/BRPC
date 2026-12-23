@@ -37,4 +37,8 @@ separately is reported beside it.
 
 ## What the outcomes mean
 A pass: the theta error on these rows came largely from one badly fitted file, and the same filter works better with an ordinary fit. Exploratory: the physical rows have been used many times, and the variation between training
-seeds is no independent physical replication. It proves no agreement between simulator and plant. A failure: the offset on simulator rows is real but is not what limits the filter. Neither outcome changes v5.12.
+seeds is no independent physical replication. It proves no agreement between simulator and plant. Neither outcome changes v5.12.
+Amended before the launch, after consultation 43 (first text: "A failure: the offset on simulator rows is real but is not what limits the filter", which does not follow from a single missed condition): one or two narrow misses
+still mean FAIL, the joint claim is then not established. If reading 1 holds, the report calls it exploratory evidence that replacing the file improves the point estimates on these rows. Every missed condition is given with
+its excess and the leave-one-out verdicts; a miss is neither put down to chance nor read as showing that the emulator is irrelevant. No rescue, no retuning. P20 is v5.8's stream with all 200 rows per level, the duplicate
+included, a departure from consultation 42's "180-row geometry" for all four.

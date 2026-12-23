@@ -169,6 +169,7 @@ class Emulators:
             fail("a network of C is not the refit of its training seed")
         self.b, self.c = dict(corrections or {}), {int(s): refit(n) for s, n in (refits or {}).items()}
         self.e = Nine(nine) if nine else None
+        self.digests = {f"net_{n.seed}": hashlib.sha256(n.content()).hexdigest() for n in (*(refits or {}).values(), *nine)}   # as the freeze names them
         self.names = ["A", *(f"B {v}" for v in self.b), *(f"C {s}" for s in self.c), *["D"] * bool(self.c), *["E"] * bool(nine)]
 
     @property

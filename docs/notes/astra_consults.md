@@ -2955,3 +2955,54 @@ The original training log and scaler objects would be especially valuable.
 
 ### Action
 Accepted. The diagnostic's RMS displacements of the refits were too small (signed displacements averaged over repetitions before squaring); corrected. Specification docs/notes/v520_spec.md.
+
+## Consultation 43 (2026-12-23): code review of v5.20 before the launch
+
+### Question
+Consultation 43, code review before launch, read-only. Repo BRPC, branch recall-v5.2, HEAD. Specification docs/notes/v520_spec.md (your design, consultation 42); code tools/recall_refit/, launcher
+figs/recall/logs/s20_v520_run.sh, last section of rolled_cusum_modeling_workdoc.md. An independent reviewer rebuilt the filter and the 96 conditions and found no difference. The study is NOT started.
+1. Look for defects that could change a score, a condition or the verdict, or let anything about a refit's performance on physical rows out before the freeze. Do not use training seeds 52000-52024, stream seeds 3610-3612 or
+   splits 800-829, and do not evaluate any refit on physical responses.
+2. Judge the readings of open points: "at least 16 of 20" = the network's mean RMSE over the eight stream-rule combinations below A's; 16 of 19 with one seed left out; P20 on v5.8's 200-row stream; "0.05 min worse at 5 / 10" on RMSE
+   at that level; interval score over 5-25 min; B undefined for P20 and mode 0.
+3. All 96 conditions are required and the interval score has no margin. Say now, before results, how a failure by one or two narrow conditions with a clear RMSE gain is to be read, so that nobody argues it afterwards.
+End with "Launch" or "Do not launch" and the blocking points. At most 600 words; mark computed against inferred.
+
+### Answer
+#### Consultation 43 — v5.20 pre-launch review
+
+**Computed.** Reviewed `recall-v5.2`, HEAD `5486e0b`, read-only. I used BRPC for in-memory checks with fabricated inputs. No prohibited seeds or splits, no physical-response evaluation, no file changes.
+
+#### Findings
+
+1. **High — the freeze guard accepts a substitute record.** `filters.py:87–94`. I confirmed with a dummy object that `{"development": False}` alone gets past the guard. Even a study manifest could therefore be mistaken for a freeze record. `test_v520.py:546` explicitly accepts this substitute. The actual launcher is protected by `run_v520.py:309–335`, which checks the digests before constructing the stream. I found no premature evaluation through that route. Require a verified freeze tied to the loaded networks at the real-response interface.
+
+2. **High — the automatic scientific conclusion is too strong.** `report.py:23–37`, specification lines 38–40, and `test_v520.py:879–881`. A single interval-score miss currently produces the categorical conclusion that the simulator offset does not limit the filter. That conclusion does not follow. Amend all three before results.
+
+3. **Computed — the 96 conditions work individually.** I independently constructed 96 fabricated cases, each violating exactly one distinct condition. Every case failed correctly (26 + 64 + 4 + 2). However, `scores.py:169–172` and `run_v520.py:381–385` also accept an incomplete list of 95 passing conditions. The current builder supplies all 96. Add a completeness assertion as protection against future omissions.
+
+4. **Computed — two reporting details.** With exactly 16 improving networks, removing a winner correctly changes PASS to FAIL, but `report.py:68–74` displays no changed condition. Also, an interval-score increase of \(5\times10^{-10}\) passes and \(2\times10^{-9}\) fails. I accept the documented \(10^{-9}\) numerical tolerance. No additional margin.
+
+5. **Computed — launch readiness.** HEAD's fault 64 has zero matching source strings. The existing uncommitted correction in `faults_v520.py:101` fixes that mismatch. I confirmed the launch guard currently refuses the dirty checkout.
+
+#### Open points — inferred judgment
+
+I accept all six readings.
+
+- Strictly lower arithmetic mean of the eight RMSEs in minutes, with 16/20 required and 16/19 after omission.
+- P20 uses v5.8's 200 rows per level, including the duplicate. Record this departure from consultation 42 explicitly.
+- The 0.05-minute safeguard applies to level-specific RMSE at 5 and 10 separately.
+- Interval score and coverage safeguards use 5–25 minutes.
+- B remains undefined for P20 and mode 0.
+
+I found no further score-changing discrepancy in the training, filter, pairing or aggregation paths.
+
+#### Interpretation fixed before results
+
+**One or two narrow misses still mean FAIL.** A clear RMSE gain establishes exploratory evidence that replacing the deployed file improves point estimation on these rows. The joint claim remains unestablished. Report each missed condition, its exact excess and leave-one-out sensitivity. Neither dismiss the misses as chance nor infer that the emulator is irrelevant. No rescue, retuning, or change to v5.12.
+
+**Do not launch** — strengthen the freeze guard, correct the predetermined outcome language, and commit the outstanding fault-test correction.
+
+### Action
+All points taken before the launch: refits meet real responses only with the freeze record that names exactly the loaded networks by digest; the failure text of the specification, the report and the tests amended (marked in
+the specification); the 96 conditions must be complete; a turn of the "16 of 20" condition is shown; every miss is printed with its excess; the fault text corrected.

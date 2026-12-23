@@ -543,7 +543,14 @@ def t_real():
     words = "only in the study, after the freeze"
     ok("refits on a stream marked real: refused without a freeze record and with a development run's", all(refused(lambda: F.record(st, emu, z), words)
        for emu in (N.Emulators(c), N.Emulators(nine=nine)) for z in (None, {}, dict(development=True), dict(development=None))))
-    ok("... accepted with a study's; A needs none", F.record(st, N.Emulators(c), dict(development=False))[0]["stat"].shape[0] == 5 and F.record(st, N.Emulators())[0]["s2"].shape == (1, 6))
+    emu = N.Emulators(c)
+    good = dict(development=False, name="freeze", networks={f"net_{s}": dict(sha256=hashlib.sha256(n.content()).hexdigest()) for s, n in c.items()})
+    k, one = f"net_{NET}", dict(sha256="0" * 64)
+    less = {a: v for a, v in good["networks"].items() if a != k}
+    ok("... refused with a study's manifest, without the networks, with another network, one less or one more", all(refused(lambda: F.record(st, emu, z), words) for z in (
+        dict(development=False), dict(good, name="manifest"), {**good, "networks": None}, dict(good, networks={**good["networks"], k: one}), dict(good, networks=less),
+        dict(good, networks={**good["networks"], "net_1": one}), dict(good, development=True))))
+    ok("... accepted with the freeze record of these networks; A needs none", F.record(st, emu, good)[0]["stat"].shape[0] == 5 and F.record(st, N.Emulators())[0]["s2"].shape == (1, 6))
     W, b = c[NET].weights[-1]
     st.real, broken = False, c[NET]._replace(weights=(*c[NET].weights[:-1], (W, b * np.nan)))
     ok("a network that gives no number stops the job", refused(lambda: F.record(st, N.Emulators({NET: broken})), "not finite"))
@@ -878,7 +885,9 @@ def t_report():
         line, want, want30 = text.split("\n"), by_loops(T_, seeds), by_loops(T30, seeds)
         ok(f"{what}: the report begins with the verdict, which names the readings that fail, says what the specification says it means and that v5.12 stays", line[0].startswith("# v5.20")
            and line[2].startswith(words) and ("largely from one badly fitted file" in line[2] and "no independent physical replication" in line[2]) == (not readings)
-           and ("is real but is not what limits the filter" in line[2]) == bool(readings) and "v5.12 is not changed by either outcome" in line[2] and "DEVELOPMENT" not in text)
+           and ("The joint claim is not established" in line[2] and "does not show that the emulator is irrelevant" in line[2]) == bool(readings)
+           and ("Reading 1 holds: exploratory evidence" in line[2]) == (bool(readings) and "1" not in readings)
+           and next(v for v in line if v.startswith("Missed: ")).count(", excess ") == sum(not w[5] for w in want) and "v5.12 is not changed by either outcome" in line[2] and "DEVELOPMENT" not in text)
         t = tables(text)
         first, every = t[0][1], t[1][1]
         ok("... the four readings with the number of their conditions, of the missed ones and yes or no", [(v["reading"], v["conditions"], v["missed"], v["holds"]) for v in first] == [
@@ -924,6 +933,18 @@ def t_report():
     broken["C 5", "R4", "flat", "coverage 20"][1, 3] = np.nan
     ok("a condition without a number is no verdict: refused, which one is said", stops(lambda: RUN.numbers(r["main"])) == "" and stops(
         lambda: RUN.numbers(RUN.results(dict(all=broken, no30=broken), seeds)["main"])) == "recall_refit: no number, so no verdict: R4 flat, coverage at 20 min, A - C")
+    cut_ = lambda f: dict(r["main"], conditions=f(r["main"]["conditions"]))
+    ok("a condition that is missing, or stands there twice in the place of another, is no verdict", all("not the conditions of the specification" in stops(lambda: RUN.numbers(cut_(f)))
+       for f in (lambda v: v[:-1], lambda v: v[1:], lambda v: [v[1], *v[1:]], lambda v: [*v, v[0]])))
+    T16 = made_table(seeds, g)                           # exactly 16 networks better than A: without one of them the condition turns
+    for s in (17, 18, 19, 20):
+        for p in S.STREAMS:
+            for law in ("flat", "veto"):
+                T16[f"C {s}", p, law, "rmse"] = T16["A", p, law, "rmse"] + 1e-6
+    x = made_report(T16, T16, seeds)[0]
+    turns = {v["left out"]: v["conditions that turn"] for v in dict(tables(made_report(T16, T16, seeds)[1]))["The verdict with every training seed left out"]}
+    ok("... the number of better networks is among the conditions that can turn", next(c["value"] for c in x["main"]["conditions"] if "networks" in c["what"]) == 16
+       and all(("networks" in turns[str(s)]) == (s <= 16) for s in seeds), str(turns))
     dev = made_report(T_, T30, seeds, True)[1].split("\n")
     ok("a development run says in the title and before anything else that it says nothing about the refits", "artificial responses" in dev[0]
        and dev[2].startswith("**DEVELOPMENT RUN ON ARTIFICIAL RESPONSES, nothing about the plant or the refits.**") and "v5.12" not in dev[2])

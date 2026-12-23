@@ -122,6 +122,9 @@ def gain(T: dict, arm: Arm, part: str) -> float:
     return value(T, arm, part, "flat", "rev") - value(T, arm, part, "veto", "rev")
 
 
+ASKED = {"1": 26, "2": 64, "3": 4, "4": 2}               # conditions per reading
+
+
 def needed(networks: int) -> int:
     return math.ceil(LIMITS["networks"] * networks - TOL)
 

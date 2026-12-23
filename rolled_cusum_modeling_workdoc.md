@@ -9747,3 +9747,7 @@ with C), the mean curves, distances and selections; nothing had to be cut.
 
 **Independent review.** No finding that changes a number. A separate filter and a separate implementation of the 96 conditions agree everywhere they were compared (300 made-up tables, a development launch). Changed after it: the
 5-25 min mask has a tolerance, every imported module of the five packages is in the manifest, three sentences.
+
+**Consultation 43, before the launch.** Refits meet the plant's responses only with the study's freeze record, and only if it names exactly the loaded networks by digest (`filters.frozen_in`). The report stops unless it has the 96
+conditions, none twice; it lists every miss with its excess, shows when a left-out network turns the "16 of 20" condition, and says of a failure what the amended specification says. 165 injected faults, 197 checks with the
+smoke; the study's numbers are bit for bit those of the code before (development launch).

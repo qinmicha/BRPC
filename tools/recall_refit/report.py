@@ -31,10 +31,18 @@ def verdict(main: dict, networks: int, development: bool) -> str:
         k = [f"{r} ({SC.READINGS[r]})" for r in main["failed"]]
         word = (f"FAIL: reading{'s' * (len(k) > 1)} {' and '.join(k) if len(k) < 3 else ', '.join(k)} of four {'do' if len(k) > 1 else 'does'} not hold for "
                 f"C, the {networks} ordinary refits, against A, the file in use ({main['missed']} of {main['asked']} conditions missed)",
-                "The offset on simulator rows is real but is not what limits the filter. No rescue arm, no retuning.")
+                "The joint claim is not established, also if only one or two conditions are missed narrowly: a miss is not put down to chance, and it does not "
+                "show that the emulator is irrelevant. " + ("Reading 1 holds: exploratory evidence that replacing the file improves the point estimates on these "
+                "rows. " if main["met"]["1"] else "") + "No rescue arm, no retuning.")
     if development:
         return f"**DEVELOPMENT RUN ON ARTIFICIAL RESPONSES, nothing about the plant or the refits.** On these numbers: {word[0]}."
     return f"**{word[0]}.** {word[1]} v5.12 is not changed by either outcome."
+
+
+def misses(main: dict) -> str:
+    """Every missed condition with its excess over the limit (consultation 43)."""
+    rows = [f"{c['setting']}, {c['what']}: {c['value']:.8g}, limit {c['op']} {c['limit']:.5g}, excess {abs(c['value'] - c['limit']):.4g}" for c in main["conditions"] if not c["met"]]
+    return "Missed: " + ("; ".join(rows).replace("nan", "-") or "none") + "."
 
 
 def readings(r: dict) -> List[str]:
@@ -66,10 +74,11 @@ def by_network(r: dict) -> List[str]:
 
 
 def left_out(r: dict) -> List[str]:
-    full = {(c["setting"], c["what"]): c["met"] for c in r["main"]["conditions"] if "networks" not in c["what"]}
+    key = lambda c: (c["setting"], "networks" if "networks" in c["what"] else c["what"])
+    full = {key(c): c["met"] for c in r["main"]["conditions"]}
     rows = []
     for s, x in r["spread"]["left_out"].items():
-        turned = [f"{c['setting']}: {c['what']} ({num(c, c['value'])})" for c in x["conditions"] if full.get((c["setting"], c["what"]), c["met"]) != c["met"]]
+        turned = [f"{c['setting']}: {c['what']} ({num(c, c['value'])})" for c in x["conditions"] if full[key(c)] != c["met"]]
         rows.append([str(s), "PASS" if x["passed"] else "FAIL", some(x["failed"]), str(x["missed"]), "; ".join(turned) or "-"])
     return table(["left out", "verdict", "readings that fail", "conditions missed", "conditions that turn"], rows)
 
@@ -133,7 +142,7 @@ def report(r: dict, m: dict, freeze: Dict[str, str]) -> str:
              f"truth. Averages: splits, then stream seeds, then C's {len(seeds['refits'])} training seeds; ratios and differences last.", "",
              "## The four readings, C against A", *readings(r),
              "Every condition (all are required). The last five columns have no role: the condition for each network alone, and with every batch at 30 min left "
-             "out.", *conditions(r),
+             "out.", *conditions(r), misses(r["main"]), "",
              "## Without a role from here on", "", "### Every training seed alone", *by_network(r),
              "Averaged over the eight stream-rule combinations " + f"{sum(x['average'] for x in r['better'].values())} networks have a lower RMSE than A; "
              f"{sum(x['separately'] == 8 for x in r['better'].values())} have a lower one in each of the eight separately. All values are at the end.",

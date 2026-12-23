@@ -379,7 +379,10 @@ def results(T: dict, seeds: Sequence[int]) -> dict:
 
 
 def numbers(main: dict) -> None:
-    """Stops if a condition has no value or no limit: a defect is no verdict."""
+    """Stops if a condition is missing or twice there, or has no value or no limit: a defect is no verdict."""
+    n = {k: len({(c["setting"], c["what"]) for c in main["conditions"] if c["reading"] == k}) for k in SC.ASKED}
+    if n != SC.ASKED or len(main["conditions"]) != sum(SC.ASKED.values()):
+        fail(f"not the conditions of the specification, so no verdict: {n}")
     bad = [f"{c['setting']}, {c['what']}" for c in main["conditions"] if not (math.isfinite(c["value"]) and math.isfinite(c["limit"]))]
     if bad:
         fail(f"no number, so no verdict: {'; '.join(bad[:4])}" + " ..." * (len(bad) > 4))

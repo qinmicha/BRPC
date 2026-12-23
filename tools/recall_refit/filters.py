@@ -84,11 +84,18 @@ class Arm(A.GridArm):
         return dict(out, pit=(pit, below(self.g, A.G.mix(self.U, self.H, A.W), x) if sel else pit))
 
 
+def frozen_in(freeze: Optional[dict], emu: Emulators) -> bool:
+    """Is this the freeze record of a study, and are its networks, all of them and by their digests, the ones loaded here?"""
+    f = freeze or {}
+    named = {k: v.get("sha256") for k, v in f["networks"].items()} if isinstance(f.get("networks"), dict) else None
+    return f.get("development") is False and f.get("name") == "freeze" and named == emu.digests
+
+
 def record(st: SimpleNamespace, emu: Emulators, freeze: Optional[dict] = None) -> tuple:
     """(arrays, seconds) of a stream.  Arrays: S.queries' columns, fired, win, k, d2 (nan from n = 7 on); stat [emulators, FILTER_LAWS, batches,
     STATS] in minutes; ev [emulators, batches] = log Z(H) / Z(U), -inf where the rule does not fire; s2 [emulators, batches].  freeze: the record the
     networks were loaded with."""
-    if st.real and emu.refitted and (freeze is None or freeze.get("development") is not False):
+    if st.real and emu.refitted and not frozen_in(freeze, emu):
         fail("refits meet the plant's responses only in the study, after the freeze")
     t0, sh = time.perf_counter(), Shared(st.batches, emu)
     out, _ = A.run(sh, st.segments, {k: Arm(sh, k, st.theta) for k in emu.names})
