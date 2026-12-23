@@ -9341,8 +9341,8 @@ code): 133 rows. Response scale, fitted again to the rows of every fit:
 
     z = sign(y) log(1 + |y| / c),   c = median |y| of the non-zero y        u = (z - mean z) / sd z   (population sd)
 
-Errors of ALL candidates are measured on one common scale, that of the 1,600 rows, which is the frozen network's: a prediction goes from the scale of
-its fit through dollars to the common one. No fit uses the common scale, only the final one, whose rows are these 1,600.
+Errors of ALL candidates are measured on one common scale: in a choice that of the training set it is made from, in the outer check and the final
+choice that of the 1,600 rows, which is the frozen network's. A prediction goes from the scale of its fit through dollars to the common one.
 
 **The candidates.** Nine features: W, R, M1, M2, Q, theta, 100 / theta, 10 W / (M1 theta), 10 W / (M2 theta); each minus its mean, divided by its
 population sd over the rows of the fit.
@@ -9485,7 +9485,9 @@ upper is 0.13 min here).
 5. After a failure: no final fit, no variance, the 400 rows stay unread.
 6. Theta grid 1/50 min; the first of equal minima; d is kept in whole steps, so ties and limits met exactly are exact. No tolerance anywhere.
 7. Response RMSE without the weight 4, which the specification gives to d_L only.
-8. One common scale for all candidates, that of the 1,600 rows, those left out included: a unit of measurement that no fit sees. The mean of the five
+8. One common scale for all candidates: every choice is measured on the scale of its own training rows (consultation 40: the constant inside the
+   logarithm changes the relative weight of errors, so with the scale of all rows the rows left out could change a choice), the outer check and the
+   final choice on that of the 1,600 rows. The simulation of the outer check still uses the scale of all rows throughout. The mean of the five
    networks and the blend are taken on the standardised scale of the fit.
 9. Whatever the recipe does not record (above); one seed per network for PyTorch and for the 10 % that stop the training.
 10. The process: start, bounds and bound handling (above); the job stops if K a = y is solved worse than 1e-3 (rounding alone reaches 2e-5 at the
@@ -9510,7 +9512,7 @@ upper is 0.13 min here).
   The specification says so.
 - The variance comes from fits on 1,200 rows, the frozen emulator from 1,600: it is a little too large, if anything.
 
-**Checks** (`test_v519`, 200 with a smoke, 73 s; development seeds and artificial responses only; the 1,600 real responses are read in two places, to
+**Checks** (`test_v519`; development seeds and artificial responses only; the 1,600 real responses are read in two places, to
 compare the scale and the transforms with the old code). Rows, scale and box = the frozen network's code. Folds: on the real design and on one with
 260 repeated input vectors, equal inputs together, numbers per level, side of the box and both even within the bound; over 400 draws every row is in
 every fold equally often. Candidate 1: weights = `NNModelTorchStd.fit` bit for bit on 1,280, 300 and 150 rows, ended by the stopping rule and by the
@@ -9518,8 +9520,8 @@ last epoch. Candidate 3: hyperparameters, likelihood and predictions = scikit-le
 likelihood = a normal density whose covariance is built entry by entry, its gradient = finite differences. d_L, RMSE, safeguards, choice and outer
 check = loops over the raw curves on made-up cases that end with each of the four candidates; equal minima, ties, limits met exactly and missed by one
 step; every safeguard alone keeps a candidate out and fails the check; no candidate left gives candidate 1 and a failed check. LEAKAGE: other
-responses AND inputs in the rows of an outer fold move no fit on the other rows, the refit included, not by a bit, and the predictions there only
-through the common scale, in dollars not at all; other responses in one inner fold leave the fit without that fold as it is and move all others.
+responses AND inputs in the rows of an outer fold move no fit on the other rows, the refit included, not by a bit, nor the predictions and
+errors a choice there is made from; other responses in one inner fold leave the fit without that fold as it is and move all others.
 Variance: = scipy's optimiser, 300 random cases, floor and cross-fitting by loops, the audit by loops. Interface: file written, read back and compared
 with the fit evaluated pair by pair for candidates 2, 3 and 4; its transforms = `PlantSimEmulator`'s bit for bit. Runner: a small study with stand-in
 seeds told again from its arrays by independent loops, once with a pass, once with a failed check and once with candidate 1 as the final choice; order
@@ -9527,7 +9529,7 @@ of the parts, tampered records, arrays, frozen file; other code, data, specifica
 400 rows are read once, by the report, after the file is there; no process of the runner can open a file of physical rows; the log and the jobs' texts
 hold no result; the same fit in three processes, the same bytes.
 
-Each of 129 faults injected on purpose is caught (`faults_v519`, 651 s), 126 by a check that says so and three because the code itself stops. Found on
+Each of 132 faults injected on purpose is caught (`faults_v519`). Found on
 the way and closed. In the code: the variance regression gave up on harmless residuals, because it waited for a step below 1e-9 where rounding already
 hid every gain; the limit on the residual of K a = y, first 1e-5, would have stopped a job at the worst conditioned corner of the bounds through
 rounding alone (now 1e-3). In the checks: the pooling of the cross-validations never changed a choice in the small study, and the choices of the
@@ -9544,7 +9546,12 @@ not tried.
 **If a numerical guard stops the study (written before the launch, after the independent review).** A stop in the cross-validation (residual of K a = y,
 a value that is not finite): there is no choice yet; only the guard may be changed, the change is written here, and all 26 jobs run again in an empty
 folder. A stop in the final part (variance regression, final fit): choice.json stands as it is and is not computed again with other numbers; only the
-part that stopped may be repaired. No candidate, budget, bound or limit changes in either case.
+part that stopped may be repaired, with a written numerical reason and a second manifest that names the first and the digests of choice.json and the
+cross-validations (by hand: no code for it exists). No candidate, budget, bound or limit changes in either case.
 
 **Independent review.** No blocking finding. Choice, verdict and folds told again by a separate implementation, no disagreement. Then changed: the
 gain needs a reference above zero; `Frozen.load` needs the digest; the report also gives the frozen process's numerics; one docstring.
+
+**Consultation 40.** Blocked the first version: the scale of a choice (choice 8 above), now closed and tested bit for bit. Also: a choice.json that
+contradicts itself is not frozen; the variance audit is descriptive, because the residuals behind a row's variance come from means that may have used
+that row. choice.json holds the job's seconds, so the frozen file of a repeated run has the same numbers but another digest.

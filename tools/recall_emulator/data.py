@@ -7,8 +7,8 @@ only from held_out(), which the runner calls after the choice has been frozen.  
 and the physical box is written down here from the design ranges.
 
 Response scale: z = sign(y) log(1 + |y| / c), c = median |y| of the non-zero responses, then (z - mean) / sd with the population sd.  Every fit has
-the scale of its own training rows.  Errors and theta displacements of ALL candidates are measured on one common scale, that of the 1,600 rows, which
-is the frozen network's (Scale.fit(training().y)); it is a unit of measurement and no fit sees it, except the final one, whose rows are those 1,600."""
+the scale of its own training rows.  Errors and theta displacements of ALL candidates are measured on one common scale: for a choice that of
+the training set it is made from, for the outer check that of the 1,600 rows, which is the frozen network's (Scale.fit(training().y))."""
 from __future__ import annotations
 
 from pathlib import Path

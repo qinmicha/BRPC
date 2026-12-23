@@ -89,14 +89,16 @@ FAULTS = [
                                                                                       'for r in rows if all(s["ok"] for s in r["safeguards"][:-1])]')),
     ("no safeguards in the choice", "t_measure t_choice", (CH, 'for r in rows if all(s["ok"] for s in r["safeguards"])]', "for r in rows]")),
     ("ties: the higher number", "t_choice", (CH, 'key=lambda c: (int(p["upper"][c - 1]), c)', 'key=lambda c: (int(p["upper"][c - 1]), -c)')),
-    ("the outer check without the safeguards", "t_choice", (CH, "ok=within(a, b, GAIN)), *safeguards(p, 0, 1)]", "ok=within(a, b, GAIN))]")),
-    ("the outer check with a gain of 5 %", "t_choice", (CH, "ok=within(a, b, GAIN))", "ok=within(a, b, (95, 100)))")),
+    ("the outer check without the safeguards", "t_choice", (CH, "ok=int(b) > 0 and within(a, b, GAIN)), *safeguards(p, 0, 1)]", "ok=within(a, b, GAIN))]")),
+    ("the outer check with a gain of 5 %", "t_choice", (CH, "ok=int(b) > 0 and within(a, b, GAIN))", "ok=within(a, b, (95, 100)))")),
     ("the outer check the other way round", "t_choice", (CH, 'a, b = p["upper"]', 'b, a = p["upper"]')),
     # ---- leakage
     ("the inner fits see the fold they are judged on", "t_leak", (RU, "L.fit(rows.take(fold != j), (*key, j), budget)", "L.fit(rows, (*key, j), budget)")),
     ("the refit sees the outer fold", "t_leak", (RU, 'L.fit(inside, (seed, k, 0, INNER), m["budget"])', 'L.fit(rows, (seed, k, 0, INNER), m["budget"])')),
-    ("the common scale of the errors is the inside rows'", "t_leak", (RU, "    inside = rows.take(~out)\n    fold = [",
-                                                                     "    inside = rows.take(~out)\n    common = D.Scale.fit(inside.y)\n    fold = [")),
+    ("a choice is measured on the scale of all rows", "t_leak", (RU, "within = D.Scale.fit(inside.y)", "within = common")),
+    ("the refit is measured on the scale of its own rows", "t_leak", (RU, "L.evaluate(f, rows.take(out), common, C.minutes())", "L.evaluate(f, rows.take(out), within, C.minutes())")),
+    ("a choice compares with responses on the scale of all rows", "t_runner", (RU, 'D.Scale.fit(rows.y[a["inside"]]).of(rows.y[a["inside"]])', 'y[a["inside"]]')),
+    ("a choice that contradicts itself is frozen", "t_runner", (RU, 'if c["passed"] != (c["outer"]["passed"] and c["choice"]["chosen"] != 1)', 'if False and (c["outer"]["passed"] and c["choice"]["chosen"] != 1)')),
     ("the repeated cross-validations have the same networks", "t_leak", (RU, '(seed, k, r), m["budget"]) for r, v', '(seed, k, 0), m["budget"]) for r, v')),
     # ---- the choice's job
     ("the choice of an outer fold looks at the outer fold", "t_runner",
@@ -149,7 +151,7 @@ FAULTS = [
     ("the interface with inputs first", "t_frozen", (FR, "np.tile(X, (len(t), 1)), np.repeat(t, len(X))", "np.repeat(X, len(t), axis=0), np.tile(t, len(X))")),
     ("theta outside 1-30 min is clipped in silence", "t_frozen", (FR, "        if not ((t >= LEVELS[0] - EDGE)", "        if False and not ((t >= LEVELS[0] - "
                                                                                                                "EDGE)")),
-    ("another file is accepted", "t_frozen", (FR, "if sha256 is not None and hashlib", "if False and hashlib")),
+    ("another file is accepted", "t_frozen", (FR, "if hashlib", "if False and hashlib")),
     ("the frozen blend with exchanged shares", "t_frozen", (FR, "g = blend_weight(theta) if g is None", "g = 1.0 - blend_weight(theta) if g is None")),
     ("the frozen blend evaluates both parts everywhere", "t_frozen", (FR, "on = share > 0", "on = share >= (0.0 if self.candidate == 4 else 1.0)")),
     # ---- guards and records

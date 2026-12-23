@@ -509,10 +509,15 @@ def t_leak():
     X[out, 1] += np.where((D.in_box(X[out]) & (X[out, 1] >= 100)) | (X[out, 1] >= 150), -1, 1)               # every row, and each stays in its stratum
     assert np.array_equal(D.in_box(X), D.in_box(base.X)) and (X[out] != base.X[out]).any(1).all()
     r2, a2 = digests(y, X)
-    ok("other responses and inputs of the rows of the outer fold: not one fit on the other rows moves, nor any prediction there but for the common scale", r2["fits"] == rec["fits"]
-       and not near(a2["pred"], arr["pred"], 1e-6))
-    dollars = lambda a, y_: D.Scale.fit(y_).dollars(a["pred"])
-    ok("... in dollars the predictions inside are the same", near(dollars(a2, y) / 1e5, dollars(arr, base.y) / 1e5, 1e-9))
+    ok("other responses and inputs of the rows of the outer fold: not one fit on the other rows moves, nor a prediction or an error the choice is made from, by a bit", r2["fits"] == rec["fits"]
+       and np.array_equal(a2["pred"], arr["pred"]) and np.array_equal(a2["sse"], arr["sse"]))
+    one = D.Scale.fit(base.y[inside])
+    with Small():
+        f0, f1 = L.fit(base.take(inside[inner[0] != 0]), (9250, 1, 0, 0), "small")[0], L.fit(base.take(inside), (9250, 1, 0, 4), "small")[0]
+        p0, s0 = L.evaluate(f0, base.take(inside[inner[0] == 0]), one, C.minutes())
+        p1, s1 = L.evaluate(f1, base.take(out), D.Scale.fit(base.y), C.minutes())
+    ok("... the measures of a choice are on the scale of the training set's own rows, the refit's on that of all rows", one != D.Scale.fit(base.y)
+       and np.array_equal(arr["pred"][0][:, inner[0] == 0], p0) and np.array_equal(arr["pred_out"], p1) and np.array_equal(arr["sse_out"], s1))
     for j in (0, 3):
         y = base.y.copy()
         y[inside[inner[0] == j]] += 1e4
@@ -725,6 +730,11 @@ def t_runner():
                 ok(f"{words}: nothing is fitted or frozen, the 400 rows are not read, the report says that v5.19 stops here", not rec["frozen"]
                    and not (out / "emulator.npz").exists() and not small.held and words in text.split("\n")[2] and "stops here" in text.split("\n")[2]
                    and "held-out simulator rows (" not in text and whole(text) and not json.loads((out / "choice.json").read_text())["passed"])
+                old = (out / "choice.json").read_text()
+                (out / "choice.json").write_text(json.dumps(dict(json.loads(old), passed=True)))
+                ok("... a choice.json whose verdict contradicts its conditions is not frozen", refused(
+                    lambda: go("run", "final", "--out", out, "--study"), "contradicts itself") and not (out / "emulator.npz").exists())
+                (out / "choice.json").write_text(old)
             with forced(True, 2):
                 for n in ("choice", "final", "report"):
                     quiet(go, "run", n, "--out", out, "--study")
@@ -748,13 +758,14 @@ def _oracle(out, recs, small, rows, frozen) -> None:
     """The records of a small study from its arrays, by loops, and the frozen file from its residuals."""
     y, box, n = D.Scale.fit(rows.y).of(rows.y), D.in_box(rows.X), len(rows.y)
     cv = {f.stem[3:]: dict(np.load(f)) for f in out.glob("cv_*.npz")}
-    sets = lambda a, i: [C.measures(rows.X[i], rows.theta[i], y[i], a["pred"][r], a["sse"][r]) for r in range(3)]
-    proc, picks, alone = [], {}, []
+    sets = lambda a, i: [C.measures(rows.X[i], rows.theta[i], D.Scale.fit(rows.y[i]).of(rows.y[i]), a["pred"][r], a["sse"][r]) for r in range(3)]
+    proc, picks, alone, values = [], {}, [], {}
     for s in small.seeds:
         outer, pred, sse = RUN.outer_folds(rows, s), np.full((2, n), np.nan), np.zeros((2, 30, 146))
         for k in range(5):
             one, a = sets(cv[f"{s}_{k}"], np.flatnonzero(outer != k)), cv[f"{s}_{k}"]
-            picks[s, k] = C.choose(C.pool(one))["chosen"]
+            made = C.choose(C.pool(one))
+            picks[s, k], values[s, k] = made["chosen"], [[q["upper"], *([v["value"], v["reference"]] for v in q["safeguards"])] for q in made["candidates"]]
             alone.append([C.choose(C.pool([v]))["chosen"] for v in one])
             for q, w in enumerate((picks[s, k], 1)):
                 pred[q, outer == k] = a["pred_out"][w - 1]
@@ -764,6 +775,8 @@ def _oracle(out, recs, small, rows, frozen) -> None:
     ok("... the outer check: in every outer fold the refit of the candidate chosen on the other rows, against the refitted network, both on rows they have not "
        "seen, pooled over the seeds", near(pairs(c["outer"]["conditions"]), pairs(C.outer_check(C.pool(proc))["conditions"]), 1e-12)
        and {(r["seed"], r["outer"]): r["chosen"] for r in c["inner"]} == picks and len({*picks.values()}) > 1, str(picks))
+    ok("... the numbers every inner choice was made from, on the scale of its own training rows", all(near(q["upper"], w[0], 1e-12) and near(
+        pairs(q["safeguards"]), w[1:], 1e-12) for r in c["inner"] for q, w in zip(r["candidates"], values[r["seed"], r["outer"]])) and len(c["inner"]) == len(values))
     ok("... a choice pools its cross-validations: alone they do not all choose the same", [v for v in picks.values()] != [v[0] for v in alone]
        and any(len({*v}) > 1 for v in alone), str(alone))
     ok("... every seed alone beside it", [r["seed"] for r in c["seeds_alone"]] == list(small.seeds) and all(

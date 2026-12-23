@@ -332,8 +332,9 @@ def cv_job(name: str, m: dict) -> tuple:
     rows = D.training(artificial_seed(m))
     common, out = D.Scale.fit(rows.y), left_out(rows, seed, k)
     inside = rows.take(~out)
+    within = D.Scale.fit(inside.y)                       # a choice is measured on the scale of its own rows: nothing of the rows left out enters it
     fold = [inner_folds(inside, seed, k, r) for r in range(REPEATS[m["budget"]])]
-    pred, sse, rec = zip(*(cross_validate(inside, common, v, (seed, k, r), m["budget"]) for r, v in enumerate(fold)))
+    pred, sse, rec = zip(*(cross_validate(inside, within, v, (seed, k, r), m["budget"]) for r, v in enumerate(fold)))
     rec, arrays = [r for v in rec for r in v], dict(inside=np.flatnonzero(~out), fold=np.array(fold), pred=np.array(pred), sse=np.array(sse))
     if k != ALL:
         f, r = L.fit(inside, (seed, k, 0, INNER), m["budget"])
@@ -373,7 +374,7 @@ def choice_job(out, m: dict) -> dict:
     def choose(name: str, repeats=slice(None)) -> dict:
         """The choosing procedure on the training set of this job."""
         a = got[name]
-        X, t, v = rows.X[a["inside"]], rows.theta[a["inside"]], y[a["inside"]]
+        X, t, v = rows.X[a["inside"]], rows.theta[a["inside"]], D.Scale.fit(rows.y[a["inside"]]).of(rows.y[a["inside"]])
         return C.choose(C.pool([C.measures(X, t, v, p, s) for p, s in zip(a["pred"][repeats], a["sse"][repeats])]))
 
     def outside(s: int, *picks) -> tuple:
@@ -410,6 +411,8 @@ def cross_fitted(out, m: dict, rows: D.Rows, candidate: int) -> tuple:
 
 def final_job(out, m: dict) -> dict:
     c = read_json(Path(out) / "choice.json")
+    if c["passed"] != (c["outer"]["passed"] and c["choice"]["chosen"] != 1) or c["outer"]["passed"] != all(r["ok"] for r in c["outer"]["conditions"]):
+        fail("choice.json contradicts itself")
     if not c["passed"]:
         return dict(frozen=False, reason="the outer check failed" if not c["outer"]["passed"] else "the choice on all rows is candidate 1")
     rows, k = D.training(artificial_seed(m)), c["choice"]["chosen"]

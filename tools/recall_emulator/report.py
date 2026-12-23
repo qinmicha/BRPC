@@ -84,8 +84,8 @@ def report(c: dict, f: dict, held: Optional[List[dict]], process: dict, m: dict,
                   f"sd never below {v['floor']:.3g}: {FLOOR_NOTE}; {pc(v['at_floor'])} of the training rows are at it. Coefficients of log v per sd "
                   f"of the column: intercept {v['intercept']:.3g}; " + "; ".join(f"{k} {b:.3g}" for k, b in v["coefficients"].items()) + ".",
                   audit(v["audit"]),
-                  "Load = the larger of W / (M1 theta) and W / (M2 theta). Every row counts once per cross-validation; mean and variance come from "
-                  "fits that have not seen it. An audit, no limit.",
+                  "Load = the larger of W / (M1 theta) and W / (M2 theta). Every row counts once per cross-validation; the row's mean and "
+                  "variance come from fits without its own response, but the residuals the variance is fitted to come from means that may have used it. An audit, no limit.",
                   "## The 400 held-out simulator rows (looked at before v5.19, read only after the freeze: descriptive)", audit(held)]
     lines += [
         "## Without a role: each seed's five outer folds alone",

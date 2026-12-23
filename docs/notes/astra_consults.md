@@ -2761,3 +2761,66 @@ A better shared emulator could substantially improve every method while reducing
 ### Action
 Accepted; the whole-level minimisers were recomputed (tools/diag_emulator_bias.py) and agree. Specification docs/notes/v519_spec.md. v5.12 stays unchanged; a separately frozen companion evaluation is prepared
 only after v5.19 has a result.
+
+## Consultation 40 (2026-12-22): code review of v5.19, stage 1
+
+### Question
+Consultation 40, code review before launch, read-only. Repo BRPC, branch recall-v5.2, HEAD. Specification docs/notes/v519_spec.md (your design, consultation 39); code tools/recall_emulator/, launcher
+figs/recall/logs/s19_v519_select.sh, last section of rolled_cusum_modeling_workdoc.md. An independent reviewer found no blocking defect and rebuilt folds, d_L, choice and verdict separately.
+1. Look for defects that could change the choice, the outer verdict, the frozen file or the variance. Do not run study seeds 3600-3604, do not score candidates on real, held-out or physical rows.
+2. Judge the readings where the specification was silent: (a) each seed is a complete nested cross-validation with its own outer folds; every choice, the final one included, pools the squared errors of five repeated
+   four-fold cross-validations inside its training set; the outer check pools the five seeds; (b) a pass also needs a final choice other than candidate 1; (c) the final fit uses the first seed only;
+   (d) GP noise lower bound 1e-5 kept; (e) the rule for numerical stops at the end of the workdoc section.
+3. The author's simulation says a candidate better above 14 min and merely equal below loses a safeguard by luck in about half the cases. Limits stay as they are. If the outer check fails on a low-theta safeguard only, what may
+   be concluded, and what would be a legitimate next step rather than a rescue?
+End with "Launch" or "Do not launch" and the blocking points. At most 600 words; mark computed against inferred.
+
+### Answer
+#### Consultation 40 — v5.19 pre-launch review
+
+Reviewed `recall-v5.2` at `4df2584`. Read-only, using BRPC. No study seeds, simulator responses, held-out data or physical rows used. The specification precheck and synthetic `t_measure` and `t_choice` checks passed.
+
+#### 1. Findings
+
+**Blocking — outer-fold leakage into selection. Computed.** `run_v519.py:333–336,370–377` fits the common scoring scale on all 1,600 responses, including the 320 excluded from each choice.
+
+The mean and standard deviation cancel from comparisons. The median \(c\) inside the signed logarithm does not. It changes relative error weights, potentially changing both safeguards and displacement minima.
+
+I constructed 1,280 artificial rows with fixed prediction curves and changed only the other 320 responses. Using the production evaluation and choice functions, with five pooled repeats, I obtained
+
+| Common \(c\) | Candidate 2 / NN RMSE, 1–7 | Choice |
+|---:|---:|---:|
+| 99 | 1.05581 | 1 |
+| 101 | 1.04378 | 2 |
+
+The existing leakage test (`test_v519.py:512–515`) explicitly permits this dependence and verifies invariance in dollars only.
+
+**Inferred.** The actual effect is unknown. This violates the requirement that the choosing procedure operate entirely within its outer training set. Fit the inner scoring scale on those 1,280 rows, consistently for predictions, targets and curves. Retain the 1,600-row scale for pooled outer evaluation and final selection. Test invariance of the inner measures and choice themselves.
+
+**Variance — qualification.** The regression, ridge, averaging of squared residuals and SD floor implement the documented formulas. However, `variance.py:107–114` cross-fits the regression on previously constructed residuals. Other folds’ residuals can depend on the omitted fold’s responses through their mean fits. I reproduced this dependence with an artificial mean estimator. The audit therefore lacks end-to-end fold independence. Acceptable as a descriptive audit if explicitly qualified. For fully independent SD predictions, use residuals generated entirely within each outer training set.
+
+**Freezing — hardening.** In a mocked, in-memory runner test, changing `choice.json`’s `passed` to true while retaining `outer.passed=false` produced a frozen file satisfying the report’s digest checks. Validate the decision before freezing. Also, the choice digest includes elapsed seconds, so identical fitted models can produce different artifact hashes. Neither affects an uninterrupted, unmodified launch.
+
+#### 2. Specification readings
+
+**Inferred judgments**
+
+- **(a) Accept.** The outer check evaluates the same repeated selection procedure used finally. Pool squared displacements and residuals before taking roots.
+- **(b) Accept.** Distinguish an outer pass from eligibility to proceed with a new emulator.
+- **(c) Accept.** A predetermined first seed preserves the single-fit target. No seed shopping.
+- **(d) Accept.** Retain the diagnostic’s numerical nugget and report boundary hits. Its value supplies no predictive variance.
+- **(e) Accept in principle.** Require demonstrated numerical justification for guard changes. The manifest currently rejects changed final-fit code, so a final-only repair needs an explicitly linked repair manifest preserving the original choice and CV hashes.
+
+#### 3. Low-theta safeguard failure
+
+**Computed from the workdoc.** The four upper-only improvement scenarios give 42 safeguard failures in 80 correlated cases across 20 worlds. This cannot estimate the probability that an observed failure was accidental.
+
+**Inferred.** Report the upper-region improvement and failure to establish low-region protection. Genuine deterioration remains possible. Stop v5.19, with no freeze or filter study.
+
+A legitimate successor would preregister a better-powered evaluation using fresh simulator rows, particularly replicated low-theta and in-box designs, retaining the limits. No additional seed draws on these rows to reverse the verdict.
+
+**Do not launch — blocking point: outer responses can change the inner choice through the nonlinear scoring scale.**
+
+### Action
+Blocking point accepted: every choice is now measured on the scale of its own training rows; tested bit for bit, checked again by the independent reviewer (who had seen the path and wrongly rated it harmless), all 132 injected
+faults caught. A contradictory choice.json is refused; the variance audit is called descriptive; the repair rule asks for a second manifest. Launched after consultation 41 was sent, results unread until its answer.
