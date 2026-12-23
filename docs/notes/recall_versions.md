@@ -1131,3 +1131,22 @@ tools/diag_frozen_nn.py. nn_std.bundle.joblib against refits of its recorded rec
 - Corrected the same day (consultation 42): the refits' displacements were first given as 0.09 and 0.08 min, because signed values were averaged over the repetitions before squaring.
 - Consultation 42 adds: our loading of the file is right; its errors on the recorded optimisation, validation and test rows fit the recorded split; 64 refits have mean residuals between -0.031 and +0.022, none as
   large as the file's +0.035; one of 16 fits stopped at 50 epochs has the same offset. Too short a training is a credible cause, not a proven one.
+
+## v5.20 (2026-12-23): ordinary refits in place of the one weight file - FAIL (59 of 96 conditions); readings 1, 2, 4 missed, 3 holds
+Spec docs/notes/v520_spec.md (consultation 42), code 6653eef (independent review twice; consultations 43 and 44), figs/recall/s20/{report.md, report.json}. 20 refits, 30 streams each of R4, R20, P4, P20, mode 0.
+- RMSE of an ordinary refit against the file in use: 1.00 (R4 flat), 1.08 (R4 veto), 1.09 to 1.20 elsewhere, 1.41 in mode 0. Only 8 of 20 networks are better on average (16 required); they range from 0.50 to 1.89.
+- The refits do remove the bias at 15-30 min (mean error at 25 min -0.68 -> -0.10; at 20 min -0.27 -> +0.10) but are worse at 5 min (mean error -0.6 -> -1.4 min, RMSE 1.0 -> 1.65 in P4), and differ much from one another there.
+- So the file's offset is what limits the filter at high theta, and the low-theta fit of the six-input recipe is what limits it at 5 min. The file in use is a comparatively good draw at 5 min. The defect explains half of
+  the problem only; the statement of 2026-12-23 that an ordinary refit is the cure was wrong.
+- Without a role, seen after the fact: E, the mean of five networks on nine features (1/theta and the two load ratios added; candidate 2 of v5.19), simulator rows only:
+
+| | A, file in use | B, A + v5.7 correction | C, refits | D, mean of the 20 | E, nine features |
+|---|---|---|---|---|---|
+| R4 veto, RMSE min | 0.745 | 0.593 | 0.802 | 0.765 | 0.423 |
+| R20 veto | 0.640 | 0.410 | 0.761 | 0.690 | 0.342 |
+| P4 veto | 0.734 | 0.579 | 0.802 | 0.765 | 0.424 |
+| P20 veto | 0.637 | - | 0.763 | 0.676 | 0.317 |
+| mode 0 (paper's setting, 20 rows) | 0.872 | - | 1.233 | 0.841 | 0.750 |
+
+  Coverage of E at 5-25 min 0.937 to 0.959 in the four streams (0.833 in mode 0), mean PIT 0.53 to 0.55; mean error at 25 min -0.04 to -0.06, at 5 min -0.51 to -0.65 (like A). It uses no plant label, B does.
+- E is one draw of five training seeds, picked out after the results on rows used many times. It needs a round of its own with other training seeds, and new plant data.

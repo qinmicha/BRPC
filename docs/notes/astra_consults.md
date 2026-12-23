@@ -3006,3 +3006,36 @@ I found no further score-changing discrepancy in the training, filter, pairing o
 ### Action
 All points taken before the launch: refits meet real responses only with the freeze record that names exactly the loaded networks by digest; the failure text of the specification, the report and the tests amended (marked in
 the specification); the 96 conditions must be complete; a turn of the "16 of 20" condition is shown; every miss is printed with its excess; the fault text corrected.
+
+## Consultation 44 (2026-12-23): the changes to v5.20 before its results were read
+
+### Question
+Consultation 44, read-only follow-up to consultation 43. Repo BRPC, branch recall-v5.2, HEAD (git diff 5486e0b HEAD). Your three launch conditions for v5.20: the freeze guard is tied to the loaded networks by digest
+(filters.frozen_in, networks.Emulators.digests); the failure language is amended in docs/notes/v520_spec.md, report.py and the tests; the fault text is corrected. Also a completeness check of the 96 conditions, the turn of the
+16-of-20 condition, and a line with every miss and its excess. Are the points closed, and did the change open another? Same prohibitions as before; do not read figs/recall/s20: the run is on and its results stay unread until you
+answer. End with "OK, results can be read" or "Blocking" and the points. At most 250 words.
+
+### Answer
+**Consultation 44 — HEAD `6653eef`**
+
+Read-only review completed in BRPC with fabricated inputs. No prohibited seeds or splits, no refit evaluated on physical responses, and `figs/recall/s20` remained unread.
+
+**All three launch conditions are closed for the study.**
+
+- **Freeze.** Verified digest matching for C and E, including rejection of missing, additional and altered networks. The runner independently verifies the freeze before constructing the stream.
+- **Interpretation.** Specification, report and tests agree. A fabricated single interval-score excess of \(2\times10^{-9}\) produced FAIL, retained the exploratory point-estimation finding and left the joint claim unestablished.
+- **Faults.** All 167 edit targets across 165 faults matched exactly once. The corrected coverage fault, now numbered 68, was caught.
+
+**Additional checks passed.** All 96 individual omissions and duplicate replacements were rejected. The 16/20 condition correctly turns when an improving network is omitted. All 96 fabricated excesses printed correctly.
+
+**Two nonblocking limitations.**
+
+1. `networks.py:172` collapses duplicate network seeds into one digest entry. I reproduced acceptance of an extra E network sharing another's seed. The study's prescribed, disjoint seeds exclude this case. The standalone guard also relies on the runner to establish freeze provenance.
+2. `run_v520.py:383–385` checks distinct counts per reading, so an invented condition replacing a required one can escape detection. The current builder supplies exactly the specified conditions.
+
+I found no new defect affecting this study's scores, blindness or verdict.
+
+**OK, results can be read**
+
+### Action
+Results read after this answer. The two limitations are not reachable in this study (disjoint seeds, fixed builder); to be closed if the code is used again.
