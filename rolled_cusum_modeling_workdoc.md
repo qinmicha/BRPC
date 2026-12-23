@@ -9751,3 +9751,279 @@ with C), the mean curves, distances and selections; nothing had to be cut.
 **Consultation 43, before the launch.** Refits meet the plant's responses only with the study's freeze record, and only if it names exactly the loaded networks by digest (`filters.frozen_in`). The report stops unless it has the 96
 conditions, none twice; it lists every miss with its excess, shows when a left-out network turns the "16 of 20" condition, and says of a failure what the amended specification says. 165 injected faults, 197 checks with the
 smoke; the study's numbers are bit for bit those of the code before (development launch).
+
+### v5.21 nine-feature ensembles with fresh training seeds, and v5.12's companion: tools/recall_nine (2026-12-23)
+
+Specifications `docs/notes/v521_spec.md` and `docs/notes/v521_companion_spec.md` (both binding, committed before this code); background: consultations
+42 to 45 and the v5.20 section above, whose definitions hold here unless something else is said. Two studies in one package:
+
+- **v5.21.** Is the gain of v5.20's arm E (the mean of five networks on nine features) a property of its recipe, or of the one set of training seeds
+  that was drawn? Twenty new ensembles against A, the file in use, on the known physical rows. Exploratory.
+- **The companion of v5.12.** The same twenty ensembles, by digest, on the delivered PlantSim panels, beside v5.12, which stays primary and unchanged.
+
+calib/, the file in use, v5.12 and the other tools/ stay as they are and are only imported. When this was written no study seed had been run, NO
+NETWORK OF THIS PACKAGE HAD MET A RESPONSE OF THE PLANT, and no panel had been delivered: every run so far had networks that learned A's own curve +
+noise, and artificial responses.
+
+**Commands** (repository root; python = `conda run -n BRPC python`, on the Mac `.venv/Scripts/python`; by hand with OMP_NUM_THREADS=1, as the
+launchers set it)
+
+    bash tools/mac/job.sh start v521 -- bash figs/recall/logs/s21_v521_run.sh             v5.21: six workers, figs/recall/s21
+    bash tools/mac/job.sh start v521c -- bash figs/recall/logs/s21_companion_run.sh       the companion, only after v5.12's launch: figs/recall/s21_companion
+    python -m tools.recall_nine.run_companion ready                                       would the companion run now, but for the delivery and v5.12's launch?
+    BRPC_V521_ENSEMBLES="9400 9405" BRPC_V521_STREAMS="9500 9501" BRPC_V521_SPLITS=1 BRPC_V521_OUT=/some/folder BRPC_V521_WORKERS=2 \
+        bash figs/recall/logs/s21_v521_run.sh                                             development of v5.21: all four settings or none; the workers are free
+    BRPC_V521C_NETWORKS=/some/folder BRPC_V521C_PANELS=/dev/panels.csv BRPC_V521C_SPLITS=1 BRPC_V521C_OUT=/other/folder BRPC_V521C_WORKERS=2 \
+        bash figs/recall/logs/s21_companion_run.sh                                        development of the companion, on a development folder of v5.21
+    python -m tools.recall_nine.test_v521 [t_recipe ...]                                  the checks (BRPC_V521_SMOKE, BRPC_V521C_SMOKE = the folders of two
+                                                                                          development launches: they too)
+    python -m tools.recall_nine.faults_v521 [number ... | from-to]                        faults the checks have to catch
+
+What the launchers call, `python -m tools.recall_nine.run_v521` and `... run_companion`, has v5.20's commands: `precheck`, `manifest`, `jobs`, `run`.
+Both launchers sit in the gitignored figs/: `git add -f figs/recall/logs/s21_v521_run.sh figs/recall/logs/s21_companion_run.sh`. The first sentence of
+a `report.md` is the verdict; `report.json` has the numbers.
+
+**Files.** `networks.py` training, F's match with E, the emulators; `streams.py` the companion's streams (v5.21 has v5.20's); `scores.py` averages,
+readings, the exact set of conditions, the rule for E against F and B; `report.py` report.md; `runner.py` manifest, guards, records, command line for
+both studies; `run_v521.py` and `run_companion.py` seeds, jobs and constants of the two; `test_v521.py`; `faults_v521.py`.
+
+**The emulators.** f(x, t) = the predicted standardised response at the raw inputs x = (W, R, M1, M2, Q) and theta = t minutes; g_s(z) = the network
+of training seed s:
+
+    A      the file in use (nn_std.bundle.joblib, sha256 d66ba37b83c0..), the reference
+    B      f_A(x, t) + a h(t), v5.7's correction, a by level, cross-fitted; descriptive
+    E_v    (1 / 5) sum_{s = v .. v + 4} g_s(z(x, t));  primary
+           z = v5.19's nine features W, R, M1, M2, Q, t, 100 / t, 10 W / (M1 t), 10 W / (M2 t), each minus its mean, divided by its sd (1,600 rows)
+    F_v    (1 / 5) sum_{s = v .. v + 4} g'_s(first six of z(x, t));  descriptive                 v = 52100, 52105 .. 52195 for both
+
+ONE ENSEMBLE IS ONE EMULATOR, named by its first training seed ("E 52100"); there are twenty of E and twenty of F, 200 networks. E's networks come
+from v5.20's own function (`recall_refit.networks.fit`: v5.19's `learners.train_network`, 1,600 simulator rows, 160 of them for validation, both draws
+by the one training seed), so an ensemble at v5.20's seeds would be v5.20's arm E bit for bit. No ensemble is left out or chosen.
+
+**F's match with E.** v5.19's training has ONE number for three things, and the same number alone does NOT match F to E:
+
+    validation rows           depend on the number only: the same 160 for E and F
+    initial weights           drawn first. Six inputs instead of nine: 3 x 128 = 384 random numbers fewer, so they cannot be E's
+    order of the batches      drawn AFTERWARDS from the same generator, so with the same number F would see other batches than E in every epoch
+
+So before the first epoch of F the generator is set to where E's training has it (`networks.batches`: the seed again, then the draws of a nine-input
+network, thrown away). From there on every epoch has E's order. F's initial weights are the ones its own training seed gives. The cap of 200 epochs,
+the stopping rule, the optimiser and the evaluation in double precision are the same code; where F stops is its own affair. Every fit job keeps a
+digest of every epoch's order and stops if F's differs from E's within the epochs both have.
+
+**The filter and the streams of v5.21** are v5.20's, called as they are (`recall_refit.filters.record`, `recall_refit.streams.make`): the grid filter
+of v5.17 with fingerprints from A in every arm and everything else from the arm's own emulator. Stream seeds 3700, 3701, 3702 with the splits 830-839,
+840-849, 850-859; mode 0 once for every ensemble. All emulators of a job get the same stream object: that is the pairing.
+
+**The streams of the companion** are v5.12's own (`panels_v512.load`, `make_real_stream --row_split v512`), one panel per stream seed: 1090 with the
+splits 500-509, 1091 with 510-519, 1092 with 520-529. Mind two differences from v5.21, both v5.12's design:
+
+| | v5.21 | companion |
+| --- | --- | --- |
+| P20 | all 200 rows of a level, 10 batches per level; the stream seed changes nothing | the 180 screened rows, 9 batches per level |
+| B | R4, R20, P4 (P20's stream holds the calibration rows) | all four streams, fitted to the panel's own 20 labelled rows per upper level |
+| mode 0 | yes | no |
+
+**Averages**, always in this order and with equal weights: the ten splits of a stream seed; the three stream seeds (companion: panels); the twenty
+ensembles. They are averages of SCORES, never of predictions. Ratios, differences and gains last. The scores of a run are v5.20's.
+
+**The readings.** E against A, all required, tolerance 1e-9; 96 conditions in v5.21, 95 in the companion (no mode 0):
+
+    1 (26 / 25)   each of the eight stream-rule combinations: RMSE_E / RMSE_A <= 0.95; RMSE_E - RMSE_A <= 0.05 min at 5 and at 10 min
+                  mode 0 (v5.21 only): RMSE_E / RMSE_A <= 1.05
+                  at least 16 of the 20 ensembles: mean over the eight RMSE lower than A's
+    2 (64)        each combination: coverage_E >= 0.90; coverage_A - coverage_E <= 0.02, and <= 0.05 at each of 5, 10 .. 25 min; score_E <= score_A
+    3 (4)         each stream: first_E(veto) / first_E(flat) <= 1.02
+    4 (2)         R4, R20:  g = revisits(flat) - revisits(veto):  g_E >= (2 / 3) g_A if g_A > 0, else g_E >= 0
+
+A verdict needs EXACTLY these conditions: `scores.required` writes them out, setting and text, from the specification's words, and `scores.defects`
+compares entry by entry (missing, not in the specification, twice, no number). What is asked is taken from the study and never from the results:
+whether there is a condition on mode 0 is a constant of `run_v521` and of `run_companion`, which every launch compares with the specification, and the
+number of ensembles is the manifest's. A report with a defect stops without a verdict. This closes one limitation of consultation 44; the other, two
+networks under one entry of the digest map, is refused by `networks.groups` and `networks.Emulators`.
+
+**E against F and E against B.** The rule was written before any number of either comparison was seen; neither conclusion has a part in a verdict. For
+an ensemble e let
+
+    R(e) = its RMSE over all batches, averaged over splits, stream seeds and the stream-rule combinations in which both are defined
+           (F: the eight; B: the six of R4, R20 and P4 in v5.21, the eight in the companion)
+    p(e) = its partner: F's ensemble of the same five training seeds, or B
+    r    = mean_e R(e) / mean_e R(p(e))
+    better          r <= 0.95  and  R(e) < R(p(e)) for at least 16 of the 20 (80 %)
+    worse           the same with the two exchanged:  1 / r <= 0.95  and  R(e) > R(p(e)) for at least 16
+    not separated   otherwise
+
+Each case has one fixed sentence (`scores.WORDS`); "not separated" says that this does not show the two to be equal. Beside it, always: the number of
+combinations whose own ratio is at most 0.95 and the largest ratio with its place (the rule speaks of the average, not of every stream), mean, sd and
+range of R(e) - R(p(e)), differences of coverage and interval score, for F the ratio in mode 0, and the whole again without 30 min.
+
+**Reported without a role:** the readings of every ensemble alone, with sd (n - 1), smallest and largest value and the number that meet each
+condition; the verdict with every ensemble left out (16 of 19) and the conditions that turn; the number of ensembles that are lower in each of the
+eight separately; the one-sided 95 % lower bound (Clopper-Pearson) for the share of training draws that are better on average; RMSE, signed error,
+RMSE and coverage by level, coverage early and late, width, interval score also with 30 min, mean PIT and its outer tenths; first visits with their
+absolute excess, revisits; mode 0 below and from 5 min on; everything without 30 min; the companion: every panel alone; v5.21: epochs and validation
+errors of the training.
+
+**Order, freezing, blinding of v5.21.** Four parts, a part starts when all jobs of the part before have ended, and every job checks this itself:
+
+1. fit (20 jobs): the ten networks of one group of five training seeds, saved as `E_<seed>.npz` and `F_<seed>.npz`. Once the manifest is checked (its
+   digests read bytes, no row) the process cannot open a file of physical rows; the freeze job neither.
+2. freeze (1): `freeze.json`: the sha256 of all 200 network files and 20 training records, which five are an ensemble, and the digests of the code,
+   the data files and BOTH specifications. SO THE COMPANION IS FROZEN HERE, before any filter job. Refused if a filter job has left anything in the
+   folder; afterwards no network is fitted again. COMMIT IT AT ONCE (step 2 of the companion's procedure below).
+3. filter (121): R4, R20, P4, P20 for three stream seeds and ten splits, and mode 0. Every job first compares every file of the freeze record with its
+   digest and keeps the record's own; v5.20's guard (`filters.frozen_in`) also compares what is loaded.
+4. report (1): `report.json`, then `report.md`. The job begins by removing both, so a text without its record is no verdict and a record without its
+   text is MISSING.
+
+THE DIGEST OF A NETWORK is the sha256 of the bytes of its file, taken when the file is written after the training and when it is read. It is never
+that of a network written once more: another Python or numpy writes other bytes for the same numbers (measured: Python 3.10 with numpy 1.26 against
+3.11 with 2.4). A network that was built in memory has no digest and is refused, in words, wherever a stream has responses of the plant, whatever a
+freeze record says.
+
+The guards are v5.20's: committed files only (calib, the six packages tools/recall_nine, _refit, _emulator, _grid, _const, _explore, both
+specifications, the four data files, both launchers equal to HEAD, file modes too; Finder's `.DS_Store` files do not count); a manifest with seeds,
+constants, versions, digests of every imported module, made again by every job; a launch after an interruption runs only what is missing; a missing
+job means no later part, MISSING in the log, exit code 1 and no report; neither log nor a job's words hold a result. DEVELOPMENT RUNS ARE BLIND BY
+CONSTRUCTION: training seeds 9400-9499, stream seeds 9500-9599, split ids from 900 (companion: panels with v5.12's development seeds 1190-1192,
+1290-1292, 1390-1392, written by its generator), another folder, networks that have learned A's own curve + 0.10 e, responses made from A's curve. In
+them E must look worse than A.
+
+**What the companion starts from.** Checked at its launch and, but for the order, again by every job; anything else is refused:
+
+1. networks: `figs/recall/s21/freeze.json`, the freeze record of the v5.21 STUDY. The code, both specifications and the data files must have the
+   digests in it, and E's hundred network files too. F's files are not needed. The record and the hundred files must be in HEAD as they are here. They
+   are read, and the guard of the filter jobs (`filters.frozen_in`) is asked about what was read: networks that the jobs would refuse stop the launch.
+2. panels: `data/plantsim_v512/panels.csv` and nothing else, delivered, verified against v5.12's manifest by v5.12's `verify`, with v5.12's code and
+   files as in its tag `recall-v5.12-frozen` (`frozen_check`).
+3. order: when the companion's manifest is written, `figs/recall/logs/s12_v512_run.log` must hold a START line of v5.12's FULL study (1,080 runs, all
+   six arms and six versions) with the sha256 of this very file and the frozen tag and commit. The line is noted for the report and not compared
+   afterwards, so the log may go on, be moved or begin anew; what the jobs compare is v5.12's tag, its commit and the file's sha256.
+4. files: committed, as for v5.21; folder: `figs/recall/s21_companion`; settings: none.
+
+It does not ask how v5.21 or v5.12 ended.
+
+**The companion after the delivery.** Nothing in this procedure edits code. Before the delivery:
+
+1. Commit the package, this section, `.gitignore` and both launchers (`git add -f`), then run v5.21. Its freeze record freezes the companion.
+2. COMMIT THE FREEZE RECORD AND E'S FILES; without this commit `ready`, the companion's launch and all its jobs refuse. As soon as v5.21's log says
+   `DONE freeze rc=0`, while the filter jobs run (a commit does not disturb them), and in any case before v5.21's report is read: `git add -f
+   figs/recall/s21/freeze.json figs/recall/s21/manifest.json figs/recall/s21/E_*.npz`, then commit (5 MB; git ignores that folder). Then `ready` (step
+   5) for the first time.
+3. DO NOT EDIT, until the companion has ended: calib/, the six packages named above, both specifications, the four data files, both launchers. New
+   work goes into other files or packages. Finder may leave its `.DS_Store` files anywhere: `.gitignore` names them since this version, because one
+   under calib/ would have stopped v5.12's own comparison with its tag. `python -m tools.recall_nine.run_companion ready` says at any time, without
+   reading a result, whether everything is still as frozen. If a file had to change after all, run the companion from a second working copy (tried
+   with a made-up delivery: the same manifest and arrays): `git clone` this repository, check out the commit of step 2, which holds the code, the
+   freeze record and E's files, link `.venv`, `mkdir data`, and copy `data/plantsim_v512` and `figs/recall/logs/s12_v512_run.log` into it. A checkout
+   that converts line ends (`core.autocrlf true`) changes every digest; `ready` refuses it.
+
+After the delivery, in this order:
+
+4. v5.12's freeze procedure and launch, unchanged, exactly as in "v5.12 preparation" above. `.gitattributes` and the tag `recall-v5.12-frozen`
+   (a65bccd) are in place already. The file goes to `data/plantsim_v512/panels.csv`; `python -m calib.recall.panels_v512 freeze`; `python -m
+   calib.recall.panels_v512 verify --study`; commit the CSV with its manifest; `bash tools/mac/job.sh start v512 -- bash
+   figs/recall/logs/s12_v512_run.sh`, the whole study at once: a launch with BRPC_V512_ARMS or BRPC_V512_VERSIONS does not count as v5.12's start. If
+   `freeze` refuses the file, it goes back to its provider, and the companion does not run either.
+5. `python -m tools.recall_nine.run_companion ready`. It has to end with one line that names the freeze record and says that the filter jobs would
+   admit the networks.
+6. `bash tools/mac/job.sh start v521c -- bash figs/recall/logs/s21_companion_run.sh`. Allowed as soon as v5.12's log has its START line; after its
+   ALLDONE the two do not share the processor. An interrupted run: the same command again. `figs/recall/logs/s21_companion_run.log` ends with ALLDONE;
+   a line MISSING means that there is no verdict yet: read `figs/recall/s21_companion/<job>.txt`, remove the cause without changing a file of the list
+   in 3, start again.
+7. Publish both verdicts, v5.12's (`python -m calib.recall.summarize_v512`) and the companion's (`figs/recall/s21_companion/report.md`), whatever they
+   are. The companion's report does not enter v5.12's. Each is run once: no second launch with other settings, and the launcher has none.
+
+Refusals of step 5 or 6 and what they mean: "not in HEAD" or a changed file: commit it if it is a launcher that was never added, otherwise restore it;
+"have to be committed as they are here": step 2 was left out, or a file of it has changed since; "not as v5.21 froze it": the files named differ from
+the freeze record, restore them or use a second working copy; "v5.12 comes first": its log has no START line of the full study for this file; a
+message of `panels_v512`: v5.12's own procedure is not finished. Other library versions than at the freeze do not stop the companion, neither at its
+launch nor in its jobs (a network's digest is that of its file): the report names them.
+
+**When something changed during a launch** (both studies; the jobs that have not started stop with words that name it, finished jobs stay, and the
+same command goes on afterwards):
+
+- a file of the list in 3 was edited: restore it (`git checkout -- FILE`).
+- a launcher was made executable: git counts the file mode as a change. `chmod 644 figs/recall/logs/s21_v521_run.sh
+  figs/recall/logs/s21_companion_run.sh`.
+- a library or Python was updated ("changed since the launch: versions numpy"): bring back the versions that `manifest.json` names under `versions`.
+  If that is impossible and there is no report yet, move the whole output folder aside, without deleting it, and launch anew, so that every job has
+  the new versions; for v5.21 only before its freeze, because afterwards no network is fitted again. Never mix the records of two versions and never
+  edit `manifest.json`.
+- the report has to be made again (its text was lost, or its job was cut off): delete `report.json` and `report.md`, the same command. All other jobs are skipped.
+
+**Random numbers.** PyTorch and the validation rows: the training seed. Streams: those of `make_real_stream` for (stream seed, split id); the
+calibration block is the split id's last digit. The filter draws nothing. Development: the artificial responses of the training rows as in v5.20,
+`default_rng([520, 1, first training seed])`, of the streams as in v5.20, of the panels as `panels_v512 generate` writes them.
+
+**Choices the specifications leave open** (defaults taken before any network of this package met a response of the plant)
+1. F's batches: matched as above, through the state of the generator; the initial weights are F's own.
+2. F's means and sds are the first six of E's nine; a fit job makes E and F of an ensemble together.
+3. "16 of 20" is "at least 80 %", rounded up: 16 of the 19 with one left out. Strictly lower, without tolerance; for one ensemble alone the condition
+   is that ensemble.
+4. P20 in v5.21: v5.8's stream, all 200 rows of a level, with the one duplicate row, as in v5.20.
+5. B "wherever v5.12 defines it": all four streams of the companion.
+6. "Lost at any level": 5, 10 .. 25 min; the interval score of the verdict at 5-25 min; at 30 min, the end of the box, a central interval cannot hold
+   the truth.
+7. Mode 0 "below 5 min": batches whose mean theta is below 5 min; the physical rows of the streams begin at 5 min.
+8. "Everything without 30 min": without the batches at that level; the readings, the comparisons and every ensemble again. Mode 0 has no levels and
+   stays.
+9. The share of draws: Clopper-Pearson, one-sided, for "lower on average over the eight".
+10. "v5.12 first" is asked of its log, once, when the companion's manifest is written: the start of its full study on this file, not its end. The
+    companion may run beside it and never reads its results.
+11. The companion checks E's network files only; F has no part in it.
+12. Library versions: fixed within a launch; between v5.21's freeze and the companion a difference is reported, not refused, because the delivery may
+    be months away. The networks are the same files whatever library reads them, and their digests are those of the files.
+13. Panels alone are shown with all 95 conditions, without a role. The verdict says in how many of the three "the improvement" holds: E's RMSE,
+    averaged over the eight combinations and the twenty ensembles, below A's.
+14. The rule for E against F and B, above.
+
+**Written again instead of imported.** v5.20 has its arm C in keys and texts and its runner reads constants of its own module, so these are v5.20's
+words with the study or the ensembles as an argument: in `scores.py` value, better, conditions, readings, spread; in `report.py` the tables; in
+`runner.py` manifest, guards, records, order, command line. Everything else is imported: training, filter, laws, scores of a run, tables, limits,
+verdict, streams and B of v5.21, file functions, the bar on physical files.
+
+**What the studies cannot tell.** v5.21 uses the 1,200 physical rows on which v5.20's arm E was seen to be good: a pass says that the recipe does it
+again with other training seeds, not that another plant would show it. The twenty ensembles share the 1,600 simulator rows, and their spread is that
+of training alone. All conditions are required and eight of them (interval score) have no margin, so narrow misses are possible for an emulator that
+is truly better; how often was not simulated. The companion has new rows but three panels: an exact two-sided sign-flip p of 0.25 at best.
+
+**Checks** (`test_v521`, 315 with those of the two development launches, 5 minutes). E'S RECIPE: on the training seeds 9400-9404 and all 1,600 rows
+every network has the bytes and the training record of v5.20's nine-feature ensemble, and the ensemble its predictions bit for bit; by another path,
+`NNModelTorchStd.fit` on the nine standardised features gives the same weights. F'S MATCH: the same function on the first six features with its
+generator set by hand gives F's weights, and without that it does not; for every seed the same validation rows and the same order in every epoch that
+both have, watched from inside the training; the same responses and budget. EMULATORS AND FILTER: A, B's versions and an ensemble of E give v5.20's
+predictions, laws, evidence and variances bit for bit on pieces of all streams; E and F from their features by hand in double precision; the filter
+once more with plain matrices; A among all others = A alone; another network moves its own ensemble only. A NETWORK'S DIGEST is that of the bytes
+read: with a writer of network files that gives other bytes (`np.savez` exchanged for `np.savez_compressed`) the filter's guard gives the same
+answers, and the companion's `ready`, launch, jobs and report go through with the same arrays; networks built in memory are refused whatever the
+record says. THE COMPANION'S STREAMS on panels that v5.12's generator wrote (seeds 1190-1192): rows of every batch by v5.12's own geometry in
+`summarize_v512`, inputs and responses those of the file, the streams, amplitudes, simulators and calibration rows of v5.12's own runs for all
+versions, visits, split ids, P20 with 9 batches per level. CONDITIONS, readings, averages, ensembles alone and left out, panels alone, mode 0 by theta
+and E against F and B by loops written from the specifications' words: each condition just beyond its limit, just inside and within the tolerance;
+random tables; 11 wrong lists of conditions, with the right number or not, none of which ends as a verdict; nor do results that are whole in
+themselves but were made without mode 0 or with 19 ensembles where the study asks for it or for twenty. THE REPORT read back from its text. BOTH
+RUNNERS as complete small studies with stand-ins (streams that call themselves real but hold artificial responses): order, freeze, spoiled files,
+records and sources, one after the other, resuming; the companion's launch with a made-up delivery, whose seeds every other study refuses as it does
+v5.12's, before and after v5.12's start line, which v5.12's own launcher text writes: that of the full study counts, that of some arms or versions, of
+a development launch, of another file or of other code does not; freeze record and network files in git, asked in a small repository of its own; the
+report's two files in their order, and neither after a report job that failed. A fit job in a process of its own cannot open `physical_data.csv`. Both
+launchers with a stand-in python. THE MANIFEST holds exactly the 35 files that the import statements of the two runners reach under tools/, but for
+one script that only v5.16's detector would import, which neither study uses. FAULTS: `faults_v521` changes a copy of the package, the launchers, the
+specifications or `.gitignore` in 274 ways; each text is there exactly once; every fault made a check fail or stopped the code by its own words (13 of
+them). BESIDE THE CHECKS (1) a separate script without any module of this repository computed the conditions, verdicts and comparisons of six
+development launches and of the made-up study run below from their arrays: the same. (2) THE COMPANION'S WHOLE STUDY PATH ran in a scratch clone, 120
+jobs and the report, with a made-up delivery (v5.12's generator, development seeds 1290-1292) and a stand-in freeze record (100 small networks that
+had learned A's curve + noise with the training seeds 9400-9499, under the names of the study's), through v5.12's own freeze and v5.12's own launcher.
+It was refused before the freeze record, before its commit, before the delivery, before v5.12's freeze, before its launch and after launches of v5.12
+with fewer arms or versions. An interruption, later commits, v5.12's log gone or going on, `.DS_Store` files in calib/, a lost report text and lost
+jobs changed no number of the results. (3) The same path a second time from its beginning with the exchanged writer, and two of its jobs with E's
+files as numpy 1.26.4 writes them: every array the same bit for bit. (4) A second working copy at the commit of step 2 gave the same manifest and
+arrays. (5) Development launches with three of the twenty ensembles gave those three the same networks, arrays and scores bit for bit as the launches
+with all twenty.
+
+**Time.** Development launches with all 20 + 20 ensembles, one stream seed or three panels, one split, one worker beside another process (artificial
+responses): 7 to 10 s per fit job of ten networks, freeze under 1 s; per filter job of v5.21 264 to 294 s, mode 0 284 s; per job of the companion 132
+to 140 s; reports 1 to 2 s. Nearly all of it is the evaluation of the networks at the 1,201 points. The study: 9.3 hours of processor time for v5.21,
+4.5 for the companion. v5.20's study took 1.6 times what its single jobs and six workers would give, so with six workers about 2.5 hours for v5.21 and
+1.2 for the companion. Memory 0.8 GB per worker at most; about 100 MB of output for v5.21, 50 MB for the companion.

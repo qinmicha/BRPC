@@ -10,6 +10,7 @@ dist/
 figs/
 outputs/
 *.log
+.DS_Store
 
 # Decrypted temp copies of the paper PDFs (originals are pushed; these are throwaway)
 docs/paper/*_dec.pdf
