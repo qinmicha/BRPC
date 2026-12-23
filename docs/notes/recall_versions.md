@@ -1146,7 +1146,10 @@ Spec docs/notes/v520_spec.md (consultation 42), code 6653eef (independent review
 | R20 veto | 0.640 | 0.410 | 0.761 | 0.690 | 0.342 |
 | P4 veto | 0.734 | 0.579 | 0.802 | 0.765 | 0.424 |
 | P20 veto | 0.637 | - | 0.763 | 0.676 | 0.317 |
-| mode 0 (paper's setting, 20 rows) | 0.872 | - | 1.233 | 0.841 | 0.750 |
+| mode 0 (theta drifts all the time, batches of 20) | 0.872 | - | 1.233 | 0.841 | 0.750 |
 
   Coverage of E at 5-25 min 0.937 to 0.959 in the four streams (0.833 in mode 0), mean PIT 0.53 to 0.55; mean error at 25 min -0.04 to -0.06, at 5 min -0.51 to -0.65 (like A). It uses no plant label, B does.
 - E is one draw of five training seeds, picked out after the results on rows used many times. It needs a round of its own with other training seeds, and new plant data.
+- Consultation 45 (recomputed from the records): E beats A in all 240 paired runs, but as judged by v5.20's own conditions it misses 6 of 95: coverage at 10 min in R20 and P20 (0.77 -> about 0.70, four conditions), early
+  first-visit ratio 1.026 in R4 (excess 0.008 min), early revisit gain in R20 (0.0118 against 0.0131 min). In mode 0 it is worse below 5 min (RMSE 1.26 -> 1.41). At 5 min in P20 it depends on single networks (0.43 to 0.87 with
+  one left out). Mode 0 is the drift experiment, not the setting of the paper's Table 1 (mode 1 in the original order), as the table first said.

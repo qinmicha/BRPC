@@ -3039,3 +3039,97 @@ I found no new defect affecting this study's scores, blindness or verdict.
 
 ### Action
 Results read after this answer. The two limitations are not reachable in this study (disjoint seeds, fixed builder); to be closed if the code is used again.
+
+## Consultation 45 (2026-12-23): v5.20 read, v5.21 and a companion for the new plant data
+
+### Question
+Consultation 45, read-only. Repo BRPC, branch recall-v5.2, HEAD. Read the last entry of docs/notes/recall_versions.md and figs/recall/s20/report.md.
+v5.20 FAILED (59 of 96): ordinary refits remove the bias at 15-30 min but are much worse at 5 min and vary strongly between training seeds. Arm E, without a role, the mean of five networks on nine features (candidate 2 of v5.19, simulator
+rows only), has 42 to 50 % lower RMSE than the file in all four streams, 14 % in mode 0, coverage 0.94-0.96 (0.83 in mode 0).
+1. Check the report and the reading. Is there any way E's advantage is an artefact (leak, features that encode the design, distances from A, one lucky draw)? Why should 1/theta and the load ratios help at 5 min?
+2. Design v5.21, with E's recipe primary: fresh training seeds, how many ensembles of five, fresh splits, comparators (the file; the file + v5.7 correction; perhaps six inputs averaged over five, to separate features from
+   averaging), readings and limits. The physical rows are the same: what can this round establish beyond a lucky draw, and what not? v5.19 rejected this candidate by 1.057 (1.153 on all rows) against 1.05 on the
+   low-theta displacement: how is that to be treated honestly?
+3. Is it time to freeze a companion evaluation for the new plant data (v5.12 stays): emulator file or files, filter, arms, readings, and its place relative to v5.12? Should it wait for v5.21?
+4. The comparison with the paper's methods: they use the same file. Should B-E, C-E and RRA be rerun with E's emulator, separately, and when?
+At most 900 words; mark computed against inferred.
+
+### Answer
+#### Consultation 45 — v5.20 and the next evaluation
+
+**Recommendation — inferred.** Give E its own round. The evidence for better point estimation is unusually strong. The evidence for calibrated uncertainty and preserved recall benefits is considerably weaker. Freeze the companion evaluation before seeing v5.21's results.
+
+#### 1. Audit of v5.20
+
+**Computed.** Read-only at `28b18c1`, using BRPC. Verified the freeze, network and result digests. Independently reconstructed the scores from all 121 filter records. Across 1,110 comparisons with `report.json`, maximum disagreement was \(1.8\times10^{-15}\). C misses exactly 18, 39, 0 and 2 conditions.
+
+E beats A on **all 240 paired stream-rule redraws**. Even its worst RMSE ratio is 0.770. Excluding 30 minutes, its aggregate ratios remain 0.545–0.649. It beats B by 16.5–31.0% wherever B exists.
+
+I independently rebuilt E's flat filter from the saved weights and raw observations for all P4, P20 and mode 0 runs. Posterior means agree within \(2\times10^{-14}\) minutes.
+
+| Removing each E member in turn | A RMSE | E RMSE | Four-member range |
+|---|---:|---:|---:|
+| P4 flat | .734 | .424 | .387–.469 |
+| P20 flat | .637 | .317 | .258–.397 |
+| Mode 0 | .872 | .750 | .664–.850 |
+
+No single member explains the overall result. However, P20's 5-minute RMSE ranges from .428 to .867 after omission, against A's .769.
+
+**Important qualification.** Applying v5.20's 95 conditions evaluable for one ensemble, E misses six.
+
+- Four coverage conditions at 10 minutes, R20 and P20, both rules. Coverage falls from approximately .77 to .69–.70.
+- R4 early first-visit ratio 1.0264 exceeds 1.02, although absolute excess is only .0078 minutes.
+- R20 early revisit gain .01184 misses .01312. Without 30 minutes it becomes −.00116.
+
+Mode 0 coverage is 40/48 eligible batches. On the twelve batches below 5 minutes, RMSE **worsens from 1.264 to 1.409**. Also, the repository's Table 1 reproduction uses original-order mode 1. Mode 0 is the sinusoidal drift experiment.
+
+**Computed — leakage.** No exact five-input matches between the 1,600 training rows and either physical mode. Training and early stopping use simulator responses exclusively. `networks.py` evaluates features at each proposed theta. The constants 100 and 10 disappear under standardisation. A supplies common retrieval distances, while each emulator supplies its own likelihood, adaptive variance, smoothing and evidence. Flat's improvement survives without retrieval altogether.
+
+**Inferred mechanism.** Reciprocal theta represents arrival intensity. \(W/(M_j\theta)\) approximates station utilisation when processing demand scales with W. At 5 minutes these proxies span .67–3, crossing saturation, versus .17–.75 at 20. They make congestion and interactions easier to learn from sparse data. They supply no new observations. The exact plant mechanism remains uncertain.
+
+Identification at 5 remains weak. On the 199 distinct historical rows, E's standardized response RMSE is .0596 at its minimizing theta of 3.65 versus .0601 at 5. Improved inversion can coexist with substantial ambiguity.
+
+#### 2. v5.21 — proposed specification
+
+**Inferred.** Freeze and hash everything before physical scoring.
+
+- **Primary E:** 20 disjoint ensembles of five, seeds 52100–52199 in consecutive groups. Same 1,600 rows and v5.19 training recipe.
+- **F:** 20 matched five-network six-input ensembles. Match validation subsets, training budget, batch permutations and evaluation precision. C used fixed validation split zero, whereas E varied it. D consequently cannot isolate the feature effect.
+- **A and B:** unchanged. B descriptive on R4, R20, P4 only. Retain v5.20's 200-row P20.
+- Stream seeds 3700–3702, ten paired splits each, IDs 830–859. Mode 0 once per ensemble. Retain the complete v5.20 moving-grid filter and A fingerprints.
+
+Average predictions within each five, score each run, average splits, stream seeds and ensembles equally, then form ratios.
+
+**Keep all four existing readings and limits.**
+
+1. Eight RMSE ratios ≤.95, deterioration ≤.05 minutes separately at 5 and 10, mode 0 ratio ≤1.05. At least 16/20 ensembles improve mean RMSE across eight settings. Report unanimous-setting wins separately.
+2. Coverage ≥.90 over 5–25, loss ≤.02 overall and ≤.05 per level, interval score no worse.
+3. Early first-visit veto/flat MAE ≤1.02.
+4. Early R4 and R20 revisit gains ≥ two-thirds of positive A gains, otherwise ≥0.
+
+Report ensemble distributions, omission verdicts, PIT, widths, absolute excess, results excluding 30, and mode 0 below 5 separately. Give E/F and E/B paired results separate conclusions. No rescue or retuning.
+
+This tests training and redraw robustness conditional on historical observations. Even 16/20 wins gives a one-sided 95% binomial lower bound of only .599. Physical replication remains outstanding.
+
+**Computed — v5.19.** Rebuilding its displacement curves gives the following exploratory decomposition.
+
+| RMS displacement | Refit | Candidate 2 |
+|---|---:|---:|
+| Outer, 1–4 | 1.321 | 1.577 |
+| Outer, 5–14 | .503 | .260 |
+| All-row CV, 5–14 | .593 | .315 |
+
+The excess originates at 1–3. Both original failures, 1.057 and 1.153, stand. Explicitly identify v5.21 as a new, post-selection physical-filter question. Never retrospectively narrow v5.19's safeguard.
+
+#### 3. Fresh panels
+
+**Inferred.** Amend the delivery reservation now and separately freeze the companion before delivery and v5.21 scoring. Use the same twenty frozen E ensembles, averaging scores, alongside A and cross-fitted B, flat and veto, moving grid, identical v5.12 panels and splits, including its 180-row P20. Apply the four readings above without mode 0. Report every panel separately.
+
+Keep v5.12 primary and unchanged, including its particle filter. Publish both verdicts regardless of outcome. Three panels supply three independent design replicates.
+
+#### 4. Paper comparison
+
+**Inferred.** Yes, after v5.21, separately on historical streams. Preserve the original reproduction. Cross B-E, C-E and RRA with A and the identical frozen E ensembles. Report published configurations and matched boundaries, prior and adaptive noise separately. Distinguish emulator gains within method from recall gains within emulator. Keep the unresolved RRA reproduction discrepancy visible.
+
+### Action
+Accepted. Specifications docs/notes/v521_spec.md and docs/notes/v521_companion_spec.md, both written before any v5.21 score. Mode 0 is no longer called the paper's setting.
