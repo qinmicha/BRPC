@@ -1166,10 +1166,12 @@ Spec docs/notes/v521_spec.md, code 5ff9bd1 (independent review twice, consultati
 - E against F 0.80, 14 of 20 pairs: not separated by the rule (16 asked). E against B 0.98: not separated; B (uses plant labels) is better at 20 rows, E at 4 rows.
 - Companion of v5.12: frozen as planned, unchanged by this result.
 
-Diagnostic after the reading (exploratory; tools/diag_low_theta.py, tools/diag_low_theta_curve.py): the 5-min problem looks like one of the data, not mainly of the network.
+Diagnostic after the reading (exploratory; tools/diag_low_theta.py, tools/diag_low_theta_curve.py): the 5-min problem is weak identification that amplifies emulator error (corrected after consultation 48).
 - At the plant's inputs the mean curve of the 100 networks changes by only 0.021 (4 min) and 0.037 (3 and 6 min) of the standardised response against 5 min; two ensembles differ there by 0.033, the noise floor is 0.10. At 10 min
-  the slope is 0.16 per min. Revenue hardly depends on theta below about 6 min; a single 20-row batch cannot tell 2 from 6 min (curve reaches the 0.10 floor only below 2 and above 6 min).
+  the slope is 0.16 per min. Revenue depends little on theta below about 6 min. With the known curve
+  and noise 0.10 the ideal error of telling 3 from 6 min is 0.30 / 0.10 with 4 / 20 rows, 4 from 5 min 0.43 / 0.34; the local bound of one batch's sd at 5 min is 2.15 / 0.96 min (consultation 48).
 - The theta that fits a whole level (200 rows) best, against the truth: 5 min mean -0.75, sd 1.04 over the ensembles; at 10-30 min mean at most 0.07, sd at most 0.10. A: -0.55, -0.10, -0.25, -0.30, -0.70, -1.05 at 5 ... 30 min.
 - The mean of all 100 networks as one emulator: within 0.05 min of the truth at every level, 5 min included (there the fit is flat, so this is weak evidence).
 - RMS residual of the ensembles at the truth is 0.06 / 0.12 / 0.02 / 0.01 / 0.01 / 0.01 at 5 ... 30 min: the constant floor 0.10 is far too wide from 15 min on (coverage 1.00 there).
-
+- Consultation 48, P20 flat at 5 min, mean error -0.763 = -0.262 posterior geometry and dynamics (noiseless own response) - 0.289 observed residuals - 0.211 five networks instead of 100 (order-dependent). Training variation is
+  50 % (P20) and 51 % (R20 veto) of the squared error there. So about half can be averaged away; the rest cannot be bought with more networks.

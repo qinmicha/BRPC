@@ -3238,3 +3238,73 @@ Qualify each by stream and observed component. Historical reuse and post-selecti
 
 ### Action
 All three amendments accepted: docs/notes/v522_spec.md, written before any v5.21 score was read.
+
+## Consultation 48 (2026-12-23): v5.21 read, the 5-min level and what next
+
+### Question
+Consultation 48, read-only. Repo BRPC, branch recall-v5.2, HEAD. v5.21 has been read: figs/recall/s21/report.md; entry v5.21 at the end of docs/notes/recall_versions.md with a diagnostic (tools/diag_low_theta.py, tools/diag_low_theta_curve.py). The arrays are in figs/recall/s21/. Never use seeds 1090-1092 or splits 500-529. v5.12 and its companion stay frozen.
+In short: FAIL, 12 of 96. E's RMSE is 0.71-0.74 of A's everywhere, 18 of 20 ensembles better, but 5 min is worse in R20 and P20 and differs strongly between training draws. My diagnosis: revenue hardly depends on theta below about 6 min at the plant's inputs, so at 5 min any small emulator error becomes minutes. The best-fit shift of a whole level has mean -0.75 and sd 1.04 at 5 min, at most 0.07 and 0.10 elsewhere. The mean of all 100 networks has no such shift. The constant noise floor 0.10 is far too wide from 15 min on.
+1. Recompute what matters and check the diagnosis. Is it identifiability, emulator error, or the prior [1, 30] pulling the posterior mean down on a flat likelihood? Quantify the parts, and give the information bound at 5 min for 4 and 20 rows if you can.
+2. Is there a well-founded next method for historical data? Candidates:
+   (a) one emulator from all networks, with their spread as emulator uncertainty in the likelihood (correlated over the rows of a batch and over the batches of a segment, not independent noise);
+   (b) a noise scale that depends on inputs and theta, estimated by cross-validation on simulator rows only, instead of the constant 0.10;
+   (c) mixture of the filters over the networks, weighted by evidence;
+   (d) nothing more on these rows, because they are used up.
+   Give the likelihood in formulas for what you recommend, the costs, and prespecified readings that a study on the same rows could still support honestly.
+3. Is it worth asking the owner of the plant model for a second output of every run (work in progress, throughput, mean time in system, utilisation), since revenue saturates at low theta? The delivered file may carry extra columns; v5.12 would ignore them. What would be the smallest useful request?
+4. v5.22 (docs/notes/v522_spec.md) is being implemented. Does v5.21's outcome change anything in it? It was fixed to run whatever came out.
+At most 600 words.
+
+### Answer
+#### Consultation 48 — recommendation
+
+**1. Weak identification amplifies emulator error. The posterior mean contributes materially too.**
+
+I reproduced the 12/96 misses, 18/20 wins and whole-level shifts of −0.748 ± 1.037 minutes at 5. The 100-network mean gives −0.05.
+
+An additional check on 333 historical mode-0 rows with \(3\leq\theta<6\) gives standardized revenue RMSE 0.0638 using true θ and 0.0645 using fixed θ=5. At 7–8 minutes those numbers become 0.073 and 0.168. Saturation is credible, although the true plant derivative remains unknown.
+
+I replayed the moving flat filter on the 5-minute segments, reproducing saved estimates within \(2\times10^{-14}\). Mean posterior estimates, in minutes:
+
+| Emulator and response | P4 | P20 |
+|---|---:|---:|
+| 100-network mean, own noiseless response | 4.550 | 4.738 |
+| Same emulator, observed response | 4.331 | 4.448 |
+| Five-network ensembles, observed response | 4.204 | 4.237 |
+
+Thus P20’s −0.763 bias decomposes along this path into −0.262 from posterior geometry and dynamics, −0.289 from observed residuals, and −0.211 from using smaller ensembles. This decomposition is order-dependent. Training variation at fixed queries accounts for **50% of P20 and 51% of R20 veto squared error** at 5.
+
+The uniform prior gives a long lower likelihood tail room to pull the mean down. With noiseless pooled predictions and independent single-batch starts, posterior means are 4.27/4.54 despite modes near 5.
+
+**Information bound.** At the 200 five-minute inputs, the pooled emulator’s RMS derivative is 0.02325 standardized units/min. Under known emulator and independent Gaussian noise 0.10,
+
+\[
+I_B=\sum_i f_{\theta,i}^2/0.10^2,\qquad
+I_B^{-1/2}\approx 2.15,\;0.96\text{ min}
+\]
+
+for 4 and 20 rows. These are local unbiased-estimation bounds under assumed noise. The claim that 20 rows cannot distinguish 2 from 6 is too strong. Their ideal equal-prior classification error averages 5.2%, versus 33.7% for 4 versus 5.
+
+**2. Pursue (a)+(b), descriptively.**
+
+For a segment, stack predictions along its θ path. Let \(U\) contain centered network predictions normalized to unit row norm, and \(S=\operatorname{diag}s(x_i,\theta_i)\). Use
+
+\[
+y\mid\theta_{1:t}\sim N\!\left(\bar f,\;
+S[(1-\rho)I+\rho UU^\top]S\right).
+\]
+
+Estimate total residual scale and correlation strength through simulator-only out-of-fold prediction, retaining the log determinant. Pool aggressively. Only 133 training rows are in-box, six at 5. Network spread needs calibration. E’s observed RMS residual is 0.012–0.022 above 10.
+
+Use conditional batch likelihoods from successive joint densities, or shared Gaussian latent coefficients throughout each segment. \(K\) coefficient draws cost approximately \(K\) grid filters plus 100-network prediction. Raw evidence mixtures (c) risk concentrating on accidentally favorable networks.
+
+Prespecify pooled mean, heteroscedastic diagonal, then correlated likelihood. Report paired prequential log score, levelwise RMSE, coverage, interval score and early recall gains. Historical rows support mechanism and sensitivity claims only.
+
+**3. Yes.** Request one counter of attempted customer arrivals, including rejected arrivals, over the unchanged horizon. It measures demand directly. If operationally unavailable, request lost customers or time-averaged customer queue length. Pilot matched simulator inputs at 4/5/6 minutes. Preserve randomness and verify unchanged revenue. The generator needs an extra read even though the loader accepts extra columns. Keep delivered outputs outside both frozen evaluations.
+
+**4. Run v5.22 unchanged.** Retain all twenty E ensembles, clipping sensitivity and levelwise reporting. Describe E as the alternative emulator with lower aggregate historical RMSE. Its joint safeguards failed.
+
+Read-only at `b2a999a`, using BRPC. No reserved seeds or splits used.
+
+### Action
+Diagnosis corrected in docs/notes/recall_versions.md. v5.22 unchanged. Pooled emulator with simulator-calibrated, correlated uncertainty: v5.23, specification next. A second output of the plant model: optional question to Michael, never a condition for the delivery.
