@@ -21,3 +21,16 @@ for nm,f in [('NN',nn),('GP',lambda X,t:g.predict(Z(X,t)))]:
     for L in (5,10,15,20,25,30):
         k=tp==L; s=(f(Xp[k],tp[k]+.5)-f(Xp[k],tp[k]-.5)).mean(); w=box&(abs(t-L)<=2)
         print('  phys %2d mean resid %+.4f sd %.4f slope/min %+.4f -> theta shift %+.2f min | sim rows in box |theta-L|<=2: n %d mean %+.4f'%(L,q[k].mean(),q[k].std(),s,q[k].mean()/s,w.sum(),r[w].mean()))
+
+# Whole-level SSE minimiser over [1, 30] min (consultation 39: the shift above divides mean residual by mean slope and misleads at 5 min)
+G = np.linspace(1, 30, 581)
+for nm, f in [('NN', nn), ('GP', lambda X, t: g.predict(Z(X, t)))]:
+    out = []
+    for L in (5, 10, 15, 20, 25, 30):
+        k = np.flatnonzero(tp == L); XL, yL = Xp[k], yp[k]
+        if nm == 'NN':
+            S = ((yL[None] - E.y_sim(E.x_s(XL), E.theta_s(G))) ** 2).sum(1)
+        else:
+            S = np.array([((yL - f(XL, np.full(len(k), v))) ** 2).sum() for v in G])
+        out.append((L, round(G[S.argmin()] - L, 2)))
+    print(nm, 'SSE-minimising theta minus truth, min:', out)

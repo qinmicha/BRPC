@@ -2630,3 +2630,134 @@ None warrants changing the gate, delaying launch or permitting a numerical rerun
 
 ### Action
 Launched as reviewed. The wording of point 1 and the caveats of points 2 and 3 are used in the v5.18 entry of recall_versions.md.
+
+## Consultation 39 (2026-12-22): the PlantSim emulator's own misfit, and v5.19
+
+### Question
+Consultation 39, read-only. Repo BRPC, branch recall-v5.2, HEAD. Read the last two entries of docs/notes/recall_versions.md (v5.18 gate failed as you and we feared; and a quick diagnostic,
+tools/diag_emulator_bias.py). The diagnostic: the frozen PlantSim NN (nn_std.bundle.joblib, 2,000 simulator rows of factory_aggregated.npz) misses its own simulator's held-out rows at theta >= 17 min by a mean of +0.035,
+as much as it misses physical mode-1 rows; a GP fitted to the same 1,600 training rows removes most of the bias there (first-order theta shift at 25 min -0.71 -> +0.07, at 30 min -1.05 -> +0.12) without any physical row.
+1. Check it yourself. Is the bias we attributed to simulator / plant discrepancy (v5.3-v5.7, v5.10's analogue, the correction h) really emulator misfit? What stays structural, at 5 and 10 min in particular?
+2. Design v5.19: a better emulator from simulator rows only. Candidates, selection rule (nested cross-validation on simulator rows only; which loss, since the congested region dominates RMSE while the bias at low
+   load drives theta error), treatment of input-dependent emulator uncertainty in the likelihood, noise floor. No choice may use a physical row.
+3. The filter study with it: arms (old NN, old NN + v5.7 correction as reference, new emulator; flat and veto; grid filter), streams (R4, R20, P4, P20; the paper's mode 0), seeds, readings with limits fixed now
+   (accuracy, coverage at 5-25 min, first-visit protection, revisit gain kept). The rows have been used many times: what may be claimed?
+4. Consequences: does the frozen v5.12 still ask a sensible question, and should the delivery's use be redesigned BEFORE data arrive (a new, separately frozen evaluation with the better emulator beside the old one)? Also for
+   the comparison with the paper's methods, which use the same NN.
+Exploratory; new code outside calib/. At most 1,100 words; mark computed against inferred.
+
+### Answer
+#### Consultation 39 — PlantSim emulator and v5.19
+
+**Recommendation: proceed with v5.19.** The upper-level bias is largely attributable to emulator fitting. This materially changes the interpretation of the correction programme and the priority of the next experiment.
+
+Reviewed `recall-v5.2` at `e75bfa8`. Computations used the BRPC environment. No files changed.
+
+#### 1. What the diagnostic establishes
+
+**Computed.** I reproduced `tools/diag_emulator_bias.py` and independently examined the original simulator test split.
+
+| Simulator test rows | N | NN mean residual | GP mean residual | NN / GP RMSE |
+|---|---:|---:|---:|---:|
+| All | 400 | +.0279 | +.0018 | .189 / .258 |
+| θ ≥ 17 | 180 | +.0351 | +.0011 | .045 / .011 |
+| θ ≥ 17, inside physical box | 9 | +.0250 | −.0002 | .031 / .012 |
+| θ = 1–7 | 93 | −.0173 | −.0178 | .211 / .441 |
+
+The strongest evidence concerns **the actual correction shape**. Regressing residuals on v5.7’s \(h(\theta)\), without shrinkage, at θ ≥ 15 gives
+
+| Source | NN coefficient | GP coefficient |
+|---|---:|---:|
+| Simulator test, 209 rows | +.0311 | +.0006 |
+| Physical mode 1, 800 rows | +.0251 | −.0055 |
+
+The simulator-only NN coefficient reduces physical upper-level response RMSE from .0411 to .0299. Fitting that coefficient directly on physical observations gives .0290.
+
+**One important correction.** The diagnostic divides mean residual by mean derivative. The local least-squares projection is \(g^\top r/g^\top g\). I also minimized the actual whole-level SSE over [1,30], removing the historical duplicate.
+
+| True θ | NN minimizing shift | GP minimizing shift |
+|---:|---:|---:|
+| 5 | −.546 | −.022 |
+| 10 | −.104 | +.055 |
+| 15 | −.258 | +.146 |
+| 20 | −.293 | +.164 |
+| 25 | −.710 | +.017 |
+| 30 | −1.050 | .000 |
+
+Minutes. These are response projections, before filtering. The diagnostic’s positive NN shift at 5 is misleading.
+
+**Inferred.** Most upper-level systematic error is avoidable emulator error. Consultation 6 already found the simulator-side signal. I withdraw its recommendation against refitting.
+
+Structural plant discrepancy remains unidentified. There are zero exact simulator/physical input-and-θ matches. At 5 and 10 the GP still leaves physical response RMSE .106 and .173, respectively. At 5 its SSE has competing minima near 4 and 5. Congestion, configuration-dependent sensitivities, weak identification, nonlinear inversion, boundary effects and wrong borrowing remain problems. Establishing a genuine simulator–plant difference requires matched runs, preferably replicated.
+
+v5.3’s coverage finding survives. v5.7’s correction largely compensates for the NN. v5.10’s controlled 1-D discrepancy result survives independently. FactoryDES-1 established no PlantSim mechanism.
+
+#### 2. v5.19 emulator selection — proposed freeze
+
+Use `tools/recall_emulator/`. No physical observations in training, selection, variance estimation or stopping decisions.
+
+**Candidates**
+
+1. Refit the existing NN recipe, as comparator.
+2. Five-network ensemble with the diagnostic’s nine features.
+3. Diagnostic ARD Matérn-5/2 GP.
+4. Smooth ensemble–GP blend, GP weight \(3u^2-2u^3\), \(u=\mathrm{clip}((\theta-10)/10,0,1)\).
+
+Use the original 1,600 rows for equal training budgets. Five outer folds, four inner folds, grouped by input vector and balanced by integer θ and design-box membership. Seeds 3600–3604. Refit transformations and every learned component inside folds. The previously examined 400 rows remain descriptive.
+
+**Selection.** Pool out-of-fold squared-error curves within each true integer level, weighting in-box rows fourfold. Define
+
+\[
+d_L=\arg\min_{t\in[1,30]}\sum_{i:\theta_i=L}
+w_i[y_i-\hat f_{-i}(x_i,t)]^2-L.
+\]
+
+Minimize RMS \(d_L\) over 15–29, subject to response RMSE in each of 1–7, 8–14, 15–30 and the physical design box being ≤1.05 times the refitted NN’s. Require the same safeguard for RMS displacement at 1–14. Break ties by candidate order.
+
+Outer validation must retain every safeguard and reduce upper displacement RMS ≥20%. Otherwise stop. Reapply selection to all 1,600 and freeze. Report signed residuals at 30 separately. Only 133 training rows are in-box.
+
+**Likelihood.** Fit a regularized log-link variance regression to cross-fitted squared residuals using θ splines, both load ratios and machine counts. Floor predicted SD at its simulator cross-fitted tenth percentile. Treat this as total emulator predictive error, including simulator variability where present.
+
+For \(v_i(t)\) so obtained, use
+
+\[
+\ell(t)=-\tfrac12\sum_i[\log v_i(t)+r_i(t)^2/v_i(t)].
+\]
+
+Keep the normalization term. Do not add the old .10 floor or minimum-SSE variance again. Conditional independence is an approximation, particularly for coherent emulator errors. Audit simulator predictive coverage by load. The diagnostic GP nugget reached its lower bound.
+
+#### 3. Filter study — proposed freeze
+
+Cross flat and veto with four arms:
+
+- Frozen NN.
+- Frozen NN + v5.7 cross-fitted correction, labelled reference only.
+- New mean with legacy adaptive noise.
+- New mean with conditional variance, **primary**.
+
+Use v5.17’s moving 1,201-point grid, exact interval ends, unchanged dynamics, ε=.45, W=.25 and six-batch refresh. Keep retrieval fingerprints fixed across arms to isolate likelihood changes. Recompute history, smoothing and veto evidence per arm.
+
+R4/R20/P4/P20, true boundaries, v5.7’s deduplicated 180-row screening geometry plus P20. Seeds 3610–3612, ten paired splits each, IDs 800–829. Mode 0 uninterrupted, 60 batches of 20, once, uncorrected arms only.
+
+**All readings required**, comparing primary against uncorrected NN.
+
+1. Flat and veto separately, all-batch RMSE ≥5% lower in each staircase/replay stream. At 5 and 10 separately deterioration ≤.05 min. Mode 0 ratio ≤1.05.
+2. Each stream, both rules, central 95% coverage at 5–25 ≥.90, loss ≤.02 overall and ≤.05 per level. Interval score no worse. Report PIT, width and early/late coverage.
+3. Each stream, early first-visit veto/flat MAE ≤1.02, excluding the initial segment. Report absolute excess and results excluding 30.
+4. R4 and R20 separately, early revisit gain ≥⅔ of the positive old-veto gain, otherwise ≥0.
+
+Early means \(n\le3\). Average splits within seeds first. No rescue arm or retuning. Historical results establish exploratory performance on reused observations only.
+
+#### 4. Delivery and paper comparison
+
+**Keep v5.12 unchanged.** Its frozen question remains meaningful — can labelled commissioning observations repair this particular deployed NN while preserving retrieval safety? Its answer cannot establish structural discrepancy.
+
+**Add a separately frozen companion evaluation before delivery.** Amend the delivery reservation explicitly. Freeze simulator-selected weights, variance model, code, thresholds and manifest before exposure. Use identical panels and splits, with paired old/new grid comparisons. Preserve separate verdicts. Three independent panels still give minimum two-sided sign-flip \(p=.25\).
+
+For B-E, C-E and RRA, retain the original reproduction and rerun every method with the same improved emulator, matched boundaries, prior and noise wherever supported. Report emulator gains within method and retrieval gains within emulator separately. Preserve the paper-setting comparison independently.
+
+A better shared emulator could substantially improve every method while reducing the apparent advantage of recall. That is precisely the comparison worth making.
+
+### Action
+Accepted; the whole-level minimisers were recomputed (tools/diag_emulator_bias.py) and agree. Specification docs/notes/v519_spec.md. v5.12 stays unchanged; a separately frozen companion evaluation is prepared
+only after v5.19 has a result.

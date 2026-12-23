@@ -1104,3 +1104,5 @@ tools/diag_emulator_bias.py. Prompted by v5.18: if queueing leaves no trace at l
   -1.05 -> +0.12 (30); at 5 and 10 min no clear gain (0.37 -> 0.46, -0.19 -> -0.03), and its overall test RMSE is worse (0.258 against 0.189, all in the congested region).
 - So simulator and physical rows agree closely at low load; earlier rounds treated an emulator defect as discrepancy (v5.4 looked at 24 in-box test rows only and could not tell +0.022 from zero).
 - Limits: first-order shifts, not filter runs; one GP, its features chosen by hand; physical rows seen before. Needs a prespecified round.
+- Correction (same day, consultation 39): dividing mean residual by mean slope misleads at 5 min. The theta that minimises a whole level's squared error, minus the truth, at 5 / 10 / 15 / 20 / 25 / 30 min: NN -0.55 / -0.10 /
+  -0.25 / -0.30 / -0.70 / -1.05; GP 0.00 / +0.05 / +0.15 / +0.15 / 0.00 / 0.00 (0.05 min grid). So 5 min improves as well, although two nearby values of theta fit it almost equally well there.
