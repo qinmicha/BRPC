@@ -1106,3 +1106,25 @@ tools/diag_emulator_bias.py. Prompted by v5.18: if queueing leaves no trace at l
 - Limits: first-order shifts, not filter runs; one GP, its features chosen by hand; physical rows seen before. Needs a prespecified round.
 - Correction (same day, consultation 39): dividing mean residual by mean slope misleads at 5 min. The theta that minimises a whole level's squared error, minus the truth, at 5 / 10 / 15 / 20 / 25 / 30 min: NN -0.55 / -0.10 /
   -0.25 / -0.30 / -0.70 / -1.05; GP 0.00 / +0.05 / +0.15 / +0.15 / 0.00 / 0.00 (0.05 min grid). So 5 min improves as well, although two nearby values of theta fit it almost equally well there.
+
+## v5.19 (2026-12-23): a better PlantSim emulator, stage 1 - the outer check failed; stage 2 is not run
+Spec docs/notes/v519_spec.md (consultation 39), code 2d5f89b (independent review twice; consultations 40, blocked and fixed, and 41), figs/recall/s19/select/{select.md, select.json}.
+- Against a refit of the network's own recipe the choosing procedure lowers the RMS theta displacement at 15-29 min by 12 % (0.132 against 0.150 min); 20 % was required. All safeguards hold. On all rows the
+  procedure chooses the plain refit. By the specification v5.19 stops: nothing frozen, the 400 rows unread.
+- Five networks on nine features have half the displacement (0.071 min, without a role) and 20-40 % lower response RMSE, but lose the low-theta displacement safeguard narrowly (1.057 against 1.05).
+- The Gaussian process does badly here (response RMSE 1.4 to 2.9 times the refit's, many length scales at a bound): the good single fit of the diagnostic of 2026-12-22 was not representative.
+- The surprise is the reference: refitted, the old recipe is almost unbiased at high theta. The bias is not in the recipe.
+
+## Diagnostic (2026-12-23, quick, unreviewed, simulator rows only): the bias sits in the one frozen weight file
+tools/diag_frozen_nn.py. nn_std.bundle.joblib against refits of its recorded recipe, theta 17-30 min:
+
+| | mean residual (standardised) | RMSE | RMS theta displacement, 17-29 min |
+|---|---|---|---|
+| frozen file, on the 1,600 training rows | +0.0353 | 0.0427 | 0.69 min |
+| 3 refits, on the rows they were fitted to | +0.0029, -0.0085, -0.0062 | 0.0175 | 0.09 min |
+| 3 x 5 refits, on rows not seen | +0.0132, -0.0086, +0.0053 (means of five) | 0.0316 | 0.08 min |
+
+- The frozen file misses its own training rows (theta displacement -0.32 / -0.52 / -0.86 min at 15 / 20 / 25 min); the refits do not. How the file was trained (seed, epochs, which epoch was kept, exact rows) is not recorded;
+  the cause of its offset is therefore unknown.
+- So v5.3-v5.7 corrected, and v5.12 is about to test the correction of, a defect of this file. The specification of v5.19 took the refit as reference, not the file in use; that is why it says little about the file.
+- Not yet shown: that a refit removes the filter's theta error on physical rows. No refit has been evaluated on them.

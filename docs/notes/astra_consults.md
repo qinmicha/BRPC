@@ -2824,3 +2824,36 @@ A legitimate successor would preregister a better-powered evaluation using fresh
 ### Action
 Blocking point accepted: every choice is now measured on the scale of its own training rows; tested bit for bit, checked again by the independent reviewer (who had seen the path and wrongly rated it harmless), all 132 injected
 faults caught. A contradictory choice.json is refused; the variance audit is called descriptive; the repair rule asks for a second manifest. Launched after consultation 41 was sent, results unread until its answer.
+
+## Consultation 41 (2026-12-23): the scale fix of v5.19, stage 1
+
+### Question
+Consultation 41, read-only follow-up to consultation 40. Repo BRPC, branch recall-v5.2, HEAD (git diff 4df2584 HEAD). You blocked v5.19 stage 1 because outer responses could change an inner choice through the scoring scale.
+Now cv_job and choice_job measure every choice on the scale of its own training rows; outer check and final choice stay on that of the 1,600. Tests ask for bit equality of the inner predictions and errors under changed
+outer rows, and for the numbers behind each inner choice. Is the blocking point closed, and did the change open another? Same prohibitions as before (no study seeds, no real scores; do not read figs/recall/s19: a run is on
+and its results are unread until you answer). End with "OK, results can be read" or "Blocking" and the points. At most 250 words.
+
+### Answer
+**Consultation 41 — v5.19 stage 1**
+
+Reviewed `4df2584..2d5f89b` on `recall-v5.2`, read-only.
+
+**Blocking point closed.** `cv_job` now evaluates inner predictions and displacement curves on the 1,280-row scale. `choice_job` independently reconstructs that same scale for the response targets. Outer evaluation, final selection and variance residuals retain the 1,600-row scale.
+
+**Computed in BRPC.** I constructed 1,600 synthetic rows with fixed prediction curves and changed only the 320 excluded responses. The previous scoring rule reproduced the failure.
+
+| Global \(c\) | Previous RMSE ratio | Previous choice | Patched choice |
+|---|---:|---:|---:|
+| 99 | 1.05849 | 1 | 1 |
+| 101 | 1.04364 | 2 | 1 |
+
+The patched ratio remained 1.051. Inner predictions and squared errors were byte-identical, and the complete inner choice record was unchanged. An independent calculation also reproduced the inner squared errors across all four candidates, five repeats, 30 levels and 1,451 grid points. Synthetic `t_measure` and `t_choice` passed.
+
+**No new blocker found.** The separate scales never enter a pooled comparison together. The freeze consistency check is sensible, and the variance audit now states its dependence limitation explicitly.
+
+No study seeds, real scores or running-study outputs were accessed.
+
+**OK, results can be read**
+
+### Action
+Results read after this answer.
