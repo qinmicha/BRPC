@@ -9298,3 +9298,253 @@ package, and it was not rerun here).
 **Smoke and time.** The launcher on seeds 9100, 9101, 9102 with two workers: exit code 0, 22 s, 40 s of processor time, 3.6 MB; its artificial gate =
 loops over the raw records. Seconds of work: train 18, emulator 3, coarse 6, fine 6, the rest below 1. Six workers: about 15 s, at most half a minute
 if the network needs all 400 epochs. `job.sh` itself was not tried. A run costs 2 to 3 ms, so the plain Python loop is the only implementation.
+
+### v5.19 a better PlantSim emulator, stage 1: tools/recall_emulator (2026-12-22)
+
+Specification `docs/notes/v519_spec.md` (binding, committed before this code); background: consultation 39 and `tools/diag_emulator_bias.py`.
+Exploratory: calib/, `nn_std.bundle.joblib`, `factory_aggregated.npz`, v5.12 and the other tools/ stay as they are. This is stage 1 only: an emulator
+of PlantSim chosen from simulator rows, its variance, and the file that holds both. No physical row is read. Stage 2 (the filter study) is not
+written; it will import `frozen.py`. When this was written no study seed had been run and no candidate had been scored on a response of the simulator:
+every run so far used artificial responses.
+
+**Commands** (repository root; python = `conda run -n BRPC python`, on the Mac `.venv/Scripts/python`; by hand with OMP_NUM_THREADS=1, as the launcher
+sets it)
+
+    bash tools/mac/job.sh start v519 -- bash figs/recall/logs/s19_v519_select.sh     the study: seeds 3600-3604, six workers, figs/recall/s19/select
+    BRPC_V519_SEEDS="9200 9201" BRPC_V519_OUT=/some/folder BRPC_V519_WORKERS=2 bash figs/recall/logs/s19_v519_select.sh     development
+                                                                                     (BRPC_V519_BUDGET=full: with the study's budget)
+    python -m tools.recall_emulator.test_v519 [t_folds ...]                          the checks (BRPC_V519_SMOKE=/some/folder: that development run too)
+    python -m tools.recall_emulator.faults_v519 [number ...]                         faults the checks have to catch
+    python -m tools.recall_emulator.noise_v519 run --out FOLDER --worlds 9300 9319 [--every 2 --from 0]     what noise does to the outer check, made-up
+                                                                                     factories; one world_<w>.json each, existing ones are skipped
+    python -m tools.recall_emulator.noise_v519 table --out FOLDER                    their summary; compare --worlds 9290 9291: its networks against ours
+
+What the launcher calls, `python -m tools.recall_emulator.run_v519`:
+
+    precheck                                                                         the constants of the code are those of the specification
+    manifest --out FOLDER (--study | --seeds S .. [--budget small | full])           FOLDER/manifest.json, or the check that the one there is the same
+    jobs cv | choice | final | report --out FOLDER                                   the names of a part's jobs
+    run JOB --out FOLDER [--study]                                                   FOLDER/JOB.json; a cv job also JOB.npz (its predictions and errors),
+                                                                                     final emulator.npz, report select.md and select.json
+
+The study starts only from committed files (tools/recall_emulator, the specification, `factory_aggregated.npz` and the launcher equal to HEAD, checked
+at the launch and at every job; files called .DS_Store do not count). The launcher sits in the gitignored figs/: `git add -f
+figs/recall/logs/s19_v519_select.sh`. Read `select.md` first, its first sentence is the verdict; `select.json` has the numbers.
+
+**Files.** `data.py` rows, box, response scale, folds, artificial responses; `learners.py` the four candidates and their curves; `choice.py` the
+measure, the choice, the outer check; `variance.py` the variance and its audit; `frozen.py` the frozen emulator, the interface of stage 2; `report.py`
+select.md; `run_v519.py` jobs, manifest, guards; `test_v519.py`; `faults_v519.py`; `noise_v519.py` the simulation below, without a role in the study.
+
+**Rows and scale.** The 1,600 training rows of the frozen network's split (train_test_split 0.2, random state 0): inputs W, R, M1, M2, Q, theta in
+whole minutes 1-30, y = net revenue in dollars. In the physical box (W 10-15, R 50-100, M1 and M2 1-3, Q 50-100, ends included, written down in the
+code): 133 rows. Response scale, fitted again to the rows of every fit:
+
+    z = sign(y) log(1 + |y| / c),   c = median |y| of the non-zero y        u = (z - mean z) / sd z   (population sd)
+
+Errors of ALL candidates are measured on one common scale, that of the 1,600 rows, which is the frozen network's: a prediction goes from the scale of
+its fit through dollars to the common one. No fit uses the common scale, only the final one, whose rows are these 1,600.
+
+**The candidates.** Nine features: W, R, M1, M2, Q, theta, 100 / theta, 10 W / (M1 theta), 10 W / (M2 theta); each minus its mean, divided by its
+population sd over the rows of the fit.
+1. The recipe of the frozen network, refitted: network 6-128-64-32-1 on the first six features.
+2. The mean of five networks 9-128-64-32-1 on the nine features, trained by the same recipe with other seeds.
+3. A Gaussian process on the nine: k(x, x') = C (1 + r + r^2 / 3) exp(-r) + s^2 [x = x'], r^2 = 5 sum_j (x_j - x'_j)^2 / l_j^2.
+4. (1 - g) x (candidate 2) + g x (candidate 3), g = 3 v^2 - 2 v^3, v = clip((theta - 10) / 10, 0, 1), theta = the value at which the curve is
+   evaluated.
+
+THE RECIPE is that of `calib/run_plantSim_v3_std.py` (`init_pipeline`, `NNModelTorchStd.fit`), whose shapes the frozen file has: ReLU, PyTorch's
+default initial weights, AdamW with learning rate 1e-3 and weight decay 1e-6, squared error, batches of 128 in a new order every epoch; 10 % of the
+training rows of the fit, drawn at random, only decide when to stop: after 30 epochs in a row without a validation error lower by more than 1e-6, at
+most 200 epochs; the weights of the best epoch. The outer and inner folds never enter this decision. With the same seeds the function here gives the
+weights of `NNModelTorchStd.fit` bit for bit. NOT RECORDED for the frozen file: PyTorch's seed (the script sets none before it trains, so neither the
+initial weights nor the batches can be reproduced; the 10 % come from seed 0), the device (the file holds CUDA tensors), the library versions, the
+epoch that was kept, and whether the 200 epochs of the script were used. Defaults: one seed per network for PyTorch and for the 10 %, CPU, one thread,
+deterministic kernels, 200.
+
+THE PROCESS has the start (C 1, lengths 3, s^2 1e-3) and the bounds (1e-5 to 1e5) of the diagnostic and one L-BFGS-B run on the log marginal
+likelihood in the logs of the parameters; mean 0 on the fit's scale; 1e-10 added to the diagonal. BOUNDS: a value that ends at one stays there and is
+reported; no restart, no second fit. s^2 at its lower bound is a numerical nugget (0.3 % of the response's sd), no estimate. A bound of 1e-7 instead
+was tried on artificial responses without noise: the matrix is then singular to double precision (reciprocal condition number 2e-16 against 2e-11),
+and the predictions move by .001 sd at 15-30 min but by .1 to .3 sd over all theta, there for the better. So the nugget is not free where the response
+bends sharply; it stays because the diagnostic had it and the smaller one cannot be computed reliably. Only the mean of the process is used.
+
+**The measure.** f_-i = a fit that has not seen row i, u on the common scale, w = 4 in the box, else 1:
+
+    d_L = argmin over t in {1, 1.02, .., 30} of  sum over the rows with theta_i = L of  w_i [u_i - f_-i(x_i, t)]^2,  minus L          L = 1 .. 30
+    upper = RMS of d_L over L = 15 .. 29        lower = RMS of d_L over L = 1 .. 14
+    response RMSE at theta 1-7, 8-14, 15-30 and in the box: every row counts once, f_-i at the row's own theta
+
+Safeguards of a candidate: lower and the four RMSE at most 1.05 times candidate 1's. Choice: of the candidates that keep all five the one with the
+smallest upper, ties by candidate order. Candidate 1 always keeps them, so it is chosen when no other does.
+
+**The choosing procedure and the outer check.** The PROCEDURE on a training set: a four-fold cross-validation, repeated five times with other folds,
+initial weights, batches and stopping rows; squares pooled over the five; one choice. Every seed 3600-3604 cuts the 1,600 rows into its own five outer
+folds. In each of the 25 the procedure is applied to the 1,280 rows outside; the candidate it chooses and candidate 1 are refitted to these 1,280 and
+predict the 320 left out. OUTER CHECK, pooled over the 25: upper of what was chosen at most 0.8 times candidate 1's, and the five safeguards. THE
+CHOICE is the same procedure on all 1,600 rows, so the check judges what makes the choice. PASS = the outer check holds and the choice is not
+candidate 1. Folds: rows with the same inputs go together; one row after the other goes to the fold with the fewest rows of its theta level on its
+side of the box, then of its level, then of its side, then of all, ties by chance. All numbers per level and side differ by at most one between folds.
+
+**The frozen file.** After a pass the chosen candidate is fitted once to the 1,600 rows (its parts only) and written with its variance and the old
+emulator's transform constants to `emulator.npz`; its sha256 is in `final.json` and in the first line of `select.md`. Stage 2 uses it like this:
+
+    from tools.recall_emulator.frozen import Frozen
+    em = Frozen.load("figs/recall/s19/select/emulator.npz", sha256="...")      refuses another file
+    mean, var = em.mean_var(x_s, theta_s)                                      [M, N] each: standardised inputs [N, 5], theta grid [M] or [M, 1]
+
+x_s, theta_s and the standardised response are those of `PlantSimEmulator` (the constants and the single precision included, checked bit for bit), and
+`em.y_sim(x_s, theta_s)` has the orientation of the old y_sim, so both arms score the same numbers. var is the total predictive variance v_i(t), floor
+applied; the likelihood is -1/2 sum_i [log v_i(t) + (y_s,i - mean_i(t))^2 / v_i(t)], nothing added. theta outside 1-30 min is refused. It needs numpy
+and scipy only. 20 inputs on 1,201 values of theta take 0.26 s with the process, 0.13 s without; fingerprints and grids do not change, so they can be
+kept.
+
+**Variance.** e_i^2 = mean over the five cross-validations on all rows of the squared residual of row i under the chosen candidate. Regression with
+log link by the normal likelihood:
+
+    log v(x, t) = b_0 + sum_j b_j z_j(x, t)      b minimises  sum_i (log v_i + e_i^2 / v_i) / 2  +  (1 / 2) sum_(j >= 1) b_j^2
+
+z: nine cubic B-splines of theta (inner knots 5, 10, 15, 20, 25), log(1 + W / (M1 theta)), log(1 + W / (M2 theta)), M1, M2, each standardised. Floor:
+the regression without each of four folds predicts the sds of the rows left out; the tenth percentile of these 1,600 is the smallest sd used. The
+audit (no limit, no role), with cross-fitted means and sds: by load (the larger of the two ratios, seven classes), by theta band and in the box the
+RMS residual, the predicted sd, the mean of r^2 / v and the coverage of the central 50, 80 and 95 % intervals. The same table for the 400 held-out
+rows is descriptive.
+
+**Random numbers.** A training set is (seed, k): the rows outside outer fold k = 0-4 of this seed; all rows are (3600, 5).
+
+    outer folds of a seed              default_rng([5192, seed, 0])
+    four folds, repeat r = 0 .. 4      default_rng([5192, seed, 1 + k, r])
+    a network                          SeedSequence([5191, seed, k, r, j, m]) -> one number for PyTorch and for the 10 %;  j = the fold left out, m = 0
+                                       candidate 1, m = 1-5 candidate 2;  refits and the final fit: r = 0, j = 4
+    artificial responses               default_rng([seed, 5190])      development only
+
+The process draws nothing. The same job gives the same bytes in another process.
+
+**Order, freezing, blinding.** cv (26 jobs: 25 outer folds and all rows), choice, final, report, one job each; a part starts only when all jobs of the
+part before have ended, and a job checks that by itself too. The report reads the 400 held-out rows, and only if `final.json` names a frozen file that
+is there; after a failure nothing is fitted, frozen or read. Neither the log nor a job's text holds a result. manifest.json holds seeds, constants,
+digests of code, data and specification and the versions of Python, numpy, scipy, scikit-learn and PyTorch; an edit or an update during the study
+stops the jobs that have not started, and a launch into a folder made with others is refused, naming what differs. A job checks that the arrays it
+reads are those their job wrote and that their rows and folds are the seeds'. NO PHYSICAL ROW: no module opens such a file, and a process of the
+runner cannot open a file whose name contains "physical" or "panels". DEVELOPMENT RUNS SHOW NO SCORE: they use the real inputs and folds but
+artificial responses; those of the simulator are not even read.
+
+**Can the outer check pass or fail through noise alone?** Simulated with `noise_v519.py` in 20 made-up worlds (9300-9319, ten minutes each on one
+core); no simulator response, no role in the study. A world is a new design of 1,600 rows like the real one, with responses of `data.artificial`;
+folds, measure, choice and outer check are the study's own functions (theta grid 1/20 min, for speed), the networks those of the recipe. The
+candidates have a KNOWN quality: candidate 1 is the refitted recipe, the others are more refits of it whose errors against the noise-free truth are
+multiplied by a factor. "Everywhere": three refits, at every theta. "Above 14 min": the same three, only there, so they are merely equal to the
+network where only the safeguards look. "Ensemble": one candidate, the mean of three refits, with the factor above 14 min. Shares of the worlds, for
+the study and for two cheaper readings of the seeds (choice 1 below):
+
+| the others | factor | upper / network's: median (10-90 %) | gain holds | a safeguard fails | PASS | PASS, one cross-validation per choice | PASS, one set of outer folds |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| everywhere | 1 | 1.02 (0.88-1.26) | 0 % | 50 % | 0 % | 10 % | 15 % |
+| everywhere | 0.9 | 0.90 (0.76-1.26) | 20 % | 15 % | 20 % | 15 % | 30 % |
+| everywhere | 0.8 | 0.81 (0.57-1.02) | 50 % | 0 % | 50 % | 25 % | 60 % |
+| everywhere | 0.7 | 0.71 (0.52-0.92) | 60 % | 0 % | 60 % | 50 % | 70 % |
+| everywhere | 0.6 | 0.65 (0.45-0.81) | 85 % | 0 % | 85 % | 75 % | 100 % |
+| everywhere | 0.5 | 0.56 (0.40-0.73) | 95 % | 0 % | 95 % | 90 % | 100 % |
+| everywhere | 0.35 | 0.43 (0.35-0.62) | 100 % | 0 % | 100 % | 100 % | 100 % |
+| above 14 min | 0.8 | 0.89 (0.73-1.07) | 30 % | 45 % | 20 % | 5 % | 30 % |
+| above 14 min | 0.6 | 0.76 (0.63-0.98) | 55 % | 55 % | 15 % | 15 % | 30 % |
+| above 14 min | 0.5 | 0.69 (0.56-0.92) | 80 % | 55 % | 35 % | 15 % | 35 % |
+| above 14 min | 0.35 | 0.66 (0.50-0.90) | 85 % | 55 % | 30 % | 15 % | 40 % |
+| ensemble | 1 | 0.76 (0.53-1.00) | 55 % | 0 % | 55 % | 20 % | 75 % |
+| ensemble | 0.8 | 0.67 (0.46-0.83) | 85 % | 0 % | 85 % | 35 % | 95 % |
+| ensemble | 0.6 | 0.56 (0.38-0.71) | 100 % | 0 % | 100 % | 45 % | 95 % |
+| ensemble | 0.5 | 0.50 (0.36-0.68) | 100 % | 0 % | 100 % | 55 % | 95 % |
+| ensemble | 0.35 | 0.46 (0.33-0.61) | 100 % | 0 % | 100 % | 60 % | 95 % |
+
+- GOOD LUCK: candidates exactly as good as the network pass in 0 of 20 worlds (upper 95 % limit 14 %); with one cross-validation per choice in 2, with
+  one set of outer folds in 3.
+- BAD LUCK AT THE GAIN: with errors smaller by 20 to 40 % everywhere 65 % of the cases pass, with half the errors 95 %. Near the limit the check is a
+  toss.
+- BAD LUCK AT A SAFEGUARD: a candidate that is better above 14 min and merely equal below loses a safeguard in 52 % of the cases; with a third of the
+  network's errors above 14 min it passes in only 30 % of the worlds. Without any choice an equal candidate is beyond 1.05 by chance in 10 to 45 % of
+  the worlds, depending on the safeguard, and beyond at least one of the five in 60 %.
+- AN AVERAGE HELPS ALREADY: the mean of three networks, without any other advantage, passes in 55 % and never loses a safeguard. That is a gain, not
+  luck, but it needs neither the new features nor the process.
+- THE DESIGN: with one cross-validation per choice the network is chosen over a clearly better ensemble in 39 instead of 8 % of the training sets, and
+  better candidates pass in 43 instead of 64 % of the cases. One set of outer folds for all seeds lets more through, by luck (3 against 0 worlds) and
+  with errors smaller by 20 to 40 % (77 against 65 %), at a quarter of the cost; 20 worlds do not establish either difference. Five sets stay, because
+  each seed is then one complete nested cross-validation and the result does not hang on one division of the 133 rows in the box.
+
+So a pass of the study is hardly luck; a failure can be, above all at a safeguard. No limit was changed after this. A share here has a standard error
+of up to 11 points, all lines come from the same worlds, and how far the errors on the simulator's rows resemble these is not known (the network's
+upper is 0.13 min here).
+
+**Choices the specification leaves open** (defaults taken; none was made after a look at a score)
+1. WHAT THE FIVE SEEDS REPEAT. Each seed is one complete nested cross-validation with its own outer folds, and every choice inside it is made as the
+   final one is: from five pooled four-fold cross-validations. The specification only says "five outer, four inner folds ... seeds 3600-3604". Two
+   cheaper readings were simulated beside it, see above: one four-fold cross-validation per choice, and one set of outer folds for all seeds.
+2. Pooling: squares of d over seeds and levels, squared residuals over seeds and rows, then the root. The curves of the seeds are not averaged first:
+   the frozen emulator is one fit, and an average would hide how much single fits scatter. Each seed alone is shown without a role.
+3. PASS needs a choice other than candidate 1 on all rows. The specification does not cover a passed check followed by the choice of candidate 1:
+   v5.19 would stop, because there is no new emulator to study.
+4. No other candidate keeps the safeguards: candidate 1 is chosen; if that happens in every outer fold, the check fails with ratio 1.
+5. After a failure: no final fit, no variance, the 400 rows stay unread.
+6. Theta grid 1/50 min; the first of equal minima; d is kept in whole steps, so ties and limits met exactly are exact. No tolerance anywhere.
+7. Response RMSE without the weight 4, which the specification gives to d_L only.
+8. One common scale for all candidates, that of the 1,600 rows, those left out included: a unit of measurement that no fit sees. The mean of the five
+   networks and the blend are taken on the standardised scale of the fit.
+9. Whatever the recipe does not record (above); one seed per network for PyTorch and for the 10 % that stop the training.
+10. The process: start, bounds and bound handling (above); the job stops if K a = y is solved worse than 1e-3 (rounding alone reaches 2e-5 at the
+    worst corner of the bounds, 6e-4 for white noise); the largest residual, the smallest reciprocal condition number and the parameters that ended at
+    a bound are in select.md.
+11. The variance: cubic splines with these knots, loads as log(1 + W / (M theta)), M1 and M2 as numbers, ridge 1 on standardised columns; residuals
+    averaged over the five cross-validations; its folds are those of the first one. The loads reach 26 while three quarters of the rows lie below 1.7:
+    with a log link the plain ratios would let v grow exponentially along them.
+12. The final fit is one fit with the first seed, not an average over seeds.
+13. The frozen emulator refuses theta outside 1-30 min instead of extrapolating.
+
+**Weak points of the specification**
+- What the seeds repeat and how they are pooled is not said (choices 1 and 2), nor what a passed check with candidate 1 as the final choice means (3).
+- THE SAFEGUARDS HAVE LITTLE ROOM FOR NOISE. A candidate that is merely as good as the network where only they look is often refused by chance (table
+  above). Two of them rest on little: the RMSE in the box on 133 rows, whose large errors at short theta decide it, and d over 1-14 min on 14 levels.
+- THE GAIN NEEDS MORE THAN 20 %: with a true ratio of 0.8 the check is a coin toss. It counts as it falls.
+- Each d_L rests on the rows of one level: 48 to 62, at 1 and 30 min 26. In the box are 2 to 10 of them, none at 13 and 30 min; they count fourfold.
+- d at 30 min can only be 0 or negative and d at 29 at most 1, because the curves end at 30; the specification leaves 30 out of the measure, 29 is in
+  it.
+- Candidates 3 and 4 are the same from 20 min on. Between them only 15-19 min and the safeguards decide.
+- The candidates were made after a look at the 400 held-out and the physical rows (the diagnostic); cross-validation on the 1,600 does not undo that.
+  The specification says so.
+- The variance comes from fits on 1,200 rows, the frozen emulator from 1,600: it is a little too large, if anything.
+
+**Checks** (`test_v519`, 200 with a smoke, 73 s; development seeds and artificial responses only; the 1,600 real responses are read in two places, to
+compare the scale and the transforms with the old code). Rows, scale and box = the frozen network's code. Folds: on the real design and on one with
+260 repeated input vectors, equal inputs together, numbers per level, side of the box and both even within the bound; over 400 draws every row is in
+every fold equally often. Candidate 1: weights = `NNModelTorchStd.fit` bit for bit on 1,280, 300 and 150 rows, ended by the stopping rule and by the
+last epoch. Candidate 3: hyperparameters, likelihood and predictions = scikit-learn's process as the diagnostic calls it, with noise and without; the
+likelihood = a normal density whose covariance is built entry by entry, its gradient = finite differences. d_L, RMSE, safeguards, choice and outer
+check = loops over the raw curves on made-up cases that end with each of the four candidates; equal minima, ties, limits met exactly and missed by one
+step; every safeguard alone keeps a candidate out and fails the check; no candidate left gives candidate 1 and a failed check. LEAKAGE: other
+responses AND inputs in the rows of an outer fold move no fit on the other rows, the refit included, not by a bit, and the predictions there only
+through the common scale, in dollars not at all; other responses in one inner fold leave the fit without that fold as it is and move all others.
+Variance: = scipy's optimiser, 300 random cases, floor and cross-fitting by loops, the audit by loops. Interface: file written, read back and compared
+with the fit evaluated pair by pair for candidates 2, 3 and 4; its transforms = `PlantSimEmulator`'s bit for bit. Runner: a small study with stand-in
+seeds told again from its arrays by independent loops, once with a pass, once with a failed check and once with candidate 1 as the final choice; order
+of the parts, tampered records, arrays, frozen file; other code, data, specification, constants or libraries; seeds, folders, uncommitted files; the
+400 rows are read once, by the report, after the file is there; no process of the runner can open a file of physical rows; the log and the jobs' texts
+hold no result; the same fit in three processes, the same bytes.
+
+Each of 129 faults injected on purpose is caught (`faults_v519`, 651 s), 126 by a check that says so and three because the code itself stops. Found on
+the way and closed. In the code: the variance regression gave up on harmless residuals, because it waited for a step below 1e-9 where rounding already
+hid every gain; the limit on the residual of K a = y, first 1e-5, would have stopped a job at the worst conditioned corner of the bounds through
+rounding alone (now 1e-3). In the checks: the pooling of the cross-validations never changed a choice in the small study, and the choices of the
+simulation were compared in one outer fold only, where one and five cross-validations agree; both now ask for a case in which they differ.
+
+**Smoke and time.** The launcher with seed 9200, the study's budget and one worker beside one other process: exit code 0, 29 min; 253 to 280 s per
+outer fold (mean 272), 340 s for `cv_all`, 2 s choice, 13 s final fit, 1 s report; 0.8 GB of memory per job, 8.5 MB of arrays. After it only the limit
+just named was changed, which enters no number; on the final code the launcher ran again with the small budget (seeds 9200 and 9201, 12.7 min with one
+worker, exit code 0). THE STUDY: 25 x 272 s + 340 s = 2 h of processor time, on six workers five rounds, 24 min if they do not slow each other down
+(not tried: development used two processes at most). The real responses may take more steps: with 200 epochs for every network and twice the steps of
+the process it would be 32 min. Expect about half an hour, at most 40 min. About 220 MB of arrays in `figs/recall/s19/select/`. `job.sh` itself was
+not tried.
+
+**If a numerical guard stops the study (written before the launch, after the independent review).** A stop in the cross-validation (residual of K a = y,
+a value that is not finite): there is no choice yet; only the guard may be changed, the change is written here, and all 26 jobs run again in an empty
+folder. A stop in the final part (variance regression, final fit): choice.json stands as it is and is not computed again with other numbers; only the
+part that stopped may be repaired. No candidate, budget, bound or limit changes in either case.
+
+**Independent review.** No blocking finding. Choice, verdict and folds told again by a separate implementation, no disagreement. Then changed: the
+gain needs a reference above zero; `Frozen.load` needs the digest; the report also gives the frozen process's numerics; one docstring.
