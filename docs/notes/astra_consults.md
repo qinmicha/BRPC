@@ -3178,3 +3178,63 @@ I independently exercised both scoring and reporting paths in BRPC using artific
 
 ### Action
 Launched as committed (5ff9bd1); the test file passed again on that commit. The freeze record and E's files are committed as soon as the freeze step ends, before any score is read, and the record's sha256 is written into docs/notes/recall_versions.md. If an output is ever lost and restored, both report files are deleted and made again. Library versions: docs/notes/v521_environment.txt.
+
+## Consultation 47 (2026-12-23): the comparison with the paper's methods with two emulators, design
+
+### Question
+Consultation 47, read-only design review, before any code. Repo BRPC, branch recall-v5.2, HEAD. v5.21 is running: do NOT read figs/recall/s21 except freeze.json/manifest.json, and compute no theta error of its networks on the plant's responses. Never use seeds 1090-1092 or splits 500-529.
+
+Subject: the comparison with the paper's methods (tools/compare_brpc_plantsim.py; entry "Comparison with the paper's methods on PlantSim" in docs/notes/recall_versions.md; consultations 30, 39, 42, 45) again, with two emulators. The purpose: how much of our lead over B-E, C-E and RRA is the filter and recall, and how much would be the emulator if ours used a better one. Specified now, before v5.21's scores are read, and run whatever v5.21 shows.
+
+Proposal (v5.22, descriptive, no pass/fail rule):
+1. Emulators: A (the frozen file) and E (v5.21's twenty frozen ensembles, by digest, scored one by one). The paper's methods get E by replacing only the emulator's predict/sim_func behind the runner's classes; discrepancy, detector, prior, particles, seeds unchanged. With A the wrapper must reproduce every saved estimate of s13 exactly.
+2. Streams: the paper's own stream (mode 1, 20 rows, original order; particle seeds 0-9 with A), P20, R4 as headline; R20, P4 secondary, on the s13 redraws (stream seeds 1080-1082, splits 400-429), all methods on the same subset of splits.
+3. Configurations of B-E, C-E, RRA: (i) as published; (ii) true change points and prior [1, 30], noise 0.05; (iii) the same with the 0.10 floor; (iv) the same with our adaptive noise scale s_t^2 = max(0.10^2, smallest SSE/N) computed from the emulator under test. Ours: flat, veto (moving grid of v5.17/v5.21) and, because consultation 30 asked for it, the constant-theta grid posterior within known segments.
+4. Reported: a factorial table method x emulator, RMSE, early MAE at first visits and revisits, by level; the gain split into emulator (A to E at fixed method), change points, prior, noise, rest of the filter, recall. Conclusions about methods only within the same emulator; about emulators only within the same method. Never "our method with E against their published numbers" as a method comparison.
+5. RRA's Table 1 discrepancy stays visible (1.499 against 1.048), and no reproduction is replaced.
+6. The rows are the historical ones, used many times, and E was chosen after looking at them: all numbers optimistic, no confirmation.
+
+Questions: 1. Is the design fair and does it answer the purpose? Name what you would drop or add. 2. Must the paper's methods as published also be compared under a common DETECTED boundary for ours (their detector's restarts handed to our filter), so that known change points are not our private advantage? 3. For the paper's own stream there is one fixed row order: how should the 20 ensembles and particle seeds be combined and the spread reported? 4. How many ensembles and splits are enough if one R4 run of a paper method takes minutes? 5. Which one sentence could this study support in a paper, for each likely outcome (E helps all methods equally; E helps theirs more; E helps ours more)?
+At most 500 words, with a proposed final specification.
+
+### Answer
+#### Consultation 47 — proposed v5.22 specification
+
+**Verdict.** Fair and worth running, with three amendments. Freeze the specification now, irrespective of v5.21’s outcome. The estimand is the emulator–filter interaction on historical observations.
+
+#### 1. Comparisons and attribution
+
+- Keep all proposed methods, including the constant-θ posterior with uniform prior, online updates and no recall.
+- Restore s13’s full **detected/true boundaries × narrow/wide prior** factorial at σ=.05. Your configurations (i)–(ii) confound these effects. On PAPER, giving B-E true boundaries increased RMSE by 1.023 min with the narrow prior and decreased it by .123 with the wide prior. Report both decomposition orders.
+- Add fixed .10 and adaptive noise under true boundaries and wide prior. Compute identical batch scales on the same 1,201-point grid for every method. Keep retrieval fingerprints from A, recomputing history and veto evidence per emulator.
+- **Resolve extrapolation before launch.** `tools/recall_nine/networks.py:161` clips θ to [1,30], whereas s13 particles reach negative values and exceed 33. Preserve E’s clipping, record out-of-domain mass and add an A-with-identical-clipping sensitivity. Leave particle motion unchanged.
+- Require exact s13 reproduction for legacy paths. Preserve RRA’s 1.499 versus 1.048, B-E’s median-only agreement and the expert-mass caveat.
+
+For each matched method \(M\), report the gap \(G_e=RMSE(M,e)-RMSE(veto,e)\), split through flat. Report \(G_E-G_A\) as the interaction. Avoid assigning unique percentages to interacting components.
+
+Keep the proposed metrics, early \(n\le3\), excluding the initial segment from early first visits. Include 10–25 minutes separately.
+
+#### 2. Detected boundaries
+
+**Yes as a secondary comparison**, essential for operational claims. Replay each method’s actual θ-redrawing alarms into flat and veto, separately per emulator and particle seed. Ignore discrepancy-only restarts. Respect alarm timing without retrospective correction. Score against true visits. Known-boundary comparisons remain primary for isolating filters.
+
+#### 3. PAPER aggregation
+
+Cross all twenty frozen ensembles with all ten particle seeds, pairing against A’s corresponding seed. Score runs individually, average particle seeds then ensembles. Deterministic grids run once per emulator. Report ensemble means, SD and range of paired gains, and within-ensemble particle SD separately. One physical stream remains one stream.
+
+#### 4. Budget
+
+Keep all twenty ensembles for published and fully matched endpoints. Use six common splits each for R4 and P20, three each for R20 and P4, balanced across stream seeds, taking the first available IDs. Particle seed equals split ID.
+
+Restrict intermediate decomposition cells to every fourth ensemble starting with the first, recomputing endpoint contrasts on that subset. At s13’s median R4 RRA runtime, its two endpoints alone cost approximately 14 serial hours. These are descriptive budgets, without precision guarantees.
+
+#### 5. Possible paper sentences
+
+- **Equal gains.** “Emulator replacement improved all filters similarly, leaving their relative performance largely unchanged.”
+- **Theirs greater.** “Improved emulation reduced the apparent advantage of historical recall over conventional calibration.”
+- **Ours greater.** “Improved emulation amplified the advantage of the recall-based filter under matched information.”
+
+Qualify each by stream and observed component. Historical reuse and post-selection preclude confirmation.
+
+### Action
+All three amendments accepted: docs/notes/v522_spec.md, written before any v5.21 score was read.
