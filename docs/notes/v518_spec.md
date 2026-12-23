@@ -60,3 +60,10 @@ Expected difficulty, stated in advance: at 20-30 min no configuration reaches fu
 ## What the outcomes mean
 Pass: limited evidence of transfer to this factory. Fail: the frozen combination misses a requirement here; say which, and whether K5 was attainable. Gate failed: this testbed does not contain the intended
 contrast; no verdict on calibration. Three panels give a smallest two-sided sign-flip p of 0.25.
+
+## Decisions made after the code was written and before any study run (2026-12-22)
+No simulator output on revenue, throughput or a coarse / fine difference had been seen. 1. Gate item 1: the SD is pooled over the two levels compared, by degrees of freedom. The text was ambiguous and the choice
+matters: by nominal arithmetic (no simulator) the falls are about $47,000 and $29,000 against an SD of about $8,000 within the two levels, but $52,000 over all six, inflated by saturation at 5 and 10 min that
+has no part in the comparison. 2. sigma^2 is computed and hashed between the coarse and the fine gate runs. 3. "Completion wins a tie with a failure" has no effect in the form D + 30 K. 4. Averages are over designs; no
+tolerance; the estimates' own noise is reported beside a limit, and a result near a limit counts as it falls. 5. Network inputs are standardised on the training designs. The other defaults (listed in the
+workdoc section "v5.18 FactoryDES-1, stage 1") are accepted.

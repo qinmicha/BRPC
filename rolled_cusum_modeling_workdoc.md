@@ -9160,3 +9160,141 @@ about 80 MB of output. Timing on the smoke's two seeds (seconds, not accuracy): 
 late, 0.58 missed, 1.08 drift), 0.43 with shared evaluations (0.61 in drift); the filter as scored 1.15. Closing a segment: 8 ms against 75
 ms; one batch: 6.7 against 7.1 ms (median). Transition matrix of the grid: 12 ms, once, 11.5 MB. `existing` needs 2.8 times pf1024's time on
 the four-row streams and 11 times on 50 uninterrupted batches.
+
+### v5.18 FactoryDES-1, stage 1: tools/factory_des (2026-12-22)
+
+Specification `docs/notes/v518_spec.md` (binding, committed before this code); background: consultations 26, 36 and 37. An independent factory
+testbed, exploratory: calib/ stays frozen, nothing of calib/ or tools/recall_* is imported or changed, and no result says anything about the
+PlantSim plant. This is stage 1 only: the coarse and the fine simulator, their checks, the emulator of the coarse one and the blind numerical
+gate. Stage 2 (panels, calibration study) is not written; it will be only if the gate passes. When this was written no study seed had been run.
+
+**Commands** (repository root)
+
+    bash tools/mac/job.sh start v518 -- bash figs/recall/logs/s18_v518_gate.sh     the study: seeds 3500-3502, six workers, figs/recall/s18/gate
+    python -m tools.factory_des.run_v518 precheck                                  the constants of the code are those of the specification
+    python -m tools.factory_des.test_v518 [t_hand ...]                             the checks
+    python -m tools.factory_des.faults_v518 [number ...]                           faults the checks have to catch
+    BRPC_V518_SEEDS="9100 9101 9102" BRPC_V518_OUT=/some/folder BRPC_V518_WORKERS=2 bash figs/recall/logs/s18_v518_gate.sh     development
+
+The study starts only from committed code (tools/factory_des, the specification and the launcher equal to HEAD, checked at the launch and at every
+job; files called .DS_Store, and only they, do not count). The launcher sits in the gitignored figs/: `git add -f
+figs/recall/logs/s18_v518_gate.sh`. Read `gate.md` first; `gate.json` has every number.
+
+**Files.** `factory.py` event loop, ledger, conservation laws, random numbers, service times; `designs.py` hypercube and gate designs;
+`emulator.py`; `gate.py` the gate as functions of arrays, and its report; `run_v518.py` jobs, manifest, guards; `reference.py` a second simulator and
+the recursions of a finished log, for the checks only; `test_v518.py`; `faults_v518.py`.
+
+**The event loop.** One loop for both simulators; they differ only in the three service times it is given for every potential customer. An event is an
+arrival, the end of a service or a delivery. At one instant, in this order: (1) holding cost up to now with the stock before now; (2) deliveries due
+now; (3) services ending now, a finished inspection is the shipment; (4) dispatch: finished cleanings to free inspectors (first finished first, ties
+by cleaner number), then the assembler's finished bicycle to a free cleaner, then the first waiting customer with a kit to the free assembler, always
+the lowest free machine; one pass in this order suffices, because a move only makes room upstream of itself; (5) arrivals now, by id: lost if six are
+waiting, else accepted, dispatch after each. A kit is taken at the start of assembly; right after it Q kits are ordered if on hand + outstanding <= R.
+Events at 14,400 min or later do not happen. Y is the specification's ledger; every installed machine is paid for all 240 hours.
+
+**Why cleaning takes D + 30 K.** The specification gives a process (a cleaner fails after exponential productive time, mean 480 min) and calls K | D ~
+Poisson(D / 480) equivalent. It is. In a cleaner's own productive clock, which runs only while it cleans, the failures are a Poisson process of rate
+1/480: the exponential law has no memory, so it does not matter that the clock goes on from one bicycle to the next. Dispatch looks only at the past,
+so whichever cleaner gets a bicycle, and whenever, its next D productive minutes hold Poisson(D / 480) failures independent of everything before
+(strong Markov property); the productive intervals of different bicycles do not overlap, so the K are independent given the D. Each failure adds 30
+min, none happens during a repair, blocked or idle. A failure at the instant of completion has probability 0 and is not counted. Both halves are
+checked (t_failures): the explicit process gives the same trace path by path, and its K have that law and are independent.
+
+**Random numbers.** default_rng([seed, design, replication, tag]), tags 1-5 as specified. Customer n uses the n-th draw of every stream, also when
+customers before him are lost. A coarse and a fine run of the same (seed, design, replication) get the same arrivals.
+
+    training runs    [3500, i, 0-3, 1]        coarse only, i = row of the hypercube
+    hypercube        [3500, 0, 0, 0]
+    gate runs        [3502, i, 0-29, 1-5]     coarse: tag 1 only
+    gate design i    [3502, i, 0, 0]
+    split            [3501, 0, 0, 0]          network weights and batch order: torch seed 3501
+
+**The gate.** C, F: transformed standardised responses, 100 designs x 30 replications; f: emulator; variances with divisor n - 1, which makes every
+part an unbiased estimate. As specified: structural part (F_i - C_i)^2 - s^2_(F-C),i / 30, emulator error (C_i - f_i)^2 - s^2_C,i / 30, operating
+variance s^2_F,i, averaged over the designs of a set. Eleven inequalities: item 1 four (two simulators, two steps), items 2 and 3 two each (all
+levels, 15-30 min), item 4 one per level at 15, 20 and 25 min, of which two have to hold. No tolerance; a number that is not finite stops the job.
+
+**Noise beside the limits, without a role** (decision 4 of the specification). For each of the eleven, gate.md and gate.json (`margins`) show value -
+limit, its standard error and their ratio. The error is a jackknife WITHIN LEVELS, because theta is fixed by design (cycled, not drawn):
+
+    se^2 = sum over the levels L of the row's own set of (n_L - 1) / n_L x sum over the n_L designs i of L of (d_(i) - m_L)^2
+
+with d_(i) = value - limit computed again without design i and m_L = the mean of d_(i) over the designs of L. Own set: item 1 the two levels
+compared, items 2 and 3 the levels averaged over, item 4 the level (the ordinary jackknife). The emulator is taken as given. `margins()` calls
+`decide()`, never the other way round. On 400 artificial gates the reported error is 0.91 to 1.03 times the true spread of value - limit, with levels
+alike and with a steep trend over the levels. A plain jackknife around the mean of the whole set, the first version, counts differences between
+levels as noise: with that trend 2 to 5 times too much for items 2 and 3.
+
+**Order, freezing, blinding.** train (40 jobs), emulator (1), coarse (10), noise (1), fine (10), gate (1); a part starts only when all jobs of the
+part before have ended, and a job checks that by itself too. The emulator is hashed before any gate run exists. sigma^2 of stage 2 = mean (C_ir -
+f_i)^2 over the 3,000 coarse gate runs is computed and hashed before any fine run exists: the specification lists it under stage 2 but wants it
+frozen before any fine result is seen. Later jobs carry these digests; the gate stops if they are not one, recomputes sigma^2, every conservation law
+and every revenue from the recorded counts, and only then decides. Neither the log nor a job's text holds a result. manifest.json holds seeds,
+constants, digests of code and specification and the versions of Python, numpy and torch; an edit or an update during the study stops the jobs that
+have not started, and a launch into a folder made with others is refused, naming what differs. DEVELOPMENT RUNS CANNOT UNBLIND THE GATE: they run the
+real event loop with its conservation checks, then replace every number by one of an artificial factory before anything is written.
+
+**Choices the specification leaves open** (defaults taken; all accepted in the decisions at its end, 1, 2, 4 and 5 by name)
+1. Item 1, "one pooled within-level SD": pooled over the TWO LEVELS COMPARED, each with its degrees of freedom (decision 1). This choice decides the
+   item, see below.
+2. Variances have divisor n - 1; the within-level SD of item 1 is taken over all single responses of a level, designs and replications together.
+3. < > averages designs, not levels: 17 designs at 5-20 min, 16 at 25 and 30 (100 designs over six levels).
+4. Inequalities as they stand, no tolerance; D^2 > 0 strictly.
+5. c, mean and SD of the transform: from the 7,200 single training responses of the 1,800 training designs. Inputs of the network (the
+   specification does not mention a scaling): standardised with the population mean and SD of these designs.
+6. Hypercube: every value of an input floor(2000 / L) or ceil(2000 / L) times, columns shuffled independently; a hypercube with a repeated row is
+   thrown away as a whole and drawn again. All of it, theta included, from [3500, 0, 0, 0].
+7. Split: the first 1,800 of a permutation from [3501, 0, 0, 0].
+8. Gate design i alone from [3502, i, 0, 0], theta = level i mod 6; drawn again only if it is a training combination. Two gate designs may coincide.
+9. K by inversion from one uniform per potential customer. Lognormal = mean x exp(s z - s^2 / 2), s^2 = log 1.09, z a standard normal draw. Gaps =
+   theta x standard exponential draws.
+10. An arrival, a shipment, a delivery and an order at exactly 14,400 min do not happen. Potential customers are those who come before the end.
+11. Services that end at the same instant are finished one after the other before anything moves; their order changes nothing but the log.
+12. The kit buffer's capacity R + Q needs no rule: on hand + outstanding never exceeds it. The order rule amounts to one order at every Q-th issue.
+13. Network: PyTorch's default initial weights, single precision, a new batch order every epoch, the last batch of 8 kept, weight decay on
+    weights and biases, validation error on the 200 designs' means after every epoch, "patience 30" = stop after 30 epochs without a new minimum. The
+    stored network is evaluated with numpy in double precision.
+14. Utilisation = machine-minutes in service, repairs included (coarse: the downtime allowance), over all installed machine-minutes of the stage;
+    blocked time is listed separately.
+
+**Weak points of the specification** (all four settled by its decisions 1 to 4)
+- Item 1 hangs on choice 1. Arithmetic on nominal loads (no simulator, no random number: 200 dollars x min(14,400 / theta, 14,400 / p) - 4,800 (1 +
+  M1 + M2) with p = W max(1/2, 17 / (16 M1), 1 / M2), all 54 configurations, orders and holding left out, demand noise added) gives falls of 47,373
+  and 28,800 dollars. Against the SD of the two levels compared, 7,929 and 7,526, that is far more than enough; pooled over all six levels the SD
+  is 51,626, because designs differ most at 5 and 10 min, and on these nominal numbers the item fails. The simulators may differ from them.
+- "Completion wins a tie with a failure" has no role in the form D + 30 K; only the reference simulator has it.
+- sigma^2 is listed under stage 2 but has to be frozen before the fine runs: moved into stage 1 (above).
+- Items 2-4 compare estimates with limits and leave no margin for the estimates' own noise; near a limit the outcome is chance. It counts as it
+  falls; the noise is shown beside it.
+
+**Checks** (`test_v518`, 207 with a smoke, 46 s; development seeds only). By hand, for both simulators: W = 10 with one customer at 0 (out at 25.625
+min, and its ledger); blocking behind the cleaner and behind a slow inspector, where one shipment moves the whole line at one instant; ties and
+overtaking; the lowest free machine; six places, and an arrival at the instant one becomes free; stock-out with up to three orders on the way, and
+recovery; shipment, delivery and arrival at exactly 14,400 min; two failures inside one cleaning, a failure at the instant of completion, a failure
+clock that runs on from one bicycle to the next. Event by event against `reference.py`, which was written from the specification's sentences with
+another construction (machines as objects, no event queue, one move at a time, failures and repairs as events, integer time): 120 runs of 60 random
+designs, 300 designs far outside the box, 400 with whole minutes everywhere, where 64 % of the events share their instant with another one. Logs and
+counts are equal bit for bit in doubles; in exact time, with every failure explicit, the counts are equal and the times agree to 1e-9 min. A third
+view, recursions without a clock whose only solution is the work-conserving run, holds on all of them. Failures: 40 factories with explicit clocks
+give the trace of D + 30 K; K given D is Poisson(D / 480), and so is the K the simulator draws. Laws, tags and pairing of all streams; the same run
+in other processes. Without variability, failures and allowance: identical traces on 60 designs, while each mechanism alone changes all 60. Closed
+forms: customers who never meet; a saturated coarse line, one bicycle per W max(1/2, 17 / (16 M1), 1 / M2); a line short of kits, 480 + 49 x 5 min
+per 100 issues; a fine line with one cleaner and one inspector, E max of the two times without and with failures; M/M/1/7 losses. Accounting: 160
+runs told again from their events alone, every law at every instant, the stock integral as a sum over kits. Emulator: transform and scales by loops,
+three epochs written out separately, stopping rule, the same bytes from another process. Gate, on artificial numbers only: eleven inequalities and
+verdicts = loops written from the specification; every part unbiased over 400 artificial gates; limits met exactly and just missed; not finite; each
+item failing alone; equal simulators fail. Noise beside the limits: = every design of a row's own set left out by loops; the closed form where the
+difference is a mean; the spread from gate to gate over 150 artificial gates, with and without a trend over the levels; no error, no ratio; and
+whatever it says, "far below" or "far above", conditions, items and verdict stay those of `decide()`, passed or failed. Runner: order of the parts,
+tampered records, digests, seeds, folders, uncommitted code (.DS_Store left out, names like it not, a module renamed to it neither), another numpy,
+Python or torch, and that no number the factory gives in a development run reaches a file or the screen. Each of 144 faults injected on purpose was
+caught (`faults_v518`, 256 s), 142 by a check that says so and two because the code itself stops. Found on the way and closed. In the code: a nan
+emulator error counted as 0 in the gate's limits, and a record with a missing replication ended in a traceback. In the checks: a rise in revenue
+under item 1 was not tried, nor a record with another design; M1 and M2 were only tried at equal values; the blinding check leaned on the
+conservation laws; "no role" was only tried on a gate that failed anyway, and nothing asked whether reading the versions imports torch. The
+independent review of this stage wrote a simulator of its own; it reports bit for bit the same results on 5,700 runs (its code is not part of this
+package, and it was not rerun here).
+
+**Smoke and time.** The launcher on seeds 9100, 9101, 9102 with two workers: exit code 0, 22 s, 40 s of processor time, 3.6 MB; its artificial gate =
+loops over the raw records. Seconds of work: train 18, emulator 3, coarse 6, fine 6, the rest below 1. Six workers: about 15 s, at most half a minute
+if the network needs all 400 epochs. `job.sh` itself was not tried. A run costs 2 to 3 ms, so the plain Python loop is the only implementation.
