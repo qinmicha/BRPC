@@ -52,3 +52,22 @@ Particle filter: 1,024 particles, systematic ancestors, unchanged model (q, h). 
 fresh synthetic plant streams (three seeds, unreviewed), RMSE under drift 0.732 old, 0.581 new, 0.579 grid; without boundaries 0.685 / 0.523 / 0.524; with true boundaries all equal. This is a one-dimensional remedy; several parameters
 need a proposal that looks at the data and get a study of their own.
 The constant-theta posterior stays a grid: it is a reference, not our method.
+
+## Second amendment of 2026-12-24 (Chicago), before any run: nobody is given the change points
+Origin: independent review of the whole project of the same day. It looked at the historical rows, so the arms below were chosen with their approximate result known; they describe, they do not confirm. The new headline question is what
+every method does when no change point is given; the matched comparison with true boundaries stays as the analysis that isolates the filters.
+1. Ours without boundaries, "free": the particle filter of the first amendment (q 0.4833 min per batch, h 0.02, share 0.25, 1,024 particles, uniform start on [1, 30]) run once over the whole stream, no segment, no recall, no veto.
+2. "free-q": three such filters with q = 0.05, 0.4833 and 2.0 min per batch; the estimate is the mean of their posterior means weighted by exp(sum of all past log one-step evidences, the current batch included), equal prior weights,
+   no forgetting. The same noise scale for all three. Cost three times that of "free"; stated in the report.
+   Both also as exact grid references. Particle and grid RMSE of an arm must agree within 0.02 min on the mean over the runs of a stream; otherwise the particle numbers are not used and the report says so.
+3. The paper's methods with their own detectors, prior [1, 30]: the published settings (already specified) and this fixed grid, noise 0.05 unless stated:
+   C-E: warm-up 1; warm-up 1 with threshold 0.10 and kappa 0.10; warm-up 2; warm-up 1 with noise 0.10. B-E: hazard 1/20; margin 0 with cooldown 0; hazard 1/20 with margin 0 and cooldown 0; the last one with noise 0.10.
+   RRA: noise 0.10. Reported per setting; besides, per stream the setting with the lowest RMSE over all runs of that stream. That choice is made on the scored rows and therefore favours the paper's methods; it is said so.
+4. Stream MODE0 (the paper's drifting mode, 20 rows, original order, particle seeds 0-9) is added for: free, free-q, and the paper's methods at the published settings with priors [3, 21] and [1, 30]. No segments, visits or
+   recall exist there; no arm that needs boundaries runs on it. The truth of a batch is the mean theta of its rows, as in the paper's runner. MODE0 is never called the paper's main setting.
+5. Every estimate is scored against the nominal theta (headline, as in the paper) and against the projected target of the emulator under test (the theta that minimises the squared error over all rows of the level; not on MODE0).
+6. By batch since the change (first, second, third, fourth and later) for every arm without boundaries.
+7. Dropped: the secondary analysis that replays the paper methods' alarms into our filter. It hands our filter their delay and answers no question that item 1 does not answer better.
+Emulators of the new cells: A, Ac and ensembles 1, 5, 9, 13, 17. The grid of item 3 runs with A only. Streams of items 1-3: PAPER, P20, R20, R4, P4.
+What may be said: on PAPER and P20 the published settings are the paper's own design, and the comparison is direct. On R20, R4 and P4 the published detector is outside its design, so only the best setting is quoted against ours.
+No result of items 1-4 is evidence for recall: "free" does not use history.
