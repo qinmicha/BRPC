@@ -71,3 +71,14 @@ every method does when no change point is given; the matched comparison with tru
 Emulators of the new cells: A, Ac and ensembles 1, 5, 9, 13, 17. The grid of item 3 runs with A only. Streams of items 1-3: PAPER, P20, R20, R4, P4.
 What may be said: on PAPER and P20 the published settings are the paper's own design, and the comparison is direct. On R20, R4 and P4 the published detector is outside its design, so only the best setting is quoted against ours.
 No result of items 1-4 is evidence for recall: "free" does not use history.
+
+## Third amendment of 2026-12-24 (Chicago), before any run: corrections of consultation 50
+It overrides the second amendment where they differ.
+1. Item 7 is withdrawn: the paper methods' alarms replayed into flat and veto stay in, as the only arm that asks whether borrowing helps when the boundaries are detected imperfectly.
+2. The paper's methods with their own detectors and prior [1, 30] also run with fixed noise 0.10 and with the adaptive scale of ours, for all three methods, on A, Ac and ensembles 1, 5, 9, 13, 17. For B-E and RRA a constant hazard of 0.02 per
+   batch is added as a sensitivity (noise 0.05 and adaptive, A only). The code's own hazard is 1 / (lambda + run length in rows): "1/20" in the grid means lambda = 20.
+3. Our particle arms (flat, veto, free, free-q) run with particle seeds 0-9 on PAPER and MODE0, paired with the paper's methods. One convention everywhere: RMSE per run, then the mean over runs.
+4. Particle filter against grid: mean RMSE (limit 0.02 min), and besides the RMS difference of the trajectories and the difference in the first batch after a change.
+5. For every true change: whether a paper method restarted in that batch, later or never, and the error of the batch in each case. The paper's methods can restart in the alarming batch itself.
+6. Wording: with the response-dependent noise scale the evidence is a pseudo-likelihood score, so free-q is adaptive weighting by it. The runner takes the mass of a new expert from the existing experts' predictive likelihoods, the paper's
+   Eq. 30 from the new expert's own: the results hold for the authors' published code. The best setting per stream is the lowest over ALL configurations of the paper's methods that ran on it, RRA included.

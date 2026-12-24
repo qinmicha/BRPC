@@ -3394,3 +3394,122 @@ A(.10) → P(.10) → calibrated diagonal → segment-correlated, flat and veto,
 
 ### Action
 Accepted throughout: docs/notes/v523_spec.md, written before any code.
+
+## Consultation 50 (2026-12-24, Chicago): the independent review and the comparison without change points
+
+### Question
+1. Check the central claims against code and outputs. Which hold, which are overstated, which are wrong? In particular: is the comparison without change points fair to BRPC (estimate timing, information about h, noise rule, box prior, whether our estimate uses the current batch exactly as theirs does)?
+2. Is the second amendment of the v5.22 spec sound and complete? List concrete corrections, only those that matter.
+3. "Memory as the jump proposal" uses stored posteriors in the proposal. Is the reported gain a gain of the proposal or of a changed prior (the model now giving mass h to old regimes)? How must it be stated and tested in a study with 2-8 parameters, and which baselines are obligatory?
+4. Is the review's ranking right (1 comparison without change points; 2 memory in several parameters; 3 recalled discrepancy; 4 regime memory for theta with an emulator error term)? Which one most directly shows that BORROWING HISTORY beats BRPC, and what is the cheapest decisive experiment for it now?
+Answer concisely with numbered points and file references.
+
+### Answer
+**The tie is real, but the explanation is too strong.** The review identifies a promising improvement in tracking, a promising model of recurrence, and a promising use of historical discrepancy. These are three different contributions.
+
+I checked the code and independently reaggregated the saved results. No files changed and no experiments ran. Below, `F/` denotes the [independent review folder](/private/tmp/claude-501/s/202570774666/scratchpad/fable_review).
+
+#### 1. Which claims survive?
+
+| Claim | Verdict |
+|---|---|
+| Given change points, 0.695 vs 0.701 | **Correct.** With genuinely matched adaptive noise, C-E gets 0.691. PAPER has no revisits and the veto accepts history zero times across all ten runs. |
+| Emulator offset accounts for 58–84% | **Plausible diagnosis, invalid decomposition.** The percentages are reproducible ratios, not attributable fractions or lower bounds. |
+| Without change points, 0.695 vs 0.880–0.949 | **Correct descriptively.** The proposed particle allocation reproduces the grid result. The explanation involving delayed restarts is wrong. |
+| Memory halves multidimensional return error | **Promising, substantially overstated.** The target distribution changes, and BRPC was never run in this experiment. |
+| Recalled discrepancy improves response by 42–51% | **Correct for an oracle experiment.** Its relevance to an implementable PF remains untested. |
+
+**Emulator offset.** Let \(b=\theta_{\rm projected}-\theta_{\rm nominal}\) and \(r=\hat\theta-\theta_{\rm projected}\). The review overlooks the cross term. My recomputation on R4 gives
+
+\[
+0.600=\underbrace{0.345}_{E[b^2]}+
+\underbrace{0.203}_{E[r^2]}+
+\underbrace{0.051}_{2E[br]}.
+\]
+
+The projected target is estimated using all 200 labeled rows per level. It is neither an identified emulator-only error nor an irreducible error floor. Likewise, the claimed 86% recovery is relative to one particular oracle implementation. Emulator error is nevertheless strongly supported by the refit experiments.
+
+`F/code/a2_summary.py:65–79`, `F/out/a2_summary.txt:170–185`, `F/out/a4b_same_simulator.txt:2–8`, [recall_versions.md:1100–1133](docs/notes/recall_versions.md#L1100).
+
+**Fairness without change points.**
+
+- **Timing is fair.** Both estimate \(\theta_t\) after observing \(Y_t\). C-E can restart before processing the alarming batch. B-E/RRA also update the newly restarted PF with that batch. The review's statement that BRPC necessarily waits until the next batch is false. Its response forecasts, separately, precede the update.
+- **The mechanism matters.** From the ten saved PAPER runs, C-E restarted immediately at 26 of 50 true changes. Its change-batch RMSE was **0.397 when it restarted and 2.848 when it missed**. Across all three BRPC methods, the five change batches explain 85–86% of their excess MSE against `free`.
+- **Information is unequal.** Our \(h=.02\) was fixed on earlier synthetic validation, so there is no oracle leakage. BRPC uses \(1/(200+r)\), with \(r\) measured in rows. The review's “1/20” actually means \(1/(20+r)\). Our \(p=.25\) is a proposal allocation, distinct from \(h\).
+- **Noise and support differ.** Ours uses current-batch adaptive noise with floor .10. BRPC generally uses .05. Both receive the wide initial prior in the quoted comparison, but BRPC's subsequent moves are unbounded. Its published prior is [3,21].
+- **0.862 is not the best demonstrated BRPC result.** It is the best of ten B-E/C-E configurations on three seeds. On those same three seeds, saved default wide-prior RRA averages **0.836**. The review also mixes mean RMSE with root-mean-MSE aggregation.
+
+References: [runner:1374–1403](calib/run_plantSim_v3_std.py#L1374), [C-E:343–365](calib/single_segment_controller.py#L343), [B-E/RRA:262–375](calib/restart_bocpd_hybrid_260319_gpytorch.py#L262), [hazard:134–147](calib/configs.py#L134), `F/code/a10_pf_plant.py:17–41`, `F/out/a9_brpc_detector.log:122–162`, `figs/recall/s13/brpc_compare/runs/`.
+
+#### 2. Is the second v5.22 amendment sound?
+
+**Keep it, with five corrections.**
+
+1. Add detected-boundary BRPC with **the same adaptive noise** and fixed .10. Include a genuinely constant \(h=.02\) B-E/RRA sensitivity. Preserve published settings separately.
+2. Retain the dropped **common-alarm flat/veto comparison**. It answers the crucial question of whether borrowing helps with imperfect detection. `free` cannot answer that.
+3. Run our PF with all ten PAPER and MODE0 particle seeds. Use paired per-run RMSE consistently. Check trajectory agreement and change-batch error against the grid in addition to mean RMSE.
+4. Describe `free-q` as adaptive evidence weighting. Including the current batch in both the component posterior and model probabilities is valid mixture filtering. The response-dependent noise makes its evidence a pseudo-likelihood score. MODE0's 0.769 is also achieved by fixed \(q=2\).
+5. Distinguish the repository implementation from the paper's mathematical algorithm. The runner computes new-expert mass from existing experts' predictive likelihoods, whereas paper Eq. 30 specifies fresh-expert predictive evidence. This difference could materially affect the jump comparison.
+
+The current implementation still contains the old alarm-replay design and only one PAPER particle run for ours.
+
+[Spec:56–73](docs/notes/v522_spec.md#L56), [scores.py:8–14](tools/recall_compare/scores.py#L8), [methods.py:46–51](tools/recall_compare/methods.py#L46), [BOCPD:173–197](calib/restart_bocpd_hybrid_260319_gpytorch.py#L173), `F/paper/brpc.txt:1804–1828`, `F/out/a12_q_by_evidence.txt`.
+
+#### 3. Memory changes the prior
+
+The actual transition once memory exists is
+
+\[
+T_M=(1-h)K_q+\frac h2U+\frac h2M_t,
+\]
+
+where \(M_t\) is the jittered archive. With \(h=.02\), old regimes receive **.01 unconditional prior mass**. The weights correct allocation frequencies but never divide out the archive density. Call this a **recurrent-regime transition prior implemented by a particle filter**.
+
+A proposal-only experiment retaining the original uniform jump prior and sampling from \(Q=(U+M_t)/2\) requires the additional jump weight \(U(\theta)/Q(\theta)\).
+
+`F/code/a7_pf.py:120–145`.
+
+The effect sizes need qualification. Removing just synthetic stream 8804 in the three-parameter exact-simulator experiment changes the return comparison from 0.0942 vs 0.0311 to **0.0415 vs 0.0306**. At five parameters, small births worsen first-visit RMSE from 0.0644 to 0.1735. The discrepancy experiment additionally uses an oracle noise scale calculated from all regimes.
+
+`F/out/a7_pf.log:97–104,203–218`, `F/out/a7_pf_sbirth.txt`, `F/code/a7b_pf_discrepancy.py:18–36`.
+
+**Obligatory baselines for 2–8 parameters**
+
+- Original coordinate-jump PF and joint-jump PF.
+- Uniform-prior PF with stratified jumps and with data-guided tempered births.
+- Memory proposal with density correction, preserving the uniform target.
+- Memory prior with identical birth machinery and matched computational budget.
+- Actual BRPC with detected and true boundaries, including the paper's high-dimensional BRPC-F and C-BRPC-F.
+- Oracle restart and oracle regime identity as separate references.
+
+Test exact returns, near-returns, unseen regimes, no recurrence, drift and discrepancy. Report paired early-return, first-visit and overall errors, failures, coverage, likelihood evaluations and wall time. Use independently calibrated noise. Set \(d_x\ge8\), since the review's fixed \(d_x=6\) cannot support eight parameters.
+
+#### 4. Ranking and cheapest decisive experiment
+
+For the owner's **borrowing-history** objective, I would prioritize **3 → 2 → 4**, while completing 1 separately as a tracking benchmark.
+
+**Direction 3 offers the fastest direct test.** But `a11` uses true regime identity, pooled least-squares theta and a GP selected on historical results. Its “all batches” are exclusively revisit batches. Against the strongest tested BRPC variant, the gain including first revisit batches is 5.59% on R4 and **−0.39% on R20**.
+
+`F/code/a11_brpc_response.py:38–61,85–101`, `F/out/a11_brpc_response.log:29–46`.
+
+**Cheapest decisive experiment now:** use the existing R4/R20 comparison streams, emulator A, true boundaries initially, actual online retrieval, and the 1,024-particle filter. Freeze one GP specification and compare four otherwise identical PF arms.
+
+| Arm | Borrow θ | Borrow discrepancy |
+|---|---|---|
+| Local | No | No |
+| Current method | Yes | No |
+| Discrepancy only | No | Yes |
+| Both | Yes | Yes |
+
+Keep PF weighting discrepancy-free. Retrieve using information available through batch \(t\), then predict \(t+1\). Compare against all three BRPC implementations with prediction enabled. Report revisit \(n\ge2\), first visits, and the entire forecast stream separately. Repeat on common detected alarms if successful.
+
+**For nominal θ specifically, the cheapest evidence already exists.** On 18 paired R4 redraws, early revisit MAE is **0.558 veto, 0.656 flat, 0.669 C-E**. Veto beats flat and C-E individually in 17/18 redraws. The advantage is concentrated at 5 and 30 minutes. Repeating that comparison with matched adaptive noise and common alarms is more directly relevant to historical θ borrowing than the proposed `free` headline.
+
+[Existing R4 results](figs/recall/s13/brpc_compare/tables.md#L28), [adaptive-noise check](docs/notes/astra_consults.md#L2028), [v5.23 design](docs/notes/v523_spec.md#L21).
+
+All these historical comparisons remain exploratory. The fresh panels are still needed for confirmation.
+
+### Action
+Accepted. v522_spec.md, third amendment: alarm replay kept, own detectors with matched noise, ten particle seeds, change-batch analysis. The review's share of 58-84 % is a ratio of two errors, not a decomposition (R4: 0.345 + 0.203 + 0.051 cross term);
+its 0.862 is not the best of BRPC (RRA has 0.836 on the same three seeds, 0.880 on ten). The memory result goes into the several-parameter design as a change of the prior, with a proposal-only arm. The four-arm experiment
+(borrow theta x borrow discrepancy, actual retrieval, response one batch ahead) is specified next as v5.25, before the regime memory.
