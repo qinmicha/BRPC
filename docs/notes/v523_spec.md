@@ -42,3 +42,12 @@ Every contrast is reported, whatever it shows. Redraws measure sensitivity; they
 ## Stopping rule for the emulator
 If pooling removes the bias at 15-30 min and neither P-diag nor P-corr improves the log score and the errors at 5 min materially (limits above, 3-2 and 4-3), work on the emulator ends and an additional observable is the way on.
 If they improve, the best is frozen and waits for independent validation.
+
+## Amendment of 2026-12-24 (Chicago), before any run and before any score: the filter is a particle filter again
+Decision of the project's owner: a grid does not scale with the number of parameters, so the method keeps the particle filter; the grid is a one-dimensional reference only. Wherever this text says "moving grid" for one of our
+arms, the reported arm is now the particle filter below, and the grid is run beside it as a numerical reference without a role.
+Particle filter: 1,024 particles, systematic ancestors, unchanged model (q, h). Of every transition a fixed share p = 0.25 of the particles is redrawn uniformly from the box at stratified positions; importance weights h / p for them and
+(1 - h) / (1 - p) for the others keep the model exact (evidence and smoother use the weights). Reason: with h = 0.02 the old filter redraws only about 20 of 1,024 particles, so few or none is near a new level; quick diagnostic on
+fresh synthetic plant streams (three seeds, unreviewed), RMSE under drift 0.732 old, 0.581 new, 0.579 grid; without boundaries 0.685 / 0.523 / 0.524; with true boundaries all equal. This is a one-dimensional remedy; several parameters
+need a proposal that looks at the data and get a study of their own.
+P-corr: one such particle filter per draw of z, the same mixture. The gate's limits are asked of the grid version as before; the particle version must in addition agree with the grid within the Monte Carlo error of four repetitions.
