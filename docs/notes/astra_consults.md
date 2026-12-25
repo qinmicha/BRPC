@@ -3513,3 +3513,79 @@ All these historical comparisons remain exploratory. The fresh panels are still 
 Accepted. v522_spec.md, third amendment: alarm replay kept, own detectors with matched noise, ten particle seeds, change-batch analysis. The review's share of 58-84 % is a ratio of two errors, not a decomposition (R4: 0.345 + 0.203 + 0.051 cross term);
 its 0.862 is not the best of BRPC (RRA has 0.836 on the same three seeds, 0.880 on ten). The memory result goes into the several-parameter design as a change of the prior, with a proposal-only arm. The four-arm experiment
 (borrow theta x borrow discrepancy, actual retrieval, response one batch ahead) is specified next as v5.25, before the regime memory.
+
+## Consultation 51 (2026-12-24, Chicago): v5.24, the filter for several parameters
+
+### Question
+1. Is the filter derivation correct: the jump sample from a frozen adaptive proposal shared by several filters on the same batch, unbiased evidence, the borrowed prior with shared components, the two-filter smoother with truncated kernels? Point to any wrong formula.
+2. The memory rule stores a cloud when the jump part takes more than half of the posterior mass, from the posterior BEFORE that batch, replacing nearby clouds. Does using the same data in the archive and later in the filter count anything twice, and is the claim "recurrent-regime prior" right for it?
+3. Are the arms, references, sample sizes, stop rule (first visits at most 1.10 of a restart that is given the change points) and the other readings sound? In particular the fairness to the paper's code, and the likelihood evaluations as a cost measure when the profile proposal uses one-dimensional profiles and Jacobians of the simulator.
+4. Which corrections are needed before coding? Separate must-fix from optional. The study should fit in one night on six cores.
+Answer concisely with numbered points and file references.
+
+### Answer
+**Proceed with the filter, but revise the specification before coding.** The strongest development result survives my reaggregation. At five parameters, GM/G0 early-return RMSE is **0.408 in S and 0.547 in D**, with GM winning all six streams in each. Whether it beats BRPC remains untested.
+
+I reviewed the notes, consultation 50, implementation and saved development results. No files changed or experiments ran. Below, `F/` denotes the scratch `pf_design/` directory.
+
+#### 1. Derivation
+
+**The main importance-sampling and smoothing formulas are correct.** Four qualifications matter.
+
+- **Adaptive proposal.** Replace independence condition (C) with conditional proper weighting, \(E[\widehat J_t(f)\mid\mathcal F_{t-1},q_t]=\int fUL_t\). This permits history-dependent exploration. Sharing fresh draws across filters is valid when their proposal is identical. GP needs its own proposal draws. G0 and GM currently start with identical random seeds but diverge after storage. Use a separate batch-indexed birth generator.
+- **Evidence.** The product estimator is unbiased for fixed target transitions and potentials. This guarantee excludes the self-generated GM archive discussed below. Log evidence, normalized estimates and evidence ratios have finite-sample bias. D's adaptive noise produces pseudo-evidence.
+- **Borrowed prior.** The linear decomposition, balance weights and \(1/3\) threshold are correct. Shared later components still contribute ratio variance through their different entering masses. Giving atomic \(H\) a kernel density changes the prior.
+- **Smoother.** The reverse factor \(\prod_k Z_k(\theta'_k)/Z_k(\theta_k)\) has the correct direction. The omitted \(1/U\) in the combination is constant. This derivation applies to the flat transition.
+
+One explicit formula error at line 85: with \(M\) stay particles, a jump share \(p\) requires \(M_b=pM/(1-p)\).
+
+References: `v524_derivation.md:47–93,124–142,164–171`; `F/pfd2.py:32–99,269–303,346–376`; `F/pfd3.py:110–135`.
+
+#### 2. Memory and double counting
+
+**No observation likelihood is multiplied twice.** The archive and continuation are alternative transition components. The alarm at \(t\) stores the pre-update cloud for use from \(t+1\).
+
+“History-dependent recurrent-regime prior” is accurate. It is an empirical, observation-driven transition with possible reinforcement of previous mistakes. It does not establish Bayesian inference over persistent latent regime identities.
+
+The crucial correction is that storage, merging and replacement depend on the filter's own random particles. Consequently, the fixed-transition induction does **not** establish unbiased GM stream evidence. Claim conditional correctness of its step. An independently generated, frozen archive would restore the fixed-target argument.
+
+`v524_derivation.md:184–190,201–227`; `F/pfd3.py:74–136`.
+
+#### 3. Must-fix study design
+
+- **Numerical gate.** The saved adaptive-D, three-parameter runs already miss the proposed all-batch gate. I obtain G0 **0.265** and GP **0.273** against the limit 0.25. Resolve this on development data before freezing. Check the 97-point grid against finer resolution near box edges. At five parameters compare trajectories and evidence against larger runs, including GM sensitivity. Aggregate truth RMSE agreement alone is inadequate. GP and G0 can legitimately have different finite-particle errors.
+- **First visits.** Keep 1.10 as an engineering stop rule. Also assess GM/G0. In development D3, GM/R2 is **1.065**, but GM/G0 is **1.113**. Leaving out one stream moves GM/R2 between **0.924 and 1.126**. Sixteen or 32 streams support screening, with paired stream-bootstrap intervals. A noninferiority claim requires an upper confidence bound below 1.10.
+- **References.** R2 and R3 are useful oracle references, neither is a mathematical ceiling. R3 stores 1,024 particles versus GM's 256. Remove the ceiling-share statistic when its denominator is nonpositive or negligible.
+- **Scoring.** Freeze whether the initial segment counts. The scratch scorer excludes it and pools later first visits with later returns. Separate those for N, define near-return behavior at box edges, and handle U's empty revisit set.
+
+`v524_spec.md:61–111`; `F/results/mem_3_2_20_9740.json` through `9745.json`; `F/pfd3.py:43–54,150–192`; `F/sum_mem_key.py:34`.
+
+#### 4. Must-fix BRPC comparison
+
+**Make P compulsory for the owner's headline.** Add plain **BRPC-F**, omitted from the arm table despite winning parameter tracking in all three scenarios of the paper's Appendix F.10. Use its published 1,024 particles, requested support 128 and \(\lambda_\delta=1\). The diagnostic runner defaults to 32 and 2. Record actual support size, which the implementation caps by initialization rows.
+
+- Preserve published settings separately. Include matched noise, update cached discrepancy noise, and include a constant-hazard .02 sensitivity. Report out-of-box particle mass.
+- Score every method after assimilating the current batch. Explicitly implement true-boundary restarts. The ordinary BRPC-E entry simply disables detection.
+- Report GM/P, G0/P and GM/G0 on identical return windows. Require the proposed 0.85 and three-quarter-win criterion against the strongest non-oracle paper configuration, including plain F. This distinguishes tracking from incremental borrowing.
+
+`docs/paper/Online_Bayesian_Calibration.pdf`, Appendix F.10, Table 10; `calib/run_synthetic_highdim_projected_diag.py:583–646,816–830,919–925,1256–1258`; `calib/delta_gp.py:463–474,1704–1710`; `astra_consults.md:3434–3485`.
+
+#### 5. Must-fix cost and overnight feasibility
+
+The 3,600 figure is an **AddSin-specific cost proxy**. A general simulator needs up to \(64\times5\times128=40,960\) evaluations for profiles alone, plus 832 Jacobians per ordinary batch. Count forward calls, Jacobians, profile construction, adaptive-noise search and CPU time separately. Avoid cross-arm cache discounts. Include a budget-matched G0 since GM spends another 256 evaluations per cloud.
+
+The paper budget is understated. At the assumed two minutes, \(48\times5\times2\) noise settings \(\times2\) repetitions costs **32 CPU-hours**, rising to 38.4 with plain F. Including the other estimated work gives approximately **7.3 hours on six cores under ideal utilization**.
+
+Benchmark the adapter on development streams, vectorize simulator evaluation with parity checks, and use six single-thread workers. Prioritize P over V1/V2 and duplicate exploratory proposals if time is tight.
+
+`F/pfd.py:150–163,809–837,858–910`; `F/exp_mem.py:12–50`; `calib/recall/dim_screen.py:706–739`; `calib/emulator.py:20–36`; `v524_spec.md:113–117`.
+
+#### 6. Optional
+
+Add a no-memory tempered birth without supplied boundaries, a shuffled-archive control, and storage-trigger diagnostics. Defer smoothing, veto redesign, drift and eight dimensions to stage 2.
+
+**The decisive experiment is five-parameter S and D, with validated BRPC comparators and matched-cost G0.** The development evidence justifies that experiment now.
+
+### Action
+The specification is revised before coding: cause of the gate miss at three parameters in the discrepant family (development data only), jump share formula, conditional proper weighting, no unbiasedness claim for the self-built archive,
+first visits against both references with bootstrap intervals, the paper's code compulsory including plain BRPC-F at its published settings, separate cost counts and a G0 at the memory filter's budget. The adapter for the paper's code is written in parallel.
