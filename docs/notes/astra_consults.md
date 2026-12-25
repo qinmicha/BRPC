@@ -3793,3 +3793,104 @@ Answer with numbered findings, each with file:line, a concrete failure and sever
 
 ### Action
 All six points are fixed before the run (commit after this one).
+
+## Consultation 56 (2026-12-25, Chicago): code review of v5.27 (running)
+
+### Question
+Code review in this repository (BRPC, branch recall-v5.2). Read-only: change nothing, start no study, never run seeds 1090-1092, 1080-1082, 7000-7999 or splits 500-529. Another study is running on this machine, so use one process at most.
+v5.27: the simulator's error shared by all regimes, learned over closed regimes, in a particle filter for several parameters. Specification docs/notes/v527_spec.md, code tools/recall_shared/ (WORKDOC.md there says how it is built), launcher figs/recall/logs/s27_v527_run.sh. Its stage 1 has just been started and no result has been read; a flaw found now can still be reported before the results are. Two rules (C and STOP) were changed after development and before the run; say whether that is defensible.
+One review found no fault that must be fixed.
+Find what would make a conclusion wrong or unfair: use of future data, of the truth or of knowledge that other arms lack; wrong algebra or weights; the paper's methods run differently from their own code or their best configuration chosen unfairly; wrong scores, windows, pairing, intervals or readings that differ from the specification; reports that say more than the numbers. Answer with numbered findings, each with file:line, a concrete failure and severity (changes a conclusion, or minor), then one line with your verdict. Be concise.
+
+### Answer
+1. **Changes a conclusion** — `tools/recall_shared/readings.py:307–311`, `report.py:139–153`. Failed G suppresses only the outcome paragraph. Both reports still disclose every subsequent verdict and score, violating “nothing else is read.”
+
+2. **Changes a conclusion** — `tools/recall_shared/readings.py:226–236`. A selects PB by the best raw or clipped RMSE, then strips `clipped` before calculating attribution. The selected size can have worse raw RMSE than its competitor, inflating the apparent filter advantage.
+
+3. **Changes a conclusion** — `tools/recall_shared/readings.py:203–206,377`. P checks the 75% win requirement against P* alone, then declares superiority over every configuration. Another configuration can lose on aggregate RMSE and still win 12 of 32 streams.
+
+4. **Changes a conclusion** — `tools/recall_shared/filters.py:118–120`, `readings.py:387–391`. A false closure after four batches can put the current regime’s own residuals into the archive for subsequent batches. Even V5U and first visits therefore cannot conclusively isolate learning across regimes.
+
+5. **Changes a conclusion** — `tools/recall_shared/readings.py:318,360`. Missing N is described as demonstrated harm. A ratio of 0.99 with an upper bound of 1.11 fails V5_00’s W5 limit despite a favorable point estimate. Harm remains uncertain.
+
+6. **Changes a conclusion** — `tools/recall_shared/streams.py:111–120`, `test_v527.py:479–486`. V5T mixes independent Gaussian curves without orthogonalizing or equalizing their norms. Constant magnitude and a 90° turn hold in expectation only. The test tolerates a 1.8-fold coefficient-norm difference.
+
+7. **Changes a conclusion** — `tools/recall_shared/readings.py:253–261`, `docs/notes/v527_spec.md:116–117`. S specifies the candidate’s ratios, but GM can independently veto V5_25 even when G0 passes every limit.
+
+8. **Minor** — `tools/recall_shared/report.py:111–118`, `docs/notes/v527_spec.md:146`. The mandatory negative factory finding is absent from the generated report.
+
+**Verdict** — Correct the readings before disclosure. C and STOP are defensible on untouched streams as a directional claim and candidate-only adoption rule respectively, with both changes disclosed. I found no future-data leak or incorrect particle weighting. No study was run or result inspected.
+
+### Action
+Readings and report are corrected before any result of the run is read; no file that makes records changes. V5T's design stays, its text is corrected.
+
+## Consultation 57 (2026-12-25, Chicago): review of v5.22 (ended)
+
+### Question
+Code review in this repository (BRPC, branch recall-v5.2). Read-only: change nothing, start no study, never run seeds 1090-1092, 1080-1082, 7000-7999 or splits 500-529. Another study is running on this machine, so use one process at most.
+v5.22: our particle filter and the paper's methods, nobody told a change point, under the old emulator and five new ensembles. Specification docs/notes/v522_spec.md with its amendments, code tools/recall_compare/, launcher figs/recall/logs/s22_v522_run.sh, results figs/recall/s22/stage1/tables.md and stage2/tables.md. The study has ended; your findings decide whether its conclusions stand.
+Find what would make a conclusion wrong or unfair: use of future data, of the truth or of knowledge that other arms lack; wrong algebra or weights; the paper's methods run differently from their own code or their best configuration chosen unfairly; wrong scores, windows, pairing, intervals or readings that differ from the specification; reports that say more than the numbers. Answer with numbered findings, each with file:line, a concrete failure and severity (changes a conclusion, or minor), then one line with your verdict. Be concise.
+
+### Answer
+1. **Changes a conclusion** — `tools/recall_compare/report.py:215-220`, `scores.py:374-379`. Restart-conditioned RMSE pools changes but compares against `free` averaged over all changes. On P20/A, published RRA appears better at immediate restarts (0.325 versus 0.671). On those same six changes, `free` wins (0.310 versus 0.325). The secondary comparison reverses.
+
+2. **Minor** — `figs/recall/s22/stage2/tables.md:648`. C-E on R4/E shows 100% immediate restarts and 0% missed. Actually 344 of 345 were immediate, with one missed change and 2.147 minutes of error. Integer rounding conceals the miss.
+
+3. **Minor** — `tools/recall_compare/report.py:151-158`, `figs/recall/s22/stage1/tables.md:780-783`. R4 displays the union of A and Ac winners beside ours. This exposes a nonwinning configuration in each column despite the lowest-only rule (`docs/notes/v522_spec.md:109-110`). The verdict itself uses the correct winner.
+
+4. **Minor** — `tools/recall_compare/report.py:361-374`. The staged reports omit the specified paired emulator gains and their particle variability, nominal early-visit MAE, and separate 10–25-minute aggregate (`docs/notes/v522_spec.md:31-33`). The underlying scores exist, but the requested comparisons are missing from the tables.
+
+5. **Minor** — `figs/recall/s22/stage2/tables.md:94`. Calling E’s competitor weaker overstates the evidence. The candidate set is smaller, but the excluded A winner was never tested under E. Its advantage under A actually reverses under Ac.
+
+**Verdict — The headline conclusions stand, including overall unclear.** I independently reproduced all six headline decisions from saved trajectories and found no consequential leakage, weighting, baseline, or pairing defect. The restart-conditioned comparison needs correction.
+
+### Action
+The headline stands. Minor points go into the next revision of the report; the table by restart case (finding 1) is not to be quoted for a comparison with free.
+
+## Consultation 58 (2026-12-25, Chicago): review of v5.24 (ended)
+
+### Question
+Code review in this repository (BRPC, branch recall-v5.2). Read-only: change nothing, start no study, never run seeds 1090-1092, 1080-1082, 7000-7999 or splits 500-529. Another study is running on this machine, so use one process at most.
+v5.24: a particle filter with several calibration parameters against the paper's code on synthetic streams. Specification docs/notes/v524_spec.md, code tools/recall_multi/, results figs/recall/s24/report.md. The study has ended; your findings decide whether its conclusions stand.
+Find what would make a conclusion wrong or unfair: use of future data, of the truth or of knowledge that other arms lack; wrong algebra or weights; the paper's methods run differently from their own code or their best configuration chosen unfairly; wrong scores, windows, pairing, intervals or readings that differ from the specification; reports that say more than the numbers. Answer with numbered findings, each with file:line, a concrete failure and severity (changes a conclusion, or minor), then one line with your verdict. Be concise.
+
+### Answer
+1. **Minor — Near-return gains are overstated.** `tools/recall_multi/streams.py:154–157` shifts each return independently from the original regime. Consequently, 11/160 N3 and 8/160 N5 returns exactly repeat an earlier shifted state. Excluding these from the saved scores changes N5 W2 GM/G0 from 0.605 to 0.735 and from 0.495 to 0.696. N still passes.
+
+2. **Minor — GS intervals ignore dependence.** `tools/recall_multi/run_v524.py:309–311`, `scores.py:82–83`. Each stream supplies the next comparison’s archive, violating independent-stream bootstrap assumptions. Rechecking disjoint donor–recipient pairs still gives upper bounds below 0.81, supporting the recurrence conclusion.
+
+3. **Minor — The equal-budget control is imperfect.** `tools/recall_multi/arms.py:62`, `filters.py:98–100`. G0+ budgets five clouds, while GM can retain 24. D5 GM averages 6,248 versus 6,144 forward calls at the smaller budget (`report.md:1481–1485`). Strict computational matching is unproven.
+
+4. **Minor — The first-visit conclusion needs qualification.** `figs/recall/s24/report.md:8,159–168`. S fails on sharp streams, while D passes. In S5, GM/G0 is actually 1.000043 and 1.000117. Almost the entire restart disadvantage already exists without memory. The stop decision is correct.
+
+5. **Minor — The exact comparator is mislabeled.** `tools/recall_multi/readings.py:177`, `report.md:162,175`. Rows labeled GM/E actually use E with restarts. Against ordinary E, the ratios are 1.045 and 0.941, versus the displayed 1.111 and 0.861.
+
+6. **Minor — Paper diagnostics are inconsistent.** `tools/recall_multi/report.py:156–163`, `calib/run_synthetic_highdim_projected_diag.py:1114`. The report counts only particle restarts, whereas the runner counts all restart events. S5 P* therefore shows 14.9 instead of 39.4. Plain E also inherits F’s support diagnostics despite their different support mechanisms.
+
+**Verdict — The prespecified decisions stand: G, M, N and U pass; S and P fail. I found no consequential leakage, weighting error or unfair P* selection. Stop after stage 1 and retain the qualified return-gain finding.**
+
+### Action
+The preset verdicts stand. Corrected reading: on first visits the filter with memory equals the one without (S5 GM/G0 1.00); the 11-18 % are against a restart that is told the change points. Near-return gains are to be quoted without the exact repeats (N3 0.735, N5 0.696).
+
+## Consultation 59 (2026-12-25, Chicago): review of v5.26 (ended)
+
+### Question
+Code review in this repository (BRPC, branch recall-v5.2). Read-only: change nothing, start no study, never run seeds 1090-1092, 1080-1082, 7000-7999 or splits 500-529. Another study is running on this machine, so use one process at most.
+v5.26: a network that predicts theta directly from inputs and response, alone and inside our filter. Specification docs/notes/v526_spec.md, results figs/recall/s26/tables.md; find its code from the specification and its launcher in figs/recall/logs. The study has ended; your findings decide whether its conclusions stand.
+Find what would make a conclusion wrong or unfair: use of future data, of the truth or of knowledge that other arms lack; wrong algebra or weights; the paper's methods run differently from their own code or their best configuration chosen unfairly; wrong scores, windows, pairing, intervals or readings that differ from the specification; reports that say more than the numbers. Answer with numbered findings, each with file:line, a concrete failure and severity (changes a conclusion, or minor), then one line with your verdict. Be concise.
+
+### Answer
+1. **Minor — Mislabelled log-score medians.** `tools/recall_inverse/scores.py:90,238–241` averages run medians. On PAPER at 5 minutes, `figs/recall/s26/tables.md:179–183` ranks INV10 free above FWD free (−1.997 vs −2.107). The pooled medians reverse that ranking (−1.914 vs −1.709).
+
+2. **Minor — Filtering benefit needs qualification.** `figs/recall/s26/tables.md:75,131–138` says filtering helps all three models on R4. At the first batch after a change, filtering worsens RMSE in all five draws for each model. INV10 rises from 0.802 to 2.305 minutes.
+
+3. **Minor — Training randomness is only partly matched.** `tools/recall_inverse/WORKDOC.md:50` claims identical initialization and batch order. `tools/recall_inverse/networks.py:76–84,141–143` uses different input widths, advancing PyTorch’s generator differently before shuffling. Validation rows match, minibatch orders do not.
+
+4. **Minor — Cross-validation shares response information.** `tools/recall_inverse/cross.py:75–83` uses responses standardized with all 1,600 rows, including the held-out fold. This affects the independence of the simulator diagnostic only. No plant responses enter training.
+
+5. **Minor — Paper comparison is stale.** `figs/recall/s26/tables.md:123,148,321` predates the completed v5.22 records. All six overlapping A trajectories match exactly. The amendment at `docs/notes/v526_spec.md:125` correctly excludes these methods from the verdict.
+
+**Verdict — The four amended descriptive RMSE conclusions stand.** All reproduce from saved predictions, with no conclusion-changing leakage, weighting, pairing or scoring defect found.
+
+### Action
+The conclusions stand. Do not say that the filter helps at the first batch after a change on R4: there it hurts.
