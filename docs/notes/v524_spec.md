@@ -176,3 +176,21 @@ C. Cost, per arm and batch, counted apart: forward simulator calls, Jacobian cal
 ## Not claimed by this study
 Nothing about plant data, emulator error, intervals under discrepancy, or retrieval by curve distance. Synthetic responses throughout.
 No claim about simulators without additive structure beyond the t-mixture rows.
+
+## Amendment 1 (2026-12-24, before any study run; from the review of the adapter for the paper's code, development seeds 9800-9815)
+The review found no fault in the adapter, but the comparison as planned was not fair in its particle budget: the paper's methods had the
+published 1,024 particles, our arms cost about 8,192 simulator evaluations per batch (arms X and B are matched to that number).
+With given boundaries at d = 5 (S, 8 streams) BRPC-F has W5 RMSE 0.699 / 0.410 / 0.210 / 0.102 at 1,024 / 4,096 / 16,384 / 65,536 particles.
+- Configuration 3 (equal cost), added: 8,192 particles, matched noise, all else as configuration 2; BRPC-F, B-BRPC-F, C-BRPC-F, B-BRPC-E,
+  C-BRPC-E and the oracle BRPC-F, on the same streams. It enters the choice of P*. Plain BRPC-E has the theta of plain BRPC-F and is not run.
+- Second reading of every P arm, added: the estimate clipped to the prior box, coordinate by coordinate (the published random walk is not
+  bounded; without a detector up to 0.71 of the mass leaves the box). P* is the lowest W5 RMSE over configurations 1 to 3 and both
+  readings, a choice after the run which favours the paper. The same clipped reading changes nothing in our arms (their particles stay inside).
+- The headline ("clearly better than the paper's method") is read against this P*, limits unchanged. The ratio against the best published
+  configuration (1,024 particles) is printed beside it and is never quoted alone.
+- Wording: the arms with given boundaries are NOT an upper bound for the paper's detectors. After a restart from 1,024 prior points the
+  effective sample size of the restart batch has median 1.02 and the cloud stays in the basin of one point; B- does better (0.536 against
+  0.705, S, 16 streams) because it restarts repeatedly.
+- To be said in the report: the B- arms keep partial restart and refresh on, the paper's own synthetic suite switches them off (0.532 off,
+  0.525 on in S; 0.601 and 0.583 in D: no difference beyond stream noise); a refresh rebuilds the discrepancy with the current batch's noise;
+  the constants that differ between paper and code (random walk 0.08 or 0.1, kernel) moved the result within stream noise.
