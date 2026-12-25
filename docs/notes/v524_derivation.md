@@ -1,7 +1,9 @@
-# Particle filter with a guided jump part: derivation (design study, 2026-12-24)
+# Particle filter with a guided jump part: derivation (design study, 2026-12-24; revised the same day after consultation 51)
 
-Scratch document of the design task; nothing here is in the repository. Code: `pfd.py` (model, exact references, proposals, filters), `pfd2.py`
-(veto ratio, smoothing). Numbers quoted are in `results.md`.
+Derivation behind v524_spec.md. The study's code (`pfd.py`: model, exact references, proposals, filters; `pfd2.py`: veto ratio, smoothing;
+`pfd3.py`: stored regimes; `pfd4.py`: two-batch refresh) is in the design study's scratch folder, not in the repository. Numbers quoted are
+in v524_development.md. Changed in the revision: section 3 (proper weighting is conditional; generators), 4 (M_b of the fixed share;
+condition (C); what the evidence statement covers), 6, 7, 8, 9 and 10 (the self-built archive).
 
 Notation. theta_t in the box B = prod_k [lo_k, hi_k], volume V, U = uniform law on B. Batch t has the likelihood L_t(theta) (ThetaPF's: the
 tempered Gaussian with the adaptive noise scale; a fixed function of theta once the batch is in, the same for every arm and every prior, so
@@ -46,8 +48,10 @@ everywhere; nothing else changes.
 
 ## 3. The jump sample: explore, then importance-sample
 
-Needed per batch: a PROPERLY WEIGHTED sample J_t = {(vartheta_j, v_j), j = 1..M_b}, v_j >= 0, with
-    E sum_j v_j f(vartheta_j) = int f U L_t   for every bounded f   (so B^_t = sum_j v_j is unbiased for B_t).
+Needed per batch: a sample J_t = {(vartheta_j, v_j), j = 1..M_b}, v_j >= 0, that is PROPERLY WEIGHTED GIVEN THE PAST AND ITS PROPOSAL:
+    E[ sum_j v_j f(vartheta_j) | F_{t-1}, q_t ] = int f U L_t   for every bounded f   (so B^_t = sum_j v_j is unbiased for B_t).
+The condition is conditional on purpose: the proposal q_t may be built from anything known before the weighted draws are made, the
+past particles and the stored clouds included; only the draws themselves must be fresh given q_t.
 Construction:
  1. Explorer. Any algorithm that looks at batch t and returns points with shapes and weights (c_m, S_m, omega_m). It may adapt freely
     (temperature ladder, move scales, populations, optimiser starts, earlier particles, stored history clouds).
@@ -62,14 +66,19 @@ Unbiasedness needs only that q_t is fixed before the vartheta_j are drawn and th
 With the systematic allocation n_m (E n_m = M_b times the component's share) and the FULL mixture density in the weight,
     E sum_j v_j f = sum_m E[n_m] int k_m f U L_t / (M_b q_t) = int f U L_t.
 Nothing the explorer does can bias the evidence; a bad explorer costs variance only (a missed mode is then found by the eps-share alone).
+Sharing: one sample of a batch may serve every filter whose proposal q_t is the same (flat run, restart run, memory-as-prior run);
+a filter with another proposal (memory as proposal: the clouds enter q_t) needs draws of its own. So the jump sample gets a random
+number generator of its own, indexed by stream, batch and proposal, apart from the filters' generators: arms then share it by
+construction instead of by the accident of equal seeds (in the development runs G0 and GM started from equal seeds and their jump
+samples parted as soon as GM drew for its first stored cloud).
 
 Why not use the tempered SMC's own output as the jump sample (the quick diagnostic did)? Its evidence is the product of the ladder's
-increments, estimated with a population that reallocates itself among modes. Measured on single batches (results.md, E1): standard
+increments, estimated with a population that reallocates itself among modes. Measured on single batches (v524_development.md, E1): standard
 deviation of the log evidence 1.4 (five parameters) and 2.9 (eight) at 20,000 evaluations, the typical run 1 to 3 nats too low; the same
 kind of population followed by steps 2-3 has 0.05 and 0.9, an optimiser's end points followed by steps 2-3 0.04 and 0.18, the profile
 mixture 0.02 and 0.05. The tempered output is also exact only with a ladder and move kernels fixed beforehand; with the adaptation the
 diagnostic used it is consistent, not unbiased. And with equal weights it under-represents minor modes: against the truth that can look
-better than the exact filter (results.md, E0, point 3), which is why arms are compared with the exact filter of their model.
+better than the exact filter (v524_development.md, E0, point 3), which is why arms are compared with the exact filter of their model.
 
 Cost. Explorer + M_b evaluations for step 3. Step 3 also evaluates q_t: O(M_b C d^2) flops for C kernel components (the largest part of
 the processor time with a cheap simulator; C <= 256), O(M_b C d) table look-ups for the profile mixture.
@@ -82,15 +91,22 @@ State after batch t - 1: particles (theta_i, W_i), i = 1..M, sum W_i = 1, and Z^
  c^_t = sum_i u_i + h sum_j v_j,    Z^_t = Z^_{t-1} c^_t,    new particles = the M + M_b points with weights (u, h v) / c^_t
 (the next step's resampling reduces them to M). With the coordinate jump: of the M stay particles a fixed share p_C has one coordinate
 (chosen with probability 1/d) replaced by a stratified uniform draw; those get the factor h_C / p_C, the others (1 - h - h_C) / (1 - p_C),
-in place of (1 - h). The one-dimensional remedy "fixed share p" is this step with the blind proposal q_t = U, M_b = p M.
+in place of (1 - h). The one-dimensional remedy "fixed share p" of N particles is this step with the blind proposal q_t = U and
+M = (1 - p) N stay particles, i.e. M_b = p N = p M / (1 - p) jump points (the draft said p M; corrected).
 
 Unbiasedness. Write gamma^_t = Z^_t sum (weights) delta, Q_t f(theta) = int T(theta, theta') L_t(theta') f(theta') d theta'. Given the
-past F_{t-1}: (A) E[number of i with a_i = j] = M W_j; (B) theta'_i | a_i ~ K(theta_{a_i}, .); (C) the jump sample is independent of F_{t-1}
-and properly weighted. Hence
+past F_{t-1}: (A) E[number of i with a_i = j] = M W_j; (B) theta'_i | a_i ~ K(theta_{a_i}, .); (C) the jump sample is properly weighted
+given F_{t-1} (section 3; it need not be independent of the past, and the draft's "independent" was more than is needed or true once the
+proposal looks at stored clouds). Hence, by linearity alone,
     E[gamma^_t(f) | F_{t-1}] = Z^_{t-1} [ (1 - h) sum_j W_j int K(theta_j, theta') L_t f + h int f U L_t ] = gamma^_{t-1}(Q_t f),
 and by induction E gamma^_t(f) = gamma_t(f); f = 1 gives E Z^_t = Z_t for every M and M_b. The particles need not be independent
 (stratified numbers, shared jump samples): only (A), (B), (C) are used. This is a particle filter with random-weight proposals (nested
 SMC); it is consistent as M and M_b grow.
+What the statement covers: a FIXED transition and fixed potentials L_t, i.e. the flat model, with or without memory in the proposal.
+It does not cover memory as prior with an archive the run builds itself (section 10). The logarithm of the evidence, normalised
+estimates (posterior means) and ratios of evidences are biased in finite samples and consistent. Where the noise scale s_t^2 is
+computed from the batch (the project's rule) L_t is not a likelihood of a fixed model and the product is a pseudo-evidence; it is still
+the same function for every arm and for the exact reference.
 
 ## 5. Regime-stratified form (used inside the veto window; optional elsewhere)
 
@@ -106,7 +122,7 @@ particle form of the run-length recursion of section 2.
 ## 5b. The young regime: refresh from a two-batch sample (optional; tested in E3)
 
 After a jump the stay step must carry a one-batch cloud (wide, many modes) through a second batch that leaves only a small part of it.
-In 8 dimensions this, not the jump sample, is what keeps the filter from the exact one for a few batches (results.md, E2: with an
+In 8 dimensions this, not the jump sample, is what keeps the filter from the exact one for a few batches (v524_development.md, E2: with an
 accurate jump evidence the distance to the exact mean stays 0.08 to 0.10 in the first two batches of a regime and the stream's log
 evidence is 40 to 65 nats low). The same construction as section 3 repairs it without leaving the model. For the regime born at t - 1,
 at batch t:
@@ -135,8 +151,12 @@ both evidences unbiased, the ratio consistent, the common terms identical number
 g^_H and g^_U of the two first components. After n = 6 the decision is frozen and the chosen world's components are merged into the
 pooled filter.
 
+The later components do not cancel in the ratio: they carry the same particles but enter the two worlds with different masses
+h Z^_{r-1}(U) and h Z^_{r-1}(H), so their noise reaches rho_n through those.
+
 A history that sits beside the data rather than on it (a near-return) needs a density: its atoms alone rarely fall where the likelihood
-is. Give H a density (a kernel mixture on its atoms with a small bandwidth: another representation of the same stored law) and treat
+is. Give H a density (a kernel mixture on its atoms with a small bandwidth; this is a slightly different prior from the atomic H, and
+the bandwidth is then a constant of the method) and treat
 the M_H draws of H and the M_b draws of the batch's jump proposal q_tau as ONE sample of the mixture (M_H H + M_b q_tau) / (M_H + M_b)
 (balance heuristic): every draw gets, for the history-born component, the weight H L_tau / ((M_H + M_b) x mixture density). Unbiased for
 Z_tau(H) whatever H and q_tau are; measured, it halves the first-batch noise for near histories and costs nothing for right ones (E5).
@@ -169,6 +189,8 @@ in reverse order: a "stay" step draws theta ~ truncated N(theta', q^2) and carri
 sample of batch b with mass h (mass of Psi_{b+1}) B^_b. The total mass of Psi_s is Z again (a check). Then
     p(theta_b | y_{s:e})  proportional to  p(theta_b | y_{s:b-1}) psi_b(theta_b):
     weights on the backward particles of batch b:   W~_i sum_j W_{b-1,j} T(theta_{b-1,j}, theta~_i)     (b = s: W~_i itself, no sum).
+(The factor 1 / U of the exact combination is a constant on the box and drops out.) The derivation is for the flat transition; with
+memory as prior the backward recursion would need the archive as it stood at every batch, which is not worked out here.
 Cost O(M M' d) per stored batch with M' forward particles in the sum (the cost of FFBSm, less with M' < M), no new likelihood
 evaluation beyond the backward filter's own M per batch, and the support at an entrance is a cloud that has seen all later batches.
 Rule: for a stored batch use the side that has seen more batches (backward support while b - s < e - b, the forward cloud with FFBSm
@@ -181,11 +203,13 @@ only 10-30. A memory that stores the END of a regime (section 10) needs no smoot
 | part | status |
 |---|---|
 | transition model, likelihood | as specified; the choice joint / coordinate jump is a model choice, checked against the exact filter of each model |
-| evidence Z^_t, every prior | unbiased for every M, M_b (section 4) |
+| evidence Z^_t of the flat model, every start law, memory in the proposal or not | unbiased for every M, M_b (section 4); its logarithm, posterior means and ratios consistent only |
+| memory as prior with an archive built by the run itself | each step properly weighted GIVEN the archive; no unbiasedness claim for the stream's evidence (section 10); an archive frozen beforehand by an independent run would restore the argument |
+| noise scale from the batch (family D, the project's rule) | L_t is then no likelihood of a fixed model: pseudo-evidence, the same function for every arm |
 | posterior means, intervals | consistent; Monte Carlo error only |
 | jump proposal: ladder, move scales, DE population, optimiser, number and shape of mixture components | adaptive without restriction: they define q_t, which is frozen before the weighted draws; they change variance, never the target |
 | raw tempered-SMC evidence (not used) | unbiased only with ladder and kernels fixed beforehand; with adaptation consistent, O(1/M_b) bias |
-| veto ratio rho_n | ratio of two unbiased estimates with shared components: consistent; bias O(1/M) of a ratio |
+| veto ratio rho_n | ratio of two unbiased estimates with shared components: consistent; bias O(1/M) of a ratio; a kernel density for H is a (slightly) different prior |
 | stored clouds (two-filter) | consistent; the forward predictive density is a particle mixture |
 | merging components, systematic resampling, stratified allocations | exact (they keep (A)) |
 | float32 simulator, min-SSE search for the noise scale | as in the existing code, outside this design |
@@ -197,6 +221,13 @@ only 10-30. A memory that stores the END of a regime (section 10) needs no smoot
   over the time of the last jump of products of one-dimensional grid laws. The two references agree to 1e-8 where both exist.
 - Sampling error = distance to the exact filter of the SAME model (posterior mean, log evidence).
 - Model error = exact filter of model A against exact filter of model B on the same stream, scored against the truth.
+- Reading the distance. It has three sources, and they are told apart by what moves it (v524_development.md E8, discrepant family, three
+  parameters): the reference grid (97 against 161 points per axis: 0.003, 0.002 near the box edges), the jump proposal (twice the cells,
+  four times the points, another mixture family: no change; jump evidence -0.002 +- 0.03 nats) and the number of stay particles
+  (0.077, 0.047-0.050, 0.029, 0.018 at 1,024, 4,096, 16,384, 65,536, i.e. proportional to M^(-1/2)). Where the likelihood is weak
+  (few rows, or a noise scale inflated by discrepancy) the stay part's Monte Carlo error is the whole distance; where it is sharp the
+  distance in the first batches after a change does not fall with the stay particles and is the young-regime effect of 5b. A filter is
+  "its model's filter" when the distance falls as it should with the particles, not when it is small at one size.
 
 ## 10. Stored regimes in the jump part: proposal or prior (added after the independent review, 2026-12-24)
 
@@ -209,12 +240,20 @@ known before batch t), and let the MODEL's jump law be
     kappa_c any density on the cloud (kernel components on its atoms; for the profile mixture the cloud's mean as one more centre).
     The weight divides by the density of the memory part, so nothing of sections 3-4 changes: same target, same evidence, same posterior
     as without memory. What it can gain is bounded by the sampling error of the no-memory filter; with a jump sample that already finds
-    the modes this is nothing (measured: results.md, E7). A draw from the memory WITHOUT that division is not this case.
+    the modes this is nothing (measured: v524_development.md, E7). A draw from the memory WITHOUT that division is not this case.
 
 (b) Memory as PRIOR, m > 0. Old regimes get the prior mass h m per batch (0.01 with m = 1/2). The jump term becomes
     h Z_{t-1} [ (1 - m) B_t beta_t + m sum_c omega_c (S_c K) L_t ],
     its first part the batch's jump sample with mass h (1 - m) B^_t, its second part drawn from the prior itself: atoms of S_c, moved
-    once by K, weighted by L_t (mass h m omega_c mean L_t). This is exact for the CHANGED model; its evidence is that model's evidence.
+    once by K, weighted by L_t (mass h m omega_c mean L_t). GIVEN the archive this step is properly weighted for T_t. No likelihood is
+    used twice: a cloud is the posterior BEFORE the batch that raised the alarm and serves from the next batch on, as an alternative
+    to continuing, not on top of it.
+    What cannot be claimed (consultation 51, and it is right): the archive is built from the run's own particles (which batch stores,
+    which cloud is merged or replaced), so T_t is a function of the run and the induction of section 4, which needs a fixed
+    transition, does not give an unbiased evidence of any fixed model for the stream. The honest name is a history-dependent
+    recurrent-regime prior: an empirical transition driven by the observations, which can reinforce an earlier mistake (a cloud stored
+    on a false alarm is offered again), not Bayesian inference about persistent regime identities. An archive frozen beforehand by an
+    independent run would restore the fixed-transition argument; that variant is in stage 2 of the specification.
     The posterior mass of "regime c has returned" against "a new regime" is omega_c m int (S_c K) L_t against (1 - m) B_t: the same
     evidence comparison as the veto's ratio of section 6, but mixed instead of cut at 1/3, at every batch instead of at a given boundary,
     and over all stored regimes instead of the retrieved ones.
@@ -229,5 +268,7 @@ known before batch t), and let the MODEL's jump law be
 What each can claim. (a): the filter of the flat model computed better or cheaper; judged by its distance to the exact flat filter. (b): a
 different model that knows regimes recur; judged against the truth, at returns (gain), at first visits and near-returns (harm: a stored
 cloud close to but not at the new theta takes the mass, and the small motion q then pulls it over only slowly), and without recurrence.
-References for (b): oracle restart (change points given, flat prior: what no memory can beat at a first visit) and oracle regime
-identity (change points and the regime's name given: the ceiling of any memory built on these clouds).
+References for (b), neither of them a bound: oracle restart (change points given, flat prior; with weak batches the exact filter WITHOUT
+change points is at least as good as the exact restart, v524_development.md E7) and oracle regime identity (change points and the
+regime's name given; with the same 256 atoms as the memory, so that it differs in what it is told and not in its cloud; at a
+near-return the mixing memory is the better of the two).

@@ -1,11 +1,12 @@
-# pf_design: results of the small experiments (2026-12-24)
+# v5.24 development: results of the design study's small experiments (2026-12-24; revised the same day after consultation 51)
 
 Development seeds only (9600-9779; the independent review's streams 8800-8905 were read, not rerun). Quick and unreviewed by anyone else: every
-number is a trend on 2 to 6 streams per cell. Unit of cost: one likelihood evaluation = the simulator at one theta for one batch. Processor
-times are from a shared machine and are for orientation only (the synthetic simulator costs about 1 microsecond per evaluation, so with it the
-mixture densities, not the simulator, dominate the time). Tables in full: tables_key.md, tables_stream.md, tables_birth.md, tables_look.md,
-tables_mem.md, tables_mem_key.md, tables_smooth.md, tables_veto.md, tables_veto3.md, tables_veto4.md (written by the sum_*.py scripts from
-results/*.json; scan*.txt and tune*.txt are the first tuning runs).
+number is a trend on 2 to 6 streams per cell. Unit of cost: one likelihood evaluation = the simulator at one theta for one batch (a Jacobian
+call was counted as two; the parts are given apart in E9). Processor times are from a shared machine and are for orientation only (the
+synthetic simulator costs about 1 microsecond per evaluation, so with it the mixture densities, not the simulator, dominate the time).
+Code, raw results and the full tables (tables_*.md, written by the sum_*.py scripts) are in the design study's scratch folder, not in
+the repository. Added in the revision: intervals and the scoring note in E7, E8 (why the gate quantity is 0.25 in the discrepant
+family) and E9 (costs counted apart). The particle arms of E0-E7 have 1,024 stay particles; v524_spec.md now asks for 4,096 (E8).
 
 Exact references used throughout (pfd.py, checked in test_pfd.py):
 - tensor grid, d <= 3 (trapezoid masses, separable kernel): 1,201 points (d = 1), 301 per axis (d = 2; 601 changes the means by 2e-11),
@@ -122,7 +123,7 @@ Corrected table in E0. Beyond it:
 - Regime-stratified form (lag 4) against the pooled one with the same weak proposal (t mixture, 512): distance to the exact mean 0.029
   against 0.052 (factorised d = 5); no difference where the proposal is good.
 
-## E3. The young regime refreshed from a two-batch sample (derivation.md, 5b)
+## E3. The young regime refreshed from a two-batch sample (v524_derivation.md, 5b)
 
 Factorised family, d = 8, 3 seeds x 2 repetitions, no change point given, exact RMSE 0.1433:
 
@@ -143,9 +144,12 @@ the arm is a restart), 6 streams x 2 repetitions per cell at d = 3 and 5, 4 stre
 change points by the guided jump sample; R3 = oracle regime identity; G0 = guided filter, no memory; GP = memory as proposal (density-corrected,
 target unchanged); GM = memory as prior (m = 1/2), same jump sample and particle numbers; R1, V1, V2 = the review's tempered restart, memory
 with trigger birth, memory with small birth, run through the review's own code. Ratios of RMSE in the first two batches after a change, to R2;
-"median" is the median of the per-stream ratios. Full tables: tables_mem.md, tables_mem_key.md.
+"median" is the median of the per-stream ratios.
+Scoring as in pfd3.score_rec: the stream's first segment is left out; "first visits" are the later first visits, "returns" the returns,
+never pooled with each other. Two things differ from what v524_spec.md now fixes: R3 restarted from 1,024 stored particles while GM
+holds 256 atoms per cloud, and G0 and GM did not share their jump samples (equal seeds, but the generators part at GM's first store).
 
-| rows | d | case | first visits: G0 | GM (median; streams worse by > 10 %) | returns: G0 | GM (median; streams better) | GP / G0 at returns | R3 (ceiling) | review R1 first; return | V1 first; return | V2 first; return |
+| rows | d | case | first visits: G0 | GM (median; streams worse by > 10 %) | returns: G0 | GM (median; streams better) | GP / G0 at returns | R3 (oracle regime identity) | review R1 first; return | V1 first; return | V2 first; return |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 20 | 1 | sharp | 1.00 | 1.04 (1.09; 2/4) | 1.02 | 0.94 (0.96; 3/4) | - | 0.86 | - | - | - |
 | 20 | 2 | sharp | 1.00 | 1.02 (1.02; 0/4) | 1.01 | 0.81 (0.84; 4/4) | - | 0.80 | - | - | - |
@@ -162,17 +166,32 @@ with trigger birth, memory with small birth, run through the review's own code. 
 | 4 | 3 | sharp | 1.03 | 1.03 (0.98; 1/4) | 1.09 | 0.55 (0.44; 4/4) | - | 0.10 | - | - | - |
 | 4 | 5 | sharp | 1.06 | 1.13 (1.12; 2/4) | 1.05 | 0.51 (0.53; 4/4) | - | 0.11 | - | - | - |
 
+The decisive ratios with paired 95 % bootstrap intervals over the streams and, in brackets, the range when one stream is left out
+(tables_mem_boot.md; 6 streams a cell, 20 rows):
+
+| d | family | later first visits: GM / R2 | GM / G0 | returns: GM / R2 | GM / G0 |
+|---|---|---|---|---|---|
+| 3 | sharp | 1.04 [1.00, 1.12] (1.00-1.06) | 1.02 [0.96, 1.12] (0.98-1.06) | 0.73 [0.68, 0.79] (0.71-0.75) | 0.72 [0.67, 0.78] (0.70-0.73) |
+| 5 | sharp | 0.97 [0.95, 1.02] (0.97-0.98) | 1.01 [1.00, 1.08] (1.00-1.04) | 0.42 [0.32, 0.62] (0.39-0.47) | 0.41 [0.31, 0.61] (0.38-0.47) |
+| 3 | discrepant, adaptive noise | 1.07 [0.78, 1.23] (0.92-1.13) | 1.11 [0.88, 1.29] (0.96-1.16) | 0.63 [0.45, 0.76] (0.55-0.66) | 0.65 [0.46, 0.83] (0.55-0.69) |
+| 5 | discrepant, adaptive noise | 0.98 [0.87, 1.08] (0.94-1.01) | 0.94 [0.88, 0.98] (0.92-0.96) | 0.54 [0.41, 0.68] (0.49-0.58) | 0.55 [0.40, 0.68] (0.48-0.59) |
+
+At first visits GM / R2 hides part of what the memory costs where the filter without change points is better than the restart: in the
+discrepant three-parameter family G0 / R2 is 0.96 and GM / G0 1.11. With 4 rows GM / G0 at first visits is 1.24 [1.06, 1.45] at one
+parameter and 1.07 [0.98, 1.12] at five. Six streams decide none of the first-visit ratios in the discrepant family.
+
 What it says:
 1. Prior against proposal. Memory as a density-corrected PROPOSAL changes nothing (GP / G0 at returns 0.97-1.05; its distance to the exact
    flat mean at d = 3 is G0's, 0.004-0.005). All of the gain at a return belongs to memory as PRIOR. The review's reading "proposal" was a
    naming slip; its code is the prior (a7_pf.py lines 120-145: weights (component mass) / (share of draws), no division by the archive
    density), as consultation 50 says.
 2. Size. With 20 rows the return error of GM against the restart is 0.94, 0.81, 0.73, 0.42, 0.21 at 1, 2, 3, 5, 8 parameters, and GM
-   reaches the oracle-identity ceiling there (0.86, 0.80, 0.73, 0.42, 0.19). So the gain is small in one dimension and large from five on:
+   is level with the oracle regime identity there (0.86, 0.80, 0.73, 0.42, 0.19). So the gain is small in one dimension and large from five on:
    borrowing does gain more with several parameters (development streams; the restart's return error grows with d, the memory's stays at
    the steady level 0.02-0.05). At three parameters it is 27 %, the review's "67 %" was its stream 8804 (in its log: restart 0.2427 there;
    without it 0.0415 against 0.0306). Under discrepancy the gain is 37-46 % with the project's noise rule and 55-66 % with the review's
-   oracle scale, i.e. the oracle scale flatters it, and only 52-55 % of the ceiling is reached with the project's rule.
+   oracle scale, i.e. the oracle scale flatters it, and with the project's rule GM covers only 52-55 % of the way from the restart to
+   the oracle regime identity (a reference, not a bound: at near-returns GM is the better of the two).
 3. First visits, the stop rule's quantity. GM against the restart: 1.04 and 0.97 (sharp, d = 3, 5), 1.07 and 0.98 (discrepant, adaptive
    noise). Inside 10 % everywhere at 20 rows, but the discrepant three-parameter cell has 3 of 6 streams individually worse by more than
    10 %, and the ratio's standard deviation over streams (bootstrap) is 0.12 there with 6 streams, about 0.07 with 16: that cell decides
@@ -180,7 +199,7 @@ What it says:
    discrepancy, the small birth 1.99 (sharp, d = 5).
    With 4 rows the memory prior LOSES first visits: 1.60 at one parameter (five levels in one dimension are confusable with 4 rows), 1.13
    at five.
-4. The restart is not a ceiling for a filter without change points when batches are weak: with discrepancy the exact flat filter without
+4. The restart is not a bound for a filter without change points when batches are weak: with discrepancy the exact flat filter without
    change points (d = 3: first visits 0.484, returns 0.444) is as good as or better than the exact restart (0.498, 0.473).
 5. Pooled RMSE in the first two batches is ruled by single streams (sharp, d = 5: guided restart 0.114 pooled, 0.064 per-stream median,
    0.246 worst stream; the review's trigger arm "beats" the restart there, 0.69, by that one stream). Hence medians and counts beside every
@@ -189,7 +208,7 @@ What it says:
 7. Cost: G0 3,500 evaluations per batch, GM 4,100-5,000 (256 per stored cloud); the review's small-birth arm 4,500-7,400, its trigger arm
    2,300-2,900, the tempered restart 3,600-5,900.
 
-## E4. Smoothing of a closed segment (derivation.md 7): the present smoother against the two-filter smoother
+## E4. Smoothing of a closed segment (v524_derivation.md 7): the present smoother against the two-filter smoother
 
 Segments of 12 batches with true boundaries, flat start, 1,024 + 1,024 particles, profile-mixture jump samples shared by the forward and
 the backward filter; exact smoothed means from the tensor grid (d <= 3) and from the product form (factorised family); 2 seeds x 4
@@ -216,7 +235,7 @@ segments x 2 repetitions. Effective particles of the stored cloud (median) and R
   0.5 (d = 5), 5.4 (d = 8): the young-regime gap of E3 again.
 - The memory of E7 stores the posterior before the jump, i.e. the END of a regime, and needs no smoother at all.
 
-## E5. The veto's evidence ratio rho_n = Z_n(H) / Z_n(U), n = 1..6 (derivation.md 6)
+## E5. The veto's evidence ratio rho_n = Z_n(H) / Z_n(U), n = 1..6 (v524_derivation.md 6)
 
 H = a truncated Gaussian product with sd 0.04 (a stand-in with a known density, so an exact ratio exists: tensor grid for d <= 3, product
 form for the factorised family): right (0.02 from the segment's theta), near (0.12 away in every coordinate), wrong (a random point).
@@ -248,3 +267,51 @@ clipped to +-20), at n = 1; share of wrong decisions (rho > 1/3) over n = 1..6:
 - Carrying the two worlds in ONE particle system with a history share per particle (attractive on paper: no ratio of two estimates) is worse
   from five parameters on: after a few resamplings few first-batch ancestors are left and the share is biased up (+1.5, +12). Not recommended.
 - 4-row batches (d = 3, and d = 5 factorised): every estimator is within 0.1-0.4; the blind one with 65,536 particles is adequate there.
+
+## E8. Why the gate quantity is 0.25 in the discrepant three-parameter family (found before any limit was touched)
+
+The draft's gate asked: RMS distance of the guided filter's mean to the exact mean without change points <= 0.25 x the exact filter's RMSE
+against the target. In E7 it is 0.09 in the sharp families but 0.265 (G0) and 0.273 (GP) with discrepancy and the project's noise rule at
+three parameters (0.375 with the review's oracle scale): a miss in development, as consultation 51 found. The cause was looked for on
+the same six development streams, fresh random numbers, three repetitions (diag_gate.py, tables_gate.md); exact filter 0.304 against
+the target:
+
+| what was changed | RMS distance to the exact mean | relative to the exact RMSE |
+|---|---|---|
+| reference grid: 65 / 97 / 129 points per axis against 161 | 0.0090 / 0.0029 / 0.0009 (near a box edge 0.0047 / 0.0015 / 0.0005) | 0.03 / 0.01 / 0.003 |
+| G0 as in E7: 1,024 stay particles, 512 jump points, profile mixture with 128 cells | 0.077 | 0.253 |
+| profile mixture with 256 cells | 0.082 | 0.268 |
+| 2,048 jump points | 0.076 | 0.249 |
+| Student-t mixture, 2,048 jump points | 0.078 | 0.256 |
+| 4,096 stay particles (512 / 2,048 jump points) | 0.047 / 0.050 | 0.156 / 0.164 |
+| 16,384 stay particles | 0.029 | 0.096 |
+| 65,536 stay particles | 0.018 | 0.058 |
+
+- Not the reference: 97 points per axis are 0.003 from 161, 0.002 where the exact mean is within 0.3 of a box edge (5 % of the batches).
+- Not the jump proposal: its evidence on single batches is -0.002 +- 0.027 nats from the grid's, and twice the cells, four times the
+  points or another mixture family move nothing.
+- The number of stay particles: the distance falls as M^(-1/2). With the noise scale inflated by the discrepancy (0.56 instead of 0.2)
+  the likelihood of a batch is weak, the posterior stays wide and many-moded for many batches, and 1,024 particles carry its mean with an
+  error of a quarter of the exact filter's own error. Most of it is variance between repetitions (the average of three repetitions is
+  0.054 from the exact mean, against 0.077 for one); against the target it costs 3 % (0.313 against 0.304). It is the weak-batch effect
+  of E2 (4 rows, three parameters: 0.03-0.07 on 0.20).
+- The sharp family for comparison (two streams, two repetitions; exact RMSE 0.031; the 97-point grid is within 0.00001 of the 161-point
+  one there): distance in the later batches of a segment 0.0025, 0.0013, 0.0006, 0.0004 with 1,024, 4,096, 16,384, 65,536 stay
+  particles; in the first two batches after a change 0.0025-0.004 whatever the stay particles and 0.0014 with 4,096 jump points instead
+  of 512. So there too the distance is Monte Carlo error, of the stay part later in a segment and of the jump sample at its start.
+- Consequence drawn in v524_spec.md: the limit stays 0.25; the stay part gets 4,096 particles in every arm of ours (0.16 here; reason:
+  the measured M^(-1/2) law, the same for every family and arm); and the gate also asks that 16 times the stay particles with 8 times
+  the jump points at least halve the distance, which is the actual test of "the model's filter" (stay particles alone: 0.37 here).
+
+## E9. Costs counted apart (per batch, guided filter with the profile mixture, 512 jump points)
+
+| part | calls | note |
+|---|---|---|
+| forward simulator calls | 256 (screen) + 512 (weighted draws) + stay particles (1,024 in E0-E7; 4,096 in the specification) | memory as prior adds 256 per stored cloud |
+| Jacobian calls (with residuals) | 832 = 64 starts x (1 + 12 Levenberg-Marquardt steps) | counted as two evaluations each in the tables above |
+| profile construction | this additive family: 128 table rows + at most 64 centre evaluations | a simulator without additive structure: up to 64 x d x 128 forward calls (24,576 at d = 3, 40,960 at d = 5), or 8 x d x 64 with the 8-centre variant of E1 |
+| noise rule (discrepant family) | one min-SSE search per batch, shared by all arms | dim_screen.min_sse |
+
+So the "3,600 evaluations per batch" of E0-E3 is a cost in THIS family: 1,792 forward calls, 832 Jacobians counted double, and about 190
+for the tables. For a simulator whose one-dimensional profiles are not cheap the profile mixture is not the cheap arm; the Student-t
+mixture (17,000-18,000 evaluations with 2,048 points, E1) is the one to count on there, and it is weak at eight parameters.
