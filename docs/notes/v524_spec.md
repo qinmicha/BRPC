@@ -194,3 +194,6 @@ With given boundaries at d = 5 (S, 8 streams) BRPC-F has W5 RMSE 0.699 / 0.410 /
 - To be said in the report: the B- arms keep partial restart and refresh on, the paper's own synthetic suite switches them off (0.532 off,
   0.525 on in S; 0.601 and 0.583 in D: no difference beyond stream noise); a refresh rebuilds the discrepancy with the current batch's noise;
   the constants that differ between paper and code (random walk 0.08 or 0.1, kernel) moved the result within stream noise.
+- Correction of the name: configuration 3 is equal in PARTICLES, not in simulator evaluations. The paper's code asks for 24,576 parameter
+  vectors per batch at 8,192 particles, repeats included, and the B- arms for about 93,000; this favours the paper. The report says
+  "8,192 particles" and prints the counted evaluations.
