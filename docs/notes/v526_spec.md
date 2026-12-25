@@ -138,3 +138,7 @@ correlation. It is a historical exploratory evaluation with frozen models: no pl
 rows all come from one fold (4 rows; 20 only where a fold has them).
 **Coverage** is judged at 5-25 min, without the first batch after a change; 30 min is the edge of the box, which a central interval never holds, and stands apart.
 **Named as possible stronger inverse models, not built:** Deep Sets on resampled batches of simulator rows; a mixture density integrated over whole-minute bins. "Cannot be trained" above is too strong for the first: its support in the plant's box is thin.
+
+## Second amendment (2026-12-25, before any run on plant responses; code review)
+Where the particle filter of an arm misses the grid by more than 0.02 min in a training draw, the comparisons of that arm in that draw are read on the grid filter for BOTH arms, labelled "grid, not read with particles"; the draw is no longer
+called unclear for that reason. Everything else is read on the particles as before. Reading 3 (alone against FWD free) names what it compares: one batch alone with the inverse model against the forward model with the filter.
