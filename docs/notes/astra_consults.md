@@ -3637,3 +3637,85 @@ Read-only review completed. No experiments or reserved seeds/splits were run.
 ### Action
 docs/notes/v525_spec.md with an amendment: the one repeated observation is left out of every score, three response measures side by side (the runner's y_rmse is the mean of batch RMSEs), look-ahead test for the paper's methods too,
 exploratory wording, a kernel sensitivity without mode 0. Coding starts.
+
+## Consultation 53 (2026-12-25, Chicago): v5.24, the gate at five parameters
+
+### Question
+You are consulted on the online calibration project in this repository (BRPC, branch recall-v5.2). Read-only: change nothing, run no study seeds (1090-1092, splits 500-529, synthetic 6000-6999).
+Read docs/notes/v524_spec.md (with Amendment 1 at its end), docs/notes/v524_derivation.md, and the uncommitted code in tools/recall_multi/ (readings.py, filters.py, jump.py, exact.py, streams.py). Your previous advice is consultation 51 in docs/notes/astra_consults.md. The study has not been run; seeds below are development seeds.
+An independent review found no fault in the code, but the gate G as specified fails at d = 5 before anything else can be read: distance of a run to one much larger run divided by the arm's W5 RMSE, limit 0.25, is 0.42-0.54 in family D (d = 5), 0.20-0.37 in S, 0.27 in U, 0.20-0.33 in D at d = 3. The d = 3 conditions against the exact filter pass (at most 0.20; halving condition 0.30-0.47, limit 0.5).
+Measured afterwards, 8 development streams per cell, two repetitions; columns = stay particles / jump points: 4,096/512; 16,384/512; 16,384/2,048; 65,536/512.
+Monte Carlo share of the W5 RMSE (RMS difference of two repetitions / sqrt 2 / RMSE): D5 G0 .35 .30 .25 .26, GM .29 .26 .25 .28; S5 G0 .35 .26 .15 .20, GM .15 .15 .10 .10; D3 G0 .17 .11 .07 .13, GM .19 .12 .11 .21; U5 .14 .13 .18 .18 for both. In D5, 5 % of the batches carry 77-91 % of the squared Monte Carlo error.
+Ratios: GM/G0 on W2: D5 .578 .580 .560 .571; S5 .356 .354 .385 .361; D3 .683 .653 .665 .648. GM/R2 on W1: D5 1.039 1.060 1.041 1.054; S5 1.065 .903 .918 .933; D3 .952 .953 .946 .916. GM/G0 on W5 in D5: .755 .781 .786 .793 (change +.038 [.005, .072]: G0's own noise flatters GM a little).
+Seconds per run: 2, 4, 5, 11. The paper's code, W5 RMSE at 8,192 / 16,384 particles: BRPC-F D5 .713/.969, S5 1.721/1.670; B-BRPC-F D5 .468/.410, S5 .321/.305 (one run per stream).
+Second finding, family D: in D5 the constant guess "prior mean" has RMSE .468/.475/.473 on W1/W2/W5; G0 has .553/.485/.335, R2 .515/.518/.328, GM .535/.281/.253. On first visits every filter, the restart that is told the change points included, is worse than the constant, also at d = 3. The mean target of the family (needs knowledge no arm has) scores .31 on all windows (.28 at d = 3).
+My proposal:
+(a) d = 3: gate unchanged. d = 5 and GM: the distance condition is replaced by (i) the factorised family and an unbiasedness test of the jump sample in S5 and D5; (ii) stability of the readings: every ratio used in S, M and P is computed at two sizes, 4,096/512 and 16,384/2,048, and a reading holds only if it holds at both; the Monte Carlo share from repetitions is printed. The study then speaks of the filter with a stated number of particles, not of the exact posterior at d = 5.
+(b) our main size at d = 5 is 16,384/2,048; the paper's methods run at 8,192 and at 16,384 particles, the lower of them enters P*.
+(c) family D: both constants are printed in every table; the headline "clearly better" also requires GM to beat the prior mean on W5 and W2 in D; on W1 in D the text says that no filter beats a constant, and the stop rule there is read as "no harm relative to a restart", nothing more.
+Questions:
+1. Is (a) legitimate as an amendment made before the study with development data only, and sound? If not, what gate should replace it? Is there an error in the reasoning that a Monte Carlo share of 0.25-0.35 does not matter for the ratios?
+2. In D5, a few batches carry nearly all Monte Carlo error. What is the likely cause (multimodal posterior after a jump, the noise rule s_t^2 from the current batch, jump-evidence underestimates) and is there a cheap, principled remedy, or is it better left alone?
+3. Why is every filter worse than the prior mean in the first two batches of a visit in D? Is it the misspecified likelihood (discrepancy treated as white noise) being overconfident, and would a tempered likelihood or a discrepancy term belong in the flat model? Does this undermine family D as a test of borrowing?
+4. Are (b) and (c) fair to the paper's methods? Anything else that must change before the run? Separate must-fix from optional, and prefer the smallest change.
+Answer concisely with numbered points and file references.
+
+### Answer
+**I would adopt (a)–(c) with a few amendments, and leave the filter itself unchanged.** The development results justify a study of finite-particle performance. They no longer justify claiming numerical fidelity to the exact posterior at five parameters.
+
+1. **Gate G — legitimate, with two must-fixes.**
+
+   Record Amendment 2 before the study, including the original gate failures and the development results motivating the change. Retain the exact-reference gate for the three-dimensional flat arms and F5. Retain the original larger-run distances as reported diagnostics, including GM at both dimensions.
+
+   - For S5 and D5, check repeated estimates of both \(\int UL_t\) and \(\int\theta UL_t\) against independent high-precision references using different proposals. Prespecify batches, precision and tolerances. This checks the implementation empirically. Unbiasedness follows from the conditional weighting argument.
+   - Require **every existing condition** of each decisive reading at both budgets, including confidence limits and stream wins. Include N and U, particularly given U's tight 1.03 threshold. Report paired changes between budgets. Agreement of decisions alone does not establish stability of effect sizes. S5 W1 moves from 1.065 to 0.918.
+
+   The Monte Carlo share **does matter**. For share \(r\), repetition variance contributes \(r^2\) of MSE, or 6–12% here. Assuming independent repetitions, the corresponding ratio of conditional-mean errors is estimated by
+   \[
+   R_{\rm mean}=R_{\rm run}\sqrt{\frac{1-r_{\rm GM}^2}{1-r_{\rm G0}^2}}.
+   \]
+   D5 W5 at the smallest budget becomes **0.771 instead of 0.755**. At the proposed main budget it remains 0.786. This diagnostic cannot remove systematic particle bias. Print shares separately for W1, W2 and W5. Keep ordinary single-run risk as the primary score.
+
+   References: `v524_spec.md:104–131`, `v524_derivation.md:49–73,97–109`, `readings.py:37–79,185–197`, `scores.py:41–74`, `exact.py:97–137`.
+
+2. **D5 concentration — likely loss of competing modes during propagation.**
+
+   My leading explanation is that a weak, multimodal first batch leaves several plausible regions. A later batch favours one that resampling has nearly extinguished. The small motion of 0.05 cannot readily recover it. GM adds the discontinuous storage decision and permanently finite 256-atom clouds.
+
+   The noise rule can amplify this effect, but is identical across repetitions. Jump-evidence underestimation remains possible despite unbiasedness. The supplied aggregates cannot distinguish these mechanisms conclusively.
+
+   **Optional cheap diagnostic:** locate the first divergence in the worst development episodes. Compare jump evidence, jump posterior means, stay ESS, jump mass and storage decisions. Repeat with jump randomness fixed and stay randomness varied, then reverse. The generator design already supports this.
+
+   Leave the algorithm alone for stage 1. If the second-batch propagation is responsible, §5b's properly weighted two-batch refresh is the principled next experiment.
+
+   References: `filters.py:54–55,92–105`, `jump.py:121–140`, `v524_derivation.md:122–136`, `v524_development.md:271–301`.
+
+3. **Family D — a valid borrowing experiment with a weak first-visit estimator.**
+
+   D draws a restricted population of projections, whereas the filter starts uniformly over the entire box. The target is a population \(L^2\) projection. Twenty random rows can favour a substantially different empirical projection, especially with structured discrepancy. The fitted minimum-SSE noise scale can further overstate information.
+
+   Overconfidence is plausible, but point-estimate RMSE alone cannot establish it. The exact-filter results at three parameters already implicate statistical modelling rather than particle accuracy alone.
+
+   **Keep the flat likelihood unchanged.** Tempering or modelling discrepancy would introduce another statistical model and complicate attribution. Reserve both for separate ablations.
+
+   Print both constants, estimating the family mean independently of study targets. Make the existing shuffled-archive comparison GM/GS prominent in D5. It distinguishes useful recurrence from generic shrinkage toward the family's concentrated parameter distribution. GM's development W2 error of 0.281 even beats the informed constant's 0.31.
+
+   References: `streams.py:106–127,138–154`, `calib/recall/dim_screen.py:281–315,332–370`, `readings.py:123–129`.
+
+4. **Paper comparison — fair, subject to these must-fixes.**
+
+   - Adopt 16,384/2,048. Preserve Amendment 1's published configurations, raw and clipped readings, and add the 16,384-particle matched-noise configurations. Choose P* once per cell by lowest pooled W5 RMSE across eligible configurations, including both larger budgets. Use identical streams throughout.
+   - Account for P* selection in the uncertainty calculation. The simplest conservative solution is to require the upper confidence limit below one against every eligible configuration. The current code selects the winner before bootstrapping.
+   - Keep G0+ budget-matched at both sizes. Report actual simulator, derivative and processor costs. Particle counts alone establish no cost equivalence.
+   - Adopt the additional D headline conditions. On W1 retain 1.10 as an engineering stop rule. Claim noninferiority only when the upper confidence limit is below 1.10. Report whether the constant wins from the study results.
+   - Update the specification, manifest checks and generated outcome language together. The current successful-gate sentence would overclaim.
+
+   References: `v524_spec.md:180–199`, `arms.py:44–50,127–167`, `readings.py:153–177,193–212`, `run_v524.py:142–203`.
+
+**Bottom line:** the early-return improvement looks robust enough to test. The first-visit comparison remains the vulnerable result. Freeze the amended design now, without further model tuning.
+
+Read-only review completed. No files changed and no seeds were run.
+
+### Action
+docs/notes/v524_spec.md, Amendment 2: gate at d = 5 by the factorised family and repeated jump integrals, every reading at two particle budgets, configuration 4 for the
+paper's methods, the upper interval end below 1 against every eligible configuration, constants beside family D, GM / GS required at d = 5. The filter is unchanged.

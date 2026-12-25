@@ -197,3 +197,38 @@ With given boundaries at d = 5 (S, 8 streams) BRPC-F has W5 RMSE 0.699 / 0.410 /
 - Correction of the name: configuration 3 is equal in PARTICLES, not in simulator evaluations. The paper's code asks for 24,576 parameter
   vectors per batch at 8,192 particles, repeats included, and the B- arms for about 93,000; this favours the paper. The report says
   "8,192 particles" and prints the counted evaluations.
+
+## Amendment 2 (2026-12-24, before any study run; review of the code, development seeds 9840-9843 and 9870-9877, consultation 53)
+**Why.** The gate G as written fails at d = 5: the distance of a run to one 16x/8x run over the arm's W5 RMSE (limit 0.25) was 0.49 / 0.49 / 0.54 for
+G0 / GP / GM in D5 (0.33 for GM in D3); against a 65,536/512 run 0.45 / 0.42 in D5, 0.37 / 0.20 in S5, 0.27 / 0.28 in U5 (G0 / GM). More particles
+do not cure it: the Monte Carlo share of the W5 RMSE in D5 stays 0.25-0.35 up to 65,536. The ratios between arms hardly move (GM / G0 on W2 in D5
+.578 .580 .560 .571 at 4,096/512, 16,384/512, 16,384/2,048, 65,536/512 stay/jump points). The study therefore speaks at d = 5 of the filter with a
+stated number of particles, not of the exact posterior. The filter itself is not changed.
+
+**Gate G, new.** As before, and still decisive: the exact-reference conditions at d = 3 (G0, G0+, GP) and the factorised family at d = 5. New and
+decisive: in S5 and D5, on 4 development batches each fixed before the run, 400 repeated jump samples (512 and 2,048 points) against a
+reference integral made with another proposal (relative standard error <= 0.5 %): the mean estimate of the integral of U L_t and of theta U L_t
+agrees within 3 combined standard errors, and within 5 %. No longer decisive, still printed: the distance to the larger run, for G0, GP, GM
+at both d.
+
+**Two budgets, all d = 5 cells and all arms of the readings: 4,096/512 and 16,384/2,048 (stay / jump points).** A reading (S, M, N, U, P) holds only
+if EVERY one of its conditions, interval ends and stream counts included, holds at both. The larger one is the main one in tables and text. Paired
+changes between the budgets are printed; the same decision at both is not called a stable effect size. X, B and G0+ are matched at each budget. At
+d = 3 the one budget 4,096/512 stays.
+**Monte Carlo share** r (RMS difference of the two repetitions / sqrt 2 / RMSE), for W1, W2 and W5 apart, and the ratio with it removed,
+R sqrt((1 - r_GM^2) / (1 - r_G0^2)). Primary scores stay those of single runs.
+
+**The paper's methods.** Added to configurations 1-3: configuration 4, as 3 with 16,384 particles. P* is chosen once per cell over all configurations
+without change points and both readings. Because P* is chosen on the scored runs, "clearly better" needs, beside the conditions against P* (0.85,
+three quarters of the streams), the upper end of the interval below 1 against EVERY eligible configuration.
+
+**Family D.** Two constant guesses are printed in every table of D: the prior mean 1.5, and the family's mean target (estimated on seeds 9700-9711,
+knowledge no arm has). In development every filter, the restart that is told the change points included, was worse than the prior mean on
+W1 (0.51-0.55 against 0.47 in D5). "Clearly better" needs in D also GM better than the prior mean on W2 and W5. The stop rule on W1 in D is an
+engineering rule about harm relative to a restart; "not worse" only where the upper end is below 1.10, and the text says whether the constant wins.
+The flat likelihood is not changed; tempering or a discrepancy term would be another study.
+GS (GM with the archive of another stream of the family) is no longer optional in D5 and S5: GM / GS on W2 separates true recurrence from shrinkage
+to the family's typical values.
+
+**Wording.** The sentence printed when the gate passes says what was checked: the exact comparison at d = 3, the factorised case and the jump
+integrals at d = 5; not that the d = 5 filter equals the posterior.
