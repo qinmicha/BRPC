@@ -3589,3 +3589,51 @@ Add a no-memory tempered birth without supplied boundaries, a shuffled-archive c
 ### Action
 The specification is revised before coding: cause of the gate miss at three parameters in the discrepant family (development data only), jump share formula, conditional proper weighting, no unbiasedness claim for the self-built archive,
 first visits against both references with bootstrap intervals, the paper's code compulsory including plain BRPC-F at its published settings, separate cost counts and a G0 at the memory filter's budget. The adapter for the paper's code is written in parallel.
+
+## Consultation 52 (2026-12-24, Chicago): v5.25, borrowing the discrepancy
+
+### Question
+1. Are the design and the pilot code free of look-ahead, double counting and unfair advantage (mode 0 kernel values, the history check, the way the paper's prediction is produced)? Are rows of the same physical observation ever in both the stored history and the predicted batch, which would make the discrepancy gain a memory of rows instead of a regime? Check this in the stream construction explicitly.
+2. Is the primary metric (n >= 2) defensible to a referee, and how should the whole-stream result stand beside it?
+3. What must be fixed before coding, what is optional? Is a near-return or a held-out-rows variant needed now, using only existing data?
+4. Does this experiment, together with the several-parameter study v5.24, support the claim "borrowing history beats BRPC"? State the strongest wording that would be honest if both come out as in their pilots.
+Answer concisely with numbered points and file references.
+
+### Answer
+1. **The forecasting logic passes, with one genuine duplicate-row exception.**
+
+   - Both methods respect the forecast clock. The four arms use closed segments and observations through \(t\). BRPC calls `predict_batch(newX)` before updating, and the oracle restart occurs inside `step_batch`. The response supplied to `predict_complete` is for diagnostics. See `pilot/p10_final.py:128–184`, `calib/run_plantSim_v3_std.py:1369–1389`, `tools/compare_brpc_plantsim.py:194–225`.
+   - **Physical observations can repeat.** R4 uses four disjoint 48-row chunks per level, R20 uses 120+80. Row IDs are unique, but mode-1 observations **t=47 and t=180 are identical**, including revenue and theta. The existing duplicate exclusion applies only to v5.5. See `calib/recall/dim_real.py:372–373,393–399,764–779` and `physical_data.csv:1248,1381`.
+   - I checked the saved particle forecasts. The duplicate entered borrowed history before its twin was predicted in **4/6 streams of each type**. Rescoring with both copies excluded changed the primary gains by less than 0.02 percentage points. Even excluding all 16 rows with repeated input vectors gives −28.1% / −21.3%. These are scoring exclusions without refitting. Row memorization cannot plausibly explain the gain.
+   - Mode 0 supplies legitimate external training information, albeit an advantage. I verified identical input designs and zero common \((x,\theta)\) pairs. The gate is causal but in-sample because LOCAL theta already uses the checked responses. There is no duplicated GP likelihood in PF weighting. Describe the procedure as adaptive, modular prediction and qualify the blanket “no double counting” assertion. Arm 3 versus arm 1 is the cleanest attribution. See `pilot/p01_mode0_hyper.py:13–18`, `pilot/p10_final.py:92–125`.
+
+2. **Keep \(n\ge2\) as the conditional primary endpoint.** It answers a legitimate question about prediction after observing the new segment once. Include every first visit and revisit, regardless of retrieval success. Give ALL equal visibility in the abstract and main table, alongside N1 and its squared-error share. Avoid saying the first batch is intrinsically unpredictable.
+
+   One important metric distinction emerged from rescoring the six paired particle runs.
+
+   | RMSE aggregation | R4 | R20 |
+   |---|---:|---:|
+   | Within-segment, \(n\ge2\) | −28.0% | −21.1% |
+   | Whole-stream, pooled rows | −4.0% | −0.7% |
+   | Whole-stream, mean of batch RMSEs | −19.0% | −6.0% |
+
+   The runner calls the last quantity `y_rmse`, while its global RMS-normalized `y_rel_rmse` derives from pooled rows. Retain the specified pooled measure and report both explicitly. See `calib/run_plantSim_v3_std.py:885–924`. The comparator also changes from RRA 0.10 to RRA 0.05 for pooled ALL.
+
+3. **Before coding, fix the following.**
+   - Freeze a duplicate-handling rule common to every method, with an explicit physical-observation uniqueness check. Preserve the original replay as a comparability sensitivity.
+   - Extend the future-response perturbation test to BRPC and verify complete theta trajectories. `pilot/p12_nolook.py` tests our methods only, and `p13_checks.py:10–27` compares rounded BRPC RMSEs.
+   - Declare the study exploratory. Earlier `fable_review/code/a6_response.py:31–38` already examined 15 of the 30 proposed scoring splits per type. Report paired ranges and seed summaries without inferential confidence claims.
+
+   **Optional now:** a fixed-kernel sensitivity without mode-0 fitting, followed by common detected alarms. A new held-out-row partition cannot undo previous exposure. Near-returns are unnecessary for the narrow exact-recurrence claim, but necessary before extending it to approximate recurrence. W tests wrong-level rejection only.
+
+4. **No general claim that borrowing history beats BRPC.** The strongest honest wording, conditional on replication, is:
+
+   > Under exact regime recurrence, historical information substantially improved two distinct online calibration tasks. On PlantSim replays with supplied change points, recalled discrepancy reduced one-batch-ahead response RMSE from the second batch onward by 28% and 21% against the strongest tested BRPC configurations, including 38% and 48% at revisits. Whole-stream reductions were 4% and 0.7%. Borrowed theta contributed little additional predictive accuracy. In separate three- and five-parameter synthetic experiments, a memory-based jump prior reduced early-return parameter RMSE by 27–58% against a guided restart supplied with change points.
+
+   The last comparison is against R2. A direct multidimensional BRPC claim requires v5.24’s P comparison to succeed independently. See `docs/notes/v524_spec.md:36–39,86–111` and `v524_development.md:139–181`.
+
+Read-only review completed. No experiments or reserved seeds/splits were run.
+
+### Action
+docs/notes/v525_spec.md with an amendment: the one repeated observation is left out of every score, three response measures side by side (the runner's y_rmse is the mean of batch RMSEs), look-ahead test for the paper's methods too,
+exploratory wording, a kernel sensitivity without mode 0. Coding starts.
