@@ -57,16 +57,26 @@ and committed without a rerun: delete the stage's `report.json` and `report.md`,
 9. V5T: every visit of a regime has its own target and all have to pass the ambiguity rule, the later visits also the distance rule against the other regimes' targets.
 10. The realised share comes from 4,000 uniform rows per stream: the regimes' discrepancies left by the projection, one-way random effects. For V5T it is that of the first visits.
 11. `extra` in a record is the correction's own simulator work per batch (parameter vectors x rows): the searches behind theta^ and the groups. It is not in the filter's own counts.
-12. C's size in words needs the interval on one side of 0.85 for both filters at both budgets (`readings.size`); otherwise the sentence has the numbers alone. What the gain may be called is one of four
+12. After the start of stage 1 (2026-12-25, 08:30) and before any result was read a second review led to eight corrections of what reads the records; the list is in the specification's head (CORRECTED), in
+    `report.CORRECTED` and in every report. Behind a failed gate `readings.stage1` returns G alone (`shown` = []), `stage2` drops the cells of d = 3 (`shown`: the cells the report may print).
+    `scores.own_rows` tells from the ends of the archived segments (`history` in a record) at which batches the archive may hold rows of the running visit; it is cautious by at most the batches between a
+    segment's end and the batch at which it was found. `scores.foreign` is the ratio over the other batches, `readings.without_own` the table, `readings.borrowed` the sentence that it limits: U and F
+    count there only if every upper end (W5 in V5U, W3 in V5_55) is below 1 without these batches too; the verdicts of U and F stay what they are. `scores.drift` makes V5T's b again from the seed.
+    `readings.spared` is every no-harm reading: `met` and `harm` by filter, `state` its words (no harm, no harm not shown, harm).
+13. C's size in words needs the interval on one side of 0.85 for both filters at both budgets (`readings.size`); otherwise the sentence has the numbers alone. What the gain may be called is one of four
     sentences by U and F (`readings.BORROWED`). F has kept its limit on the ratio, 0.90 on W3.
-13. N has 32 conditions for each filter and a verdict for each (`readings.harmless`, `met`). The stop rule asks the candidate's. Where a filter missed N, `readings.marked` puts "(missed N at d = 5)" behind its
+14. N has 32 conditions for each filter and a verdict for each (`readings.harmless`, `met`). The stop rule asks the candidate's. Where a filter missed N, `readings.marked` puts "(missed N at d = 5)" behind its
     correction in every sentence of the outcome and every line of the report below it; stage 2 takes stage 1's verdicts from stage 1's `report.json` and adds its own at d = 3, which ends nothing. In
     `report.json` only the outcome's sentences are marked; `missed` stands beside the numbers. Rule H asks of C+SH only the conditions that N puts to C+SJ, as before.
-14. The two rules that were changed after the development results were known (C, STOP) stand in every `report.md` and `report.json` by themselves (`report.CHANGED`); `precheck` compares their numbers with the specification's.
+15. The two rules that were changed after the development results were known (C, STOP) stand in every `report.md` and `report.json` by themselves (`report.CHANGED`); `precheck` compares their numbers with the specification's.
 
 ## To know
 
-- W5 mixes the shared error with recall of the regime's own part through b^; V5U and the first visits tell them apart.
+- W5 mixes the shared error with recall of the regime's own part through b^; V5U and the first visits tell them apart, except where a segment was closed too early and put the running regime's own rows
+  into the archive. Development, G0+SJ, smaller budget, one run: 10 of 168 segments of V5U (12 streams), 2 % of its batches; without them W5 is 0.759 [0.657, 0.869] instead of 0.765 [0.657, 0.882]
+  (GM+SJ 0.767 instead of 0.765); in the main cell 12 of 160 first visits (40 streams), W3 0.954 [0.810, 1.130] instead of 0.947 [0.810, 1.113].
+- V5T's b turns by 90 degrees at constant size in expectation only: over 60 development seeds 63 to 114 degrees, size at the end 0.69 to 1.41 of that at the start.
+- On the factory's rows the correction is negative (pilot): nothing is common to the levels, the response at new levels is 1.01 and 1.00 of that from own rows only. The report says so.
 - A line and the lowest cosine are nearly collinear (correlation -0.99). The generator's mean squares 0.327 x share are expectations over coefficients, not of every curve.
 - The simulator's least squares over a regime converges slowly when the residuals are large; `Search.locally` therefore runs until it stands still (the pilot stopped after eight steps, targets off by about 0.01). Where that
   moves a regime over the ambiguity rule the stream is another one than the pilot's (seed 9533).
@@ -78,5 +88,5 @@ and committed without a rerun: delete the stage's `report.json` and `report.md`,
 
 Processor seconds per run, one thread, on the loaded machine, V5_55 (smaller / larger budget): G0 1.8 / 3.9, GM 2.1 / 4.3, with SJ 4.1-4.3 / 6.0-6.3, SH 4.4 / 6.3, AVG 4.3. The paper's code: B-BRPC-F 36 s at
 8,192 and 66 s at 16,384 particles, the others 7 and 15 s; neither the correction nor hazard 0.02 adds anything visible. Streams: 2-10 s, V5U, V5T and V5R about 20 s (many regimes are drawn before one passes the ambiguity rule).
-Stage 1 about 8.4 h of processor time (1.4 hours on six workers), stage 2 about 13.0 h (2.2 hours). The checks take 4 minutes, the faults 25, a development launch with one stream per cell 22 (one worker).
+Stage 1 about 8.4 h of processor time (1.4 hours on six workers), stage 2 about 13.0 h (2.2 hours). The checks take 6 minutes, the faults 35, a development launch with one stream per cell 22 (one worker).
 `t_smoke` reads the folder of a finished development launch, named in `BRPC_V527_SMOKE`; without it the check is skipped.

@@ -65,7 +65,7 @@ def wanted() -> dict:
         r"the theta ratio C\+SJ / C is above ([\d.]+) or its upper end is not below 1": [L["stop"]],
         r"## Stage 2: d = 5: V5_25 (\d+) streams, V5_90, D5, V5R, V5I, V5T, V5M, V5Q (\d+) each; d = 3 with E: S3, V3_00, V3_90, D3, (\d+) each;.*?seeds from (\d+)": [
             two["V5_25"], *{two[c] for c in ("V5_90", "D5", *readings.BREAK)}, *{two[c] for c in ("S3", "V3_00", "V3_90", "D3")}, V.FIRST],
-        r"V5_25 has limits: W5 <= ([\d.]+) with the upper end <= ([\d.]+); W1 and W3 <= ([\d.]+) with the upper end <= ([\d.]+)": [*L["harm"], *L["little"]],
+        r"V5_25 has limits for C\+SJ / C, the other filter is printed beside it \(7\): W5 <= ([\d.]+) with the upper end <= ([\d.]+); W1 and W3 <= ([\d.]+) with the upper end <= ([\d.]+)": [*L["harm"], *L["little"]],
         r'"no harm" = GM\+SJ / GM and G0\+SJ / G0 <= ([\d.]+) with the upper end <= ([\d.]+) on W5': [*L["harm"]]}
 
 
@@ -78,6 +78,9 @@ def check() -> None:
         V.fail("the cells are not the specification's")
     if text.count("CHANGED after the development results were known and before any run of the study: until then") != len(report.CHANGED):
         V.fail("the changed rules are not the specification's")
+    corrected = re.search(r"CORRECTED on 2026-12-25 after the start of stage 1 \(08:30\) and before any result was read, (.*?) The numbers mark the places below\.", text)
+    if text.count("CORRECTED") != 1 or not corrected or re.findall(r"\((\d)\) ", corrected.group(1)) != [str(k + 1) for k in range(len(report.CORRECTED))]:
+        V.fail("the corrections after the start are not the specification's")
     if f"; candidate C = {D.CANDIDATE}, see below)" not in text or f"v5.27 starts. C = {D.CANDIDATE}, because" not in text or {m for m, *_ in D.EXTRA_PAPER} != {"B-BRPC-F"}:
         V.fail("the decisions from v5.24 are not the specification's")
     for pattern, numbers in wanted().items():

@@ -4,8 +4,11 @@ A reading is dict(holds, conditions, beside) as in tools/recall_multi/readings.p
 At d = 5 every condition on our arms is there twice, 16,384/2,048 stay/jump points first, then 4,096/512; at d = 3 there is one budget, 4,096/512.  C is the candidate, GM or G0 (decisions.py);
 "both filters" are G0 and GM whichever it is.
 
+Behind a failed gate nothing else is read: stage 1 has G alone, stage 2 no reading and no number at d = 3 (`shown`: the cells of which the report may print anything beside G).
+
 N has the same conditions and limits for both filters and a verdict for each (`met`).  The candidate's alone can end the study.  A filter that misses N may not be said to do no harm, and
-`marked` puts that behind every place where the outcome or the report names its correction.
+`marked` puts that behind every place where the outcome or the report names its correction.  A miss of a no-harm limit, in N and in every other cell, is "no harm not shown"; "harm" is said only of a
+ratio that misses its limits with its whole interval above 1 (`harm`).
 
 The correction's own reading (C, and with its limits U, W, D5 and the break cells) asks for the sign: upper end of the interval below 1 and three quarters of the streams.  Its SIZE is put into
 words by the interval alone (`size`).  Against the paper's code "clearly lower" keeps the limit 0.85 on the ratio."""
@@ -21,7 +24,7 @@ from tools.recall_multi.readings import POINTS, at_most, below, budgets, reading
 from tools.recall_multi.scores import rmse
 
 from . import arms as A
-from .scores import FAMILY_MEAN, LAST, PRIOR_MEAN, CLIPPED, Cell, compare, logs
+from .scores import CLIPPED, FAMILY_MEAN, LAST, PRIOR_MEAN, RESPONSE, Cell, compare, foreign, logs, turned
 
 LIMITS = dict(distance=0.25, correction=0.10, known=(1.02, 1.05), known_early=(1.05, 1.10), nothing=(1.05, 1.10), nothing_early=(1.10, 1.20), little=(1.10, 1.25), clearly=0.85, size=0.85, response=0.90,
               first_early=(1.05, 1.15), first_late=0.90, choice=0.95, stop=0.95, harm=(1.05, 1.15), share=0.75)
@@ -46,6 +49,29 @@ def words(r: dict, k: str) -> str:
 
 def no_harm(r: dict, limits: tuple, k: str) -> List[dict]:
     return [at_most(words(r, k), r["ratio"], limits[0]), at_most(f"{words(r, k)}, upper end of the interval", r["hi"], limits[1])]
+
+
+def harm(r: dict, limits: tuple, k: str) -> List[str]:
+    """The ratio in words if it misses its limits and its whole interval lies above 1; any other miss only leaves harm open."""
+    missed = not all(q["holds"] for q in no_harm(r, limits, k))
+    return [f"{words(r, k)} {r['ratio']:.3f} [{r['lo']:.3f}, {r['hi']:.3f}]"] if missed and r["lo"] > 1.0 else []
+
+
+def spared(asked: List[tuple], beside=()) -> dict:
+    """A no-harm reading from (filter, ratio, limits, budget).  holds: every condition; met and harm: each filter's verdict by its own, and its ratios that show harm."""
+    con, met, found = [], {}, {}
+    for f, r, limits, k in asked:
+        own = no_harm(r, limits, k)
+        con += own
+        met[f] = met.get(f, True) and all(q["holds"] for q in own)
+        found[f] = found.get(f, []) + harm(r, limits, k)
+    return dict(reading(con, list(beside)), met=met, harm=found)
+
+
+def state(r: dict, f: str) -> str:
+    """A no-harm reading in words, for one filter."""
+    n = len(r["harm"][f])
+    return "no harm" if r["met"][f] else f"harm in {n} ratio{'s' * (n > 1)}, the whole interval above 1" if n else "no harm not shown"
 
 
 def lowered(r: dict, k: str, share: bool = True) -> List[dict]:
@@ -99,19 +125,16 @@ def gate(cells: Dict[str, Cell], names) -> dict:
 
 def harmless(cells: Dict[str, Cell], names, filters=FILTERS, rule: str = "SJ") -> dict:
     """Cells without a discrepancy (S) and with nothing shared (V.._00).  holds: every condition; met: the verdict of each filter, by its own."""
-    con, own = [], {f: [] for f in filters}
+    asked = []
     for name in names:
         c, known = cells[name], name[0] == "S"
         for k in budgets(name):
             for f in filters:
-                asked = []
                 for m in ("theta", "response"):
-                    asked += no_harm(pair(c, sj(f, rule), f, k, measure=m), LIMITS["known" if known else "nothing"], k)
+                    asked.append((f, pair(c, sj(f, rule), f, k, measure=m), LIMITS["known" if known else "nothing"], k))
                 for w in ("W1", "W3"):
-                    asked += no_harm(pair(c, sj(f, rule), f, k, w), LIMITS["known_early" if known else "nothing_early"], k)
-                con += asked
-                own[f] += asked
-    return dict(reading(con), met={f: all(q["holds"] for q in v) for f, v in own.items()})
+                    asked.append((f, pair(c, sj(f, rule), f, k, w), LIMITS["known_early" if known else "nothing_early"], k))
+    return spared(asked)
 
 
 def missing(met: Dict[str, Dict[str, bool]]) -> Dict[str, str]:
@@ -172,12 +195,23 @@ def first_visits(cells: Dict[str, Cell], name: str) -> dict:
     return reading(con, [pair(c, sj(f), f, k, w) for k in budgets(name) for f in FILTERS for w in ("W2", "W4")] if name[2:] != "U" else [])
 
 
-def choice(cells: Dict[str, Cell], cand: str, spared: dict) -> dict:
-    """SH takes SJ's place in later work only if it is better by 5 % in the main cell and does no harm (`spared`: harmless(.., rule="SH"))."""
+def without_own(cells: Dict[str, Cell]) -> List[dict]:
+    """The ratios of U and F once more, over the batches at which the archive held no row of the running regime (scores.foreign), each with the ratio over all batches (`all`).  A sensitivity: no limit,
+    no verdict; it can only take away the name of the gain (`borrowed`).  The batches are chosen by the corrected arm's own closings, so these ratios are not the reading in a better form."""
+    out = []
+    for name, asked in ((A.MAIN, (("W3", "theta"), ("W1", "theta"))), ("V5U", (("W5", "theta"), ("W3", "theta"), ("W1", "theta"), (RESPONSE, "response")))):
+        for k in budgets(name):
+            for f in FILTERS:
+                out += [dict(foreign(cells[name], of(sj(f), k), of(f, k), w, m), points=POINTS[k], all=pair(cells[name], sj(f), f, k, w, m)) for w, m in asked]
+    return out
+
+
+def choice(cells: Dict[str, Cell], cand: str, harmed: dict) -> dict:
+    """SH takes SJ's place in later work only if it is better by 5 % in the main cell and does no harm (`harmed`: harmless(.., rule="SH"))."""
     c, con = cells[A.MAIN], []
     for k in budgets(A.MAIN):
         con += lower(pair(c, sj(cand, "SH"), sj(cand), k), k, LIMITS["choice"], share=False)
-    con.append(dict(what=f"{cand}+SH meets every condition of N that is put to {cand}+SJ", value=float(sum(not q["holds"] for q in spared["conditions"])), limit="0 missed", holds=spared["holds"]))
+    con.append(dict(what=f"{cand}+SH meets every condition of N that is put to {cand}+SJ", value=float(sum(not q["holds"] for q in harmed["conditions"])), limit="0 missed", holds=harmed["holds"]))
     r = [pair(cells[n], sj(cand, "AVG"), b) for n in A.ABLATED for b in (sj(cand), cand)]
     return reading(con, r + [pair(cells[n], sj(cand, "SH"), sj(cand), k) for n in cells if n[1] == "5" and n != A.MAIN for k in budgets(n)])
 
@@ -224,7 +258,7 @@ def attribution(cells: Dict[str, Cell], name: str, d: dict) -> dict:
         module += lower(compare(c, own, plain, seeds=seeds), "")
         beside += [compare(c, ours, plain, seeds=seeds), compare(c, own, plain, seeds=seeds, measure="response")]
     best = ranking(c, size["own"] + size["ours"])[0]["arm"]
-    pb = ranking(c, size[""])[0]["arm"].removesuffix(CLIPPED)
+    pb = min(size[""], key=lambda n: rmse(c.error(n, "W5", seeds)))             # by the raw reading, the one that the split takes
     corrected = pb + "+own"
     for k in budgets(name):
         more += lower(pair(c, sj(cand), best, k, seeds=seeds), k)
@@ -240,25 +274,24 @@ def attribution(cells: Dict[str, Cell], name: str, d: dict) -> dict:
 # ------------------------------------------------------------------------------------------------------------ break cells, shares, groups
 def broken(cells: Dict[str, Cell], name: str, cand: str) -> dict:
     """Harm and gain of one break cell, two readings."""
-    c, con, beside = cells[name], [], []
+    c, asked, beside = cells[name], [], []
     for k in budgets(name):
         for f in FILTERS:
             for w in ("W5", *BREAK.get(name, ())):
-                con += no_harm(pair(c, sj(f), f, k, w), LIMITS["harm"], k)
+                asked.append((f, pair(c, sj(f), f, k, w), LIMITS["harm"], k))
             beside += [pair(c, sj(f), f, k, measure=m) for m in ("generating", "response")]
     rs = {k: pair(c, sj(cand), cand, k) for k in budgets(name)}
-    return dict(harmless=reading(con, beside), gain=dict(reading([q for k, r in rs.items() for q in lowered(r, k)], list(rs.values())), size={cand: size(list(rs.values()))}))
+    return dict(harmless=spared(asked, beside), gain=dict(reading([q for k, r in rs.items() for q in lowered(r, k)], list(rs.values())), size={cand: size(list(rs.values()))}))
 
 
-def little(cells: Dict[str, Cell], name: str = "V5_25") -> dict:
-    """A quarter shared: W5 as in the break cells, first visits by their own limits."""
-    c, con = cells[name], []
+def little(cells: Dict[str, Cell], cand: str, name: str = "V5_25") -> dict:
+    """A quarter shared, the candidate alone: W5 as in the break cells, first visits by their own limits.  The other filter's ratios stand beside it."""
+    c, asked, beside = cells[name], [], []
     for k in budgets(name):
-        for f in FILTERS:
-            con += no_harm(pair(c, sj(f), f, k), LIMITS["harm"], k)
-            for w in ("W1", "W3"):
-                con += no_harm(pair(c, sj(f), f, k, w), LIMITS["little"], k)
-    return reading(con)
+        for w, limits in (("W5", "harm"), ("W1", "little"), ("W3", "little")):
+            asked.append((cand, pair(c, sj(cand), cand, k, w), LIMITS[limits], k))
+            beside.append(pair(c, sj(other(cand)), other(cand), k, w))
+    return spared(asked, beside)
 
 
 def table_of_shares(cells: Dict[str, Cell], cand: str) -> List[dict]:
@@ -302,20 +335,22 @@ def described(cells: Dict[str, Cell], d: dict) -> List[dict]:
 
 # ------------------------------------------------------------------------------------------------------------ the stages
 def stage1(cells: Dict[str, Cell], d: dict) -> dict:
-    cand = A.candidate(d)
+    cand, g = A.candidate(d), gate(cells, ["V3_55"])
+    if not g["holds"]:                                    # nothing else is read, not even computed
+        return dict(readings=dict(G=g), stop=dict(ends=True, why=["the gate failed"]), missed={}, candidate=cand, shown=[])
     nothing = ["S5", "V5_00"]
-    out = dict(G=gate(cells, ["V3_55"]), N=harmless(cells, nothing), C=gain(cells, A.MAIN, cand), Y=answers(cells, A.MAIN, cand), T=generating(cells, A.MAIN), F=first_visits(cells, A.MAIN),
+    out = dict(G=g, N=harmless(cells, nothing), C=gain(cells, A.MAIN, cand), Y=answers(cells, A.MAIN, cand), T=generating(cells, A.MAIN), F=first_visits(cells, A.MAIN),
                H=choice(cells, cand, harmless(cells, nothing, (cand,), "SH")), P=against_paper(cells, A.MAIN, d, [(PRIOR_MEAN, "W5")]), A=attribution(cells, A.MAIN, d),
                U=gain(cells, "V5U", cand), UY=answers(cells, "V5U", cand), UF=first_visits(cells, "V5U"), W=gain(cells, "V5W", cand), WY=answers(cells, "V5W", cand),
                WT=generating(cells, "V5W"))
-    return dict(readings=out, stop=stop(cells, out, cand), missed=missing({"5": out["N"]["met"]}), candidate=cand, beside=common(cells, d))
+    return dict(readings=out, stop=stop(cells, out, cand), missed=missing({"5": out["N"]["met"]}), candidate=cand, shown=list(cells), without_own=without_own(cells), beside=common(cells, d))
 
 
 def stop(cells: Dict[str, Cell], r: dict, cand: str) -> dict:
-    """The study ends after stage 1: the gate failed, the candidate failed N (the other filter's miss ends nothing), or the correction does not lower theta's error."""
-    why = [] if r["G"]["holds"] else ["the gate failed"]
+    """The study ends after stage 1, the gate being met: the candidate missed N (the other filter's miss ends nothing), or the correction does not lower theta's error."""
+    why = []
     if not r["N"]["met"][cand]:
-        why.append(f"the candidate {sj(cand)} fails N, it does harm where nothing is shared")
+        why.append(f"the candidate {sj(cand)} misses N where nothing is shared: {state(r['N'], cand)}")
     for k in budgets(A.MAIN):
         q = pair(cells[A.MAIN], sj(cand), cand, k)
         if q["ratio"] > LIMITS["stop"] or not q["hi"] < 1.0:
@@ -324,14 +359,18 @@ def stop(cells: Dict[str, Cell], r: dict, cand: str) -> dict:
 
 
 def stage2(cells: Dict[str, Cell], main: Cell, zero: Cell, d: dict, met: Dict[str, bool]) -> dict:
-    """main, zero: stage 1's V5_55 and V5_00, for the table of shares only; met: stage 1's verdicts on N, which stay what they are.  N at d = 3 ends nothing."""
-    cand = A.candidate(d)
+    """main, zero: stage 1's V5_55 and V5_00, for the table of shares only; met: stage 1's verdicts on N, which stay what they are.  N at d = 3 ends nothing.
+    G missed in any of its four cells: of d = 3 nothing but G is read, and no number of those cells is printed."""
+    cand, g = A.candidate(d), gate(cells, ["S3", "V3_00", "V3_90", "D3"])
+    cells = {c: v for c, v in cells.items() if g["holds"] or c[1] != "3"}
+    three = dict(N=harmless(cells, ["S3", "V3_00"])) if g["holds"] else {}
+    met = {"5": dict(met), **{"3": q["met"] for q in three.values()}}
     known = [(PRIOR_MEAN, "W2"), (PRIOR_MEAN, "W5"), (FAMILY_MEAN, "W2"), (FAMILY_MEAN, "W5")]
-    out = dict(G=gate(cells, ["S3", "V3_00", "V3_90", "D3"]), N=harmless(cells, ["S3", "V3_00"]), DC=gain(cells, "D5", cand), DY=answers(cells, "D5", cand), DP=against_paper(cells, "D5", d, known[:2]),
-               DA=attribution(cells, "D5", d), S25=little(cells), **{f"B {n}": broken(cells, n, cand) for n in BREAK})
+    out = dict(G=g, **three, DC=gain(cells, "D5", cand), DY=answers(cells, "D5", cand), DP=against_paper(cells, "D5", d, known[:2]),
+               DA=attribution(cells, "D5", d), S25=little(cells, cand), **{f"B {n}": broken(cells, n, cand) for n in BREAK})
     out["DP"]["beside"] += [pair(cells["D5"], sj(cand), g, k, w) for g, w in known for k in budgets("D5")]
-    return dict(readings=out, shares=table_of_shares({**cells, A.MAIN: main, "V5_00": zero}, cand), missed=missing({"5": met, "3": out["N"]["met"]}), met={"5": dict(met), "3": out["N"]["met"]},
-                candidate=cand, beside=common(cells, d))
+    return dict(readings=out, shares=table_of_shares({**cells, A.MAIN: main, "V5_00": zero}, cand), missed=missing(met), met=met, candidate=cand, shown=list(cells),
+                turned=[turned(s, len(cells["V5T"].info[s]["order"])) for s in cells["V5T"].seeds], beside=common(cells, d))
 
 
 def common(cells: Dict[str, Cell], d: dict) -> dict:
@@ -349,32 +388,39 @@ def sub(c: Cell, arm: str) -> Cell:
 
 
 # ------------------------------------------------------------------------------------------------------------ what may be said
-def by_filter(met: Dict[str, bool], cand: str) -> str:
+def by_filter(n: dict, cand: str) -> str:
     """N in stage 1, both verdicts, and for whom "no harm" may be written."""
-    rest, free = other(cand), "no harm without a discrepancy or where nothing is shared"
+    met, rest, free = n["met"], other(cand), "no harm without a discrepancy or where nothing is shared"
     if all(met.values()):
         return f"N holds for both filters: {free}."
     if met[cand]:
-        return (f"N holds for {sj(cand)}, the candidate: {free}. {sj(rest)} did not meet N: the study goes by the candidate, that sentence may be written for {sj(cand)} only, and beside every number of "
-                f"{sj(rest)}, the split of reading A through it included, stands that it missed N.")
-    return (f"N fails for {sj(cand)}, the candidate: the correction does harm where it has nothing to learn; it is not adopted. "
-            + (f"{sj(rest)} meets N, which decides nothing." if met[rest] else f"{sj(rest)} did not meet N either."))
+        return (f"N holds for {sj(cand)}, the candidate: {free}. {sj(rest)} did not meet N ({state(n, rest)}): the study goes by the candidate, that sentence may be written for {sj(cand)} only, and beside "
+                f"every number of {sj(rest)}, the split of reading A through it included, stands that it missed N.")
+    return (f"N is missed by {sj(cand)}, the candidate, where the correction has nothing to learn: {state(n, cand)}; it is not adopted. "
+            + (f"{sj(rest)} meets N, which decides nothing." if met[rest] else f"{sj(rest)} did not meet N either: {state(n, rest)}."))
+
+
+def beaten(q: dict) -> str:
+    """P in words.  The full rule is asked against P* alone, of the other configurations and readings nothing but the interval."""
+    missed = sum(not v["holds"] for v in q["conditions"])
+    return (f"holds: clearly better than the best configuration and reading of the paper's code; against each of the other {len(q['ranking']) - 1} only the interval was asked to lie below 1, and it does"
+            if q["holds"] else f"fails, {missed} of {len(q['conditions'])} conditions missed: no statement that it is clearly better than the paper's code") + f"; best {q['best']}; {named(q)}"
 
 
 def outcome1(r: dict) -> List[str]:
     q, ok, cand = r["readings"], lambda k: r["readings"][k]["holds"], r["candidate"]
     if not ok("G"):
-        return ["G fails: nothing else is read, the filter is repaired first."]
-    first = [f"The study {'ENDS after stage 1: ' + '; '.join(r['stop']['why']) if r['stop']['ends'] else 'goes on to stage 2'}.", by_filter(q["N"]["met"], cand)]
+        return ["The study ENDS after stage 1. G fails: nothing else is read or printed, the filter is repaired first."]
+    first = [f"The study {'ENDS after stage 1: ' + '; '.join(r['stop']['why']) if r['stop']['ends'] else 'goes on to stage 2'}.", by_filter(q["N"], cand)]
     out, sized = [], lambda k: sizes(q[k], r["missed"])
     out.append(f"C holds: the correction learned over regimes lowers the error of the projected theta after segment 1, {sized('C')}." if ok("C") else
                f"C fails, {unmet(q['C'])}. No statement that the correction lowers the error of theta.")
     if ok("C"):
-        out.append(BORROWED[ok("U"), ok("F")])
+        out.append(borrowed(r))
     out.append("Y holds: it lowers the error of the one-batch-ahead response." if ok("Y") else "Y fails: no statement on the response.")
     out.append("T holds: the same direction against the generating theta." if ok("T") else "T fails: the claim is about the projection only.")
     out.append("F holds: the gain is there at first visits." if ok("F") else "F fails: no statement that the gain exists at first visits.")
-    out.append(("P holds: clearly better than every configuration of the paper's code, best " if ok("P") else "P fails: not clearly better than the paper's code, best ") + q["P"]["best"] + "; " + named(q["P"]))
+    out.append("P " + beaten(q["P"]))
     out.append("The correction also helps the paper's code: " + ("yes, it is a module." if q["A"]["module"]["holds"] else "not shown."))
     out.append("Our advantage is more than the correction: " + ("yes" if q["A"]["more"]["holds"] else "not shown") + f" (best corrected paper arm {q['A']['more']['best']}).")
     out.append("H: SH takes SJ's place in later work; sentences on the correction then need both." if ok("H") else "H: SJ stays, the simpler rule.")
@@ -389,6 +435,17 @@ BORROWED = {
     (True, False): "C and U hold, F fails: the gain is there where no regime returns, so it may be called the shared error's; at the first visits of the main cell it is not shown.",
     (False, True): "C and F hold, U fails: the gain is there at the first visits of the main cell, but not shown where no regime returns; the shared error is named with both facts.",
     (False, False): "C holds, U and F fail: the gain may be recall of the returning regimes' own part through b^; it is not called the shared error's."}
+
+
+def borrowed(r: dict) -> str:
+    """What C's gain may be called, limited by the ratios without the running regime's own rows: U or F counts here only if the gain is there without them too, in every filter at every budget."""
+    ok, clean = lambda k: r["readings"][k]["holds"], {k: [v for v in r["without_own"] if (v["cell"], v["window"]) == w] for k, w in (("U", ("V5U", "W5")), ("F", (A.MAIN, "W3")))}
+    kept = {k: ok(k) and all(v["hi"] < 1.0 for v in clean[k]) for k in clean}
+    lost = "".join(f" {k} holds over all batches, but not without the running regime's own rows; it counts here as failed." for k in clean if ok(k) and not kept[k])
+    part = lambda k: (f"{min(v['ratio'] for v in clean[k]):.2f} to {max(v['ratio'] for v in clean[k]):.2f}, largest upper end {max(v['hi'] for v in clean[k]):.2f}, "
+                      f"{100 * (1 - min(v['kept'] for v in clean[k])):.1f} % of the batches left out at most")
+    return (BORROWED[kept["U"], kept["F"]] + lost + " A segment closed too early puts rows of the running regime itself into the archive. Without the batches after such a closing the ratios are, over filters and "
+            f"budgets, where no regime returns (W5) {part('U')}; at first visits (W3) {part('F')}.")
 
 
 def unmet(r: dict) -> str:
@@ -409,15 +466,15 @@ def named(r: dict) -> str:
 
 
 def outcome2(r: dict) -> List[str]:
-    q, five, three = r["readings"], r["met"]["5"], r["met"]["3"]
-    free = [f"{sj(f)} (d = {'5 and 3' if three[f] and q['G']['holds'] else '5 only'})" for f in FILTERS if five[f]]
-    n = ("N at d = 3, which ends nothing: " + ", ".join(f"{sj(f)} {'meets' if three[f] else 'misses'} it" for f in FILTERS) + ". With stage 1's verdicts, no harm where nothing is shared may be written for "
-         + (" and ".join(free) or "no filter") + ".")
-    out = ["G holds in the four cells at d = 3." if q["G"]["holds"] else "G fails at d = 3: see the cell; the sentences on d = 3 are dropped.", n,
-           "Family D: C " + ("holds" if q["DC"]["holds"] else "fails") + ", Y " + ("holds" if q["DY"]["holds"] else "fails") + ", P " + ("holds" if q["DP"]["holds"] else "fails") + f" (best {q['DP']['best']}; {named(q['DP'])[:-1]}).",
-           "A quarter shared: " + ("no harm." if q["S25"]["holds"] else "harm cannot be excluded.")]
+    q, five, three, cand = r["readings"], r["met"]["5"], r["met"].get("3"), r["candidate"]
+    free = [f"{sj(f)} (d = {'5 and 3' if three and three[f] else '5 only'})" for f in FILTERS if five[f]]
+    n = (("N at d = 3, which ends nothing: " + ", ".join(f"{sj(f)} " + ("meets it" if three[f] else f"misses it ({state(q['N'], f)})") for f in FILTERS) if three else "N at d = 3 is not read")
+         + ". With stage 1's verdicts, no harm where nothing is shared may be written for " + (" and ".join(free) or "no filter") + ".")
+    out = ["G holds in the four cells at d = 3." if q["G"]["holds"] else "G fails at d = 3: nothing else is read or printed of the four cells there, and no sentence is about d = 3.", n,
+           "Family D: C " + ("holds" if q["DC"]["holds"] else "fails") + ", Y " + ("holds" if q["DY"]["holds"] else "fails") + ". P " + beaten(q["DP"]),
+           f"A quarter shared, {sj(cand)}: {state(q['S25'], cand)}."]
     cells = {k[2:]: v for k, v in q.items() if k.startswith("B ")}
-    harm, kept = [n for n, v in cells.items() if not v["harmless"]["holds"]], [n for n, v in cells.items() if v["gain"]["holds"]]
-    out.append("Break cells in which harm cannot be excluded: " + (", ".join(harm) or "none") + ".")
-    out.append("Break cells in which the gain survives, C's rule: " + (", ".join(kept) or "none") + ".")
+    missed = {c: [f"{sj(f)}: {state(v['harmless'], f)}" for f in FILTERS if not v["harmless"]["met"][f]] for c, v in cells.items()}
+    out.append("Break cells that miss their no-harm limits: " + ("; ".join(f"{c} ({', '.join(v)})" for c, v in missed.items() if v) or "none") + ".")
+    out.append("Break cells in which the gain survives, C's rule: " + (", ".join(n for n, v in cells.items() if v["gain"]["holds"]) or "none") + ".")
     return [v if v is n else marked(v, r["missed"]) for v in out]

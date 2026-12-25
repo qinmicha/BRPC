@@ -14,6 +14,8 @@ import numpy as np
 from tools.recall_multi import scores as M
 from tools.recall_multi import streams as S
 
+from . import streams
+
 MEASURES = ("theta", "generating", "response")
 RESPONSE, LAST = "batches 2-10", "last five segments"
 PRIOR_MEAN, FAMILY_MEAN, CLIPPED = M.PRIOR_MEAN, M.FAMILY_MEAN, " clipped"
@@ -58,6 +60,50 @@ def compare(c: Cell, a: str, b: str, window: Optional[str] = None, seeds: Option
     """RMSE(a) / RMSE(b)."""
     seeds, window = list(seeds or c.seeds), window or window_of(measure)
     return dict(cell=c.name, a=a, b=b, window=window, measure=measure, **M.ratio(c.error(a, window, seeds, measure), c.error(b, window, seeds, measure), seeds))
+
+
+def own_rows(c: Cell, arm: str, seed: int) -> np.ndarray:
+    """[runs, batches] True where the arm's archive may hold rows of the visit that is running: a segment closed after the visit's true first batch, too early or placed too late.  The closing is
+    known by the segment's end, and it acts from the batch after that end at the earliest.  On a regime's first visit these are all the rows of its own that an archive can hold."""
+    t = np.arange(len(c.target[seed]))
+    start = t - t % int(c.info[seed]["length"])
+    ends = [np.array([q["end"] for q in h], int) for h in c.rec[seed][arm]["history"]]
+    return np.array([((e[None] > start[:, None]) & (e[None] < t[:, None])).any(1) for e in ends])
+
+
+def foreign(c: Cell, a: str, b: str, window: str, measure: str = "theta") -> dict:
+    """compare(a, b) over the runs and batches at which a's archive holds no row of the running visit, the same ones for b.  kept: their share of the window; a stream without any drops out."""
+    square = lambda arm, s: ((c.runs(arm, s) - c.target[s]) ** 2).mean(2) if measure == "theta" else np.asarray(c.rec[s][arm]["response"], float)
+    errors, kept, seeds = [], [], []
+    for s in c.seeds:
+        inside = np.broadcast_to(c.windows[s][window], (len(c.rec[s][a]["history"]), len(c.target[s])))
+        clean = inside & ~own_rows(c, a, s)
+        kept.append(clean.sum() / inside.sum())
+        if clean.any():
+            errors.append([square(arm, s)[clean].mean() for arm in (a, b)])
+            seeds.append(s)
+    if not seeds:                                         # no such batch in any stream: no ratio, and nothing can rest on it
+        return dict(cell=c.name, a=a, b=b, window=window, measure=measure, kept=0.0, n=0, **dict.fromkeys(("ratio", "lo", "hi"), math.nan))
+    x, y = np.array(errors).T
+    return dict(cell=c.name, a=a, b=b, window=window, measure=measure, kept=float(np.mean(kept)), **M.ratio(x, y, seeds))
+
+
+def drift(seed: int, segments: int, d: int = 5) -> np.ndarray:
+    """[segments, 40] the coefficients of V5T's b, made again from the seed as streams.make draws them; no record is needed."""
+    q = 5 * max(S.Design().inputs, d)
+    one, two = (np.random.default_rng([streams.TAG, d, seed, k]).standard_normal(q) * math.sqrt(streams.SHARE * streams.TOTAL / q) for k in (4, 7))
+    turn = streams.TURN * np.arange(segments)[:, None] / (segments - 1)
+    return np.cos(turn) * one + np.sin(turn) * two
+
+
+def turned(seed: int, segments: int) -> dict:
+    """How far b really turns and how its size changes: angle between the first and the last segment's curve; size (root mean square over the inputs) of the last over the first, and the smallest and
+    the largest on the way over the first."""
+    u = drift(seed, segments).reshape(segments, -1, 5)
+    F = streams.smooth((np.arange(2000)[:, None] + 0.5) / 2000)                    # one input; every feature has mean 0, so different inputs are orthogonal
+    inner = np.einsum("sjk,kl,tjl->st", u, F.T @ F / len(F), u)
+    size = np.sqrt(np.diag(inner) / inner[0, 0])
+    return dict(angle=math.degrees(math.acos(inner[0, -1] / (inner[0, 0] * size[-1]))), last=float(size[-1]), least=float(size.min()), most=float(size.max()))
 
 
 def logs(c: Cell, chain: Sequence[str], seeds: Sequence[int], measure: str) -> List[dict]:

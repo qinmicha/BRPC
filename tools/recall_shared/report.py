@@ -10,7 +10,7 @@ from tools.recall_multi.model import Likelihood
 from tools.recall_multi.report import conditions, table
 from tools.recall_multi.scores import rmse
 
-from .readings import marked, sj
+from .readings import marked, sj, state
 from .scores import CLIPPED, RESPONSE, Cell
 
 TITLES = {
@@ -34,11 +34,29 @@ def ratios(items: List[dict]) -> List[str]:
 
 
 def one(title: str, r: dict) -> List[str]:
-    verdict = lambda v: "holds" if v else "FAILS"
-    head = [f"## {title}: " + (", ".join(f"{sj(f)} {verdict(v)}" for f, v in r["met"].items()) if "met" in r else verdict(r["holds"])), ""]
+    head = [f"## {title}: " + (", ".join(f"{sj(f)} holds" if v else f"{sj(f)} FAILS ({state(r, f)})" for f, v in r["met"].items()) if "met" in r else "holds" if r["holds"] else "FAILS"), ""]
+    above = [v for f in r.get("harm", {}).values() for v in f]
     order = [f"{v['arm']} {v['rmse']:.4f}" for v in r.get("ranking", [])]
     sized = [f"Size, by the intervals at both budgets: {'; '.join(f'{sj(f)} {v}' for f, v in r['size'].items())}.", ""] if r.get("size") else []
-    return head + ([f"W5 RMSE of every configuration and reading: {'; '.join(order)}.", ""] if order else []) + sized + conditions(r) + ratios(r["beside"])
+    harmed = [f"Harm, a missed limit with the whole interval above 1: {'; '.join(above)}.", ""] if above else []
+    return head + ([f"W5 RMSE of every configuration and reading: {'; '.join(order)}.", ""] if order else []) + sized + harmed + conditions(r) + ratios(r["beside"])
+
+
+def without_own(items: List[dict]) -> List[str]:
+    """U and F without the running regime's own rows."""
+    rows = [[r["cell"], r["points"], r["measure"], r["window"], f"{r['a']} / {r['b']}", interval(r["all"]), f"{100 * r['kept']:.1f} %", interval(r), r["n"]] for r in items]
+    return ["## U and F without the running regime's own rows (a sensitivity, no limit)", "", "A segment that is closed too early, or whose end is placed too late, puts rows of the running regime itself into the "
+            "archive, and b^ then holds some of its own part. The records have the end of every archived segment; the true borders, used here for scoring only, tell which batches such an archive served. "
+            "The ratios once more over the other batches, the same runs and batches for both arms. The corrected arm's own closings choose the batches, so this is no better reading of U or F.", ""] + table(
+        ["cell", "stay / jump points", "measure", "window", "ratio", "all batches", "kept", "without own rows", "streams"], rows)
+
+
+def turns(items: List[dict]) -> List[str]:
+    """V5T's shared curve as it was drawn."""
+    f = lambda k, form: "{0} [{1}, {2}]".format(*(form.format(v) for v in (np.median([r[k] for r in items]), min(r[k] for r in items), max(r[k] for r in items))))
+    return ["## V5T: how far b really turns", "", "Made again from the seeds, no score is used. b goes from one random curve to an independent one: a turn by 90 degrees and a constant size are right in the mean over "
+            f"streams, not in each. Over {len(items)} streams, median [smallest, largest]: angle between the first and the last segment's b {f('angle', '{:.0f}')} degrees; its size at the last segment over that at "
+            f"the first {f('last', '{:.2f}')}; the smallest size on the way over the first {f('least', '{:.2f}')}, the largest {f('most', '{:.2f}')}.", ""]
 
 
 def splits(items: List[dict]) -> List[str]:
@@ -110,8 +128,12 @@ def costs(cells: Dict[str, Cell]) -> List[str]:
 
 ABOUT = (
     "W5 counts two things that the correction lowers: the error shared by all regimes and, when a regime returns, the 1/G of its own part that b^ holds. Only V5U (no regime returns) and the first "
-    "visits (F) tell the first from the second.",
-    "The best paper configuration of a cell is chosen after the run, over seven configurations and both readings, in the paper's favour; therefore the interval has to lie below 1 against every one.",
+    "visits (F) tell the first from the second, and they too only as far as no segment was closed too early: such a closing archives rows of the running regime.",
+    "The best paper configuration of a cell is chosen after the run, over seven configurations and both readings, in the paper's favour; therefore the interval has to lie below 1 against every one. The full "
+    "rule (ratio, interval, three quarters of the streams) is asked against the best one only.",
+    "A missed no-harm limit means that no harm is not shown. Harm is said only where the whole interval of a missed ratio lies above 1.",
+    "On the factory's rows the correction is NEGATIVE (pilot, 12 development streams of v5.25, true boundaries, the best case for sharing): nothing is common to the levels, and at levels not seen before the "
+    "response error with the other levels' rows is 1.01 (R20) and 1.00 (R4) of that from own rows only. A constant offset is there nearly a shift of theta (squared cosine 0.84 to 0.99 at 15 to 30 min).",
     "The paper's code has no setting that carries a discrepancy over a restart of theta: a restart opens an expert with an empty one. BRPC-F, which has no detector, never drops it: P-BRPC-F-16384 is named beside the best one. The correction "
     "given to B-BRPC-F is therefore the only arm in which the paper's method borrows an error from earlier regimes.",
     "The three configurations with the published 1,024 particles are not to be quoted without the ratio against the best one.",
@@ -131,12 +153,30 @@ CHANGED = (
     f"against {WORSE['without'][0]:.3f} and {WORSE['without'][1]:.3f}, ratio {WORSE['ratio']:.2f}); over the other streams GM+SJ / GM is {WORSE['rest'][0]:.2f} [{WORSE['rest'][1]:.2f}, {WORSE['rest'][2]:.2f}].")
 
 
+# After the start of stage 1 and before any of its results was read, a second review of the code; the specification has the same list
+CORRECTED = (
+    "If G fails, nothing else is computed or printed, at d = 3 of stage 2 too; before, the report printed every other reading below the outcome.",
+    "A: PB is the B-BRPC-F size with the lower raw W5 error, the reading that the split uses; before, the better of the raw and the clipped reading chose it.",
+    "P: the sentence claims the full rule against the best configuration and reading only, and of the others that the interval lies below 1; before, it said clearly better than every one.",
+    "U and F stand once more without the batches at which the archive held rows of the running regime itself; these ratios have no limit and can only take the name of a shared error away.",
+    "A missed no-harm limit is called no harm not shown, and harm only where the whole interval of a missed ratio lies above 1; before, every miss was called harm.",
+    "V5T: b turns by 90 degrees at constant size in the mean over streams only; the realised angle and sizes are printed.",
+    "V5_25: the candidate's ratio alone has the limits, as the specification said; before, the code asked them of both filters.",
+    "The negative result on the factory's rows stands in the report.")
+
+
 def write(r: dict, cells: Dict[str, Cell], said: List[str], notes: List[str], stage: int) -> str:
     """The outcome comes with its marks (readings.outcome1, outcome2); everything below it gets them here."""
     head = [f"# v5.27, stage {stage}: the simulator's shared error, learned over regimes", ""] + notes + ["", "## Outcome", ""] + [f"- {s}" for s in said] + [""]
+    gate = one(TITLES["G"], r["readings"]["G"])
+    if not r["shown"]:                                    # behind a failed gate of stage 1 nothing else is printed
+        return "\n".join(head + gate)
     head += ["## Changed after the development results were known and before any run of the study", ""] + [f"- {s}" for s in CHANGED] + [""]
-    out, split = [], []
+    head += ["## Corrected after the start of stage 1 and before any result was read", ""] + [f"- {s}" for s in CORRECTED] + [""]
+    out, split, cells = list(gate), [], {c: v for c, v in cells.items() if c in r["shown"]}
     for k, q in r["readings"].items():
+        if k == "G":
+            continue
         if "module" in q:
             out += one(TITLES[f"{k} module"], q["module"]) + one(TITLES[f"{k} more"], q["more"])
             split += q["splits"]
@@ -144,6 +184,8 @@ def write(r: dict, cells: Dict[str, Cell], said: List[str], notes: List[str], st
             out += one(f"{k}. No harm", q["harmless"]) + one(f"{k}. The gain survives", q["gain"])
         else:
             out += one(TITLES[k] + f", d = {5 if stage == 1 else 3}" * (k == "N"), q)
+    out += without_own(r["without_own"]) if "without_own" in r else []
+    out += turns(r["turned"]) if "turned" in r else []
     out += splits(split) if split else []
     out += shares(r["shares"]) if "shares" in r else []
     b = r["beside"]

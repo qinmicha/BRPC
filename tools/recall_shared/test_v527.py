@@ -46,7 +46,7 @@ from . import shared as H
 from . import streams as Z
 from . import summary as U
 
-SEED = 9730
+SEED, OWN_SEED = 9730, 9705
 SMALL = S.Design(visits=2, length=5, unseen=4)
 OPEN = dict(D.DEVELOPMENT, EXTRA_PAPER=(("B-BRPC-F", 16384, 0.02),))      # as decided from v5.24: G0 is the candidate
 EXTRA = "P-B-BRPC-F-16384-h0.02"
@@ -451,7 +451,8 @@ def t_streams():
         th = H.Search(fam).globally(Xr, z, v.info["generating"][t])[0]
         ok(f"regime {r}: target against the projection on 20,000 other rows ({np.abs(th - v.theta[t]).max():.3f})", np.abs(th - v.theta[t]).max() < 0.06)
     w = free("V5T")
-    ok("V5T: b turns by 90 degrees, its size stays, every visit has a target of its own", turned(w))
+    ok("V5T: b goes from one curve to an independent one in equal steps, every visit has a target of its own", turned(w))
+    ok("and its coefficients, made again from the seed alone, are the stream's", redrawn(w))
     m = free("V5M")
     b = {r: np.linalg.lstsq(Z.smooth(m.X[m_of(m, r)].reshape(-1, 8)), m.info["b"][m_of(m, r)].reshape(-1), rcond=None)[0] for r in range(5)}
     ok("V5M: regimes 1-3 have one b, 4-5 another", np.allclose(b[0], b[2]) and np.allclose(b[3], b[4]) and abs(np.corrcoef(b[0], b[3])[0, 1]) < 0.5)
@@ -476,14 +477,18 @@ def m_of(st, r: int) -> np.ndarray:
     return np.flatnonzero(np.repeat(st.order, st.length) == r)
 
 
+def redrawn(st) -> bool:
+    return np.array_equal(st.info["b"], np.array([Z.smooth(x) @ X.drift(st.seed, len(st.order))[t // st.length] for t, x in enumerate(st.X)]))
+
+
 def turned(st) -> bool:
     u = [np.linalg.lstsq(Z.smooth(st.X[a:a + st.length].reshape(-1, 8)), st.info["b"][a:a + st.length].reshape(-1), rcond=None)[0] for a in range(0, len(st.X), st.length)]
-    lengths, level = [np.linalg.norm(v) for v in u], st.theta[::st.length]
+    level = st.theta[::st.length]
     n = len(u) - 1
     turn = [u[k] @ u[0] for k in range(n + 1)]
     want = [math.cos(k * math.pi / 2 / n) * u[0] @ u[0] + math.sin(k * math.pi / 2 / n) * u[n] @ u[0] for k in range(n + 1)]
     back = [(a, b) for a in range(n + 1) for b in range(a) if st.order[a] == st.order[b]]
-    return np.allclose(turn, want) and max(lengths) / min(lengths) < 1.8 and all(0 < np.abs(level[a] - level[b]).max() for a, b in back)
+    return np.allclose(turn, want) and all(0 < np.abs(level[a] - level[b]).max() for a, b in back)
 
 
 # ------------------------------------------------------------------------------------------------------------ the paper's code
@@ -583,9 +588,10 @@ ORDER = np.array([0, 1, 2, 0, 1, 2, 3, 4, 3, 4])
 
 def hand(name: str, values: dict, n: int = 8, paper: int = 4, shift: float = 0.0, response: Optional[dict] = None, shares=(0.1, 0.1)) -> X.Cell:
     """A cell whose arms have exactly these errors: values[arm] = a number, a list (one per stream) or {window: number, "": the rest}.  Every coordinate is off by the error, with a sign that
-    changes from batch to batch, times 1, 2, 3 .. in the streams (it cancels in paired ratios).  values["shown"]: how far G0+SJ's first run is from E+SJ.  The generating theta is the target + shift.  Arms of the paper: the first `paper` streams."""
+    changes from batch to batch, times 1, 2, 3 .. in the streams (it cancels in paired ratios).  values["shown"]: how far G0+SJ's first run is from E+SJ.  values["closed"]: {arm: the ends of its archived segments, a list per
+    run}, else the true borders.  The generating theta is the target + shift.  Arms of the paper: the first `paper` streams."""
     values = dict(values)
-    d, order, shown = int(name[1]), np.arange(10) if name == "V5U" else ORDER, values.pop("shown", 0.05)
+    d, order, shown, closed = int(name[1]), np.arange(10) if name == "V5U" else ORDER, values.pop("shown", 0.05), values.pop("closed", {})
     T, rng, streams, rec = 5 * len(order), np.random.default_rng(1), {}, {}
     win = {**S.windows(order, 5), X.LAST: np.arange(T) >= T - 25}
     signs = np.where(np.arange(T) % 2, 1.0, -1.0)[:, None] * np.ones(d)
@@ -610,13 +616,13 @@ def hand(name: str, values: dict, n: int = 8, paper: int = 4, shift: float = 0.0
             if arm.startswith("P-") and i >= paper:
                 continue
             e = scale * error(v)[:, None] * signs
-            r = dict(mean=np.array([theta + e] * (1 if arm.startswith(("P-", "E")) else 2)), response=np.array([(scale * error((response or {}).get(arm, v))) ** 2]), seconds=[1.0])
+            r = dict(mean=np.array([theta + e] * (1 if arm.startswith(("P-", "E")) else 2)), response=np.array([(scale * error((response or {}).get(arm, v))) ** 2] * (1 if arm.startswith("P-") else 2)), seconds=[1.0])
             if arm.startswith("P-"):
                 r["clipped"] = theta[None] + 0.95 * e
             if arm == "E+SJ":
                 r["shown_to"] = r["mean"][0] + shown * scale * signs
             if "+S" in arm or "+own" in arm or "+AVG" in arm:
-                r.update(grouping=[dict(groups=6, regimes=5, split=1, merged=0, archived=9, mixed=0)], history=[[dict(rho=0.5, size=5)]])
+                r.update(grouping=[dict(groups=6, regimes=5, split=1, merged=0, archived=9, mixed=0)], history=[[dict(rho=0.5, size=5, end=x) for x in ends] for ends in closed.get(arm, [range(5, T, 5)] * len(r["mean"]))])
             if "+S" in arm and not arm.startswith(("P-", "E")):
                 r["extra"] = [dict(points=10.0, general=1000.0, searches=9)]
             rec[seed][arm] = r
@@ -682,7 +688,7 @@ ALL, NOT_GM = {"GM": True, "G0": True}, {"GM": False, "G0": True}         # N's 
 ONE, BOTH = {"G0+SJ", "G0+SJx4"}, {"G0+SJ", "G0+SJx4", "GM+SJ", "GM+SJx4"}
 COUNT1 = {"G": (3, {"G0+SJ"}), "N": (64, BOTH), "C": (8, BOTH), "Y": (6, ONE), "T": (4, BOTH), "F": (16, BOTH), "H": (5, {"G0+SH", "G0+SHx4"}), "P": (10, ONE), "A module": (6, set()), "A more": (6, ONE),
           "U": (8, BOTH), "UY": (6, ONE), "UF": (16, BOTH), "W": (8, BOTH), "WY": (6, ONE), "WT": (4, BOTH)}
-COUNT2 = {"G": (12, {"G0+SJ"}), "N": (32, {"G0+SJ", "GM+SJ"}), "DC": (8, BOTH), "DY": (6, ONE), "DP": (12, ONE), "DA module": (6, set()), "DA more": (6, ONE), "S25": (24, BOTH),
+COUNT2 = {"G": (12, {"G0+SJ"}), "N": (32, {"G0+SJ", "GM+SJ"}), "DC": (8, BOTH), "DY": (6, ONE), "DP": (12, ONE), "DA module": (6, set()), "DA more": (6, ONE), "S25": (12, ONE),
           **{f"B {c} {p}": (n, a) for c, m in (("V5R", 8), ("V5I", 8), ("V5T", 16), ("V5M", 16), ("V5Q", 8)) for p, n, a in (("harmless", m, BOTH), ("gain", 4, ONE))}}
 FEW_BETTER, WILD = [1.001] * 3 + [0.4] * 5, [0.3] * 7 + [1.3]      # better in five of eight streams, the interval below 1; better in seven, the interval over 1
 
@@ -737,10 +743,10 @@ def t_readings1():
         ("both miss it", dict(S5={"G0+SJ": 1.03, "GM+SJ": 1.03}), {"N", "H"}, True),
         ("SH's harm is no fault of SJ", dict(S5={"G0+SH": 1.06}), {"H"}, False),
         # G, both sides
-        ("G0 too far from the exact filter", dict(V3_55={"G0": 1.26, "G0+SJ": 0.86}), {"G", "H"}, True),
-        ("G0+SJ too far from the exact filter", dict(V3_55={"shown": 0.2}), {"G", "H"}, True),
-        ("the correction's ratio is larger than the exact one", dict(V3_55={"G0": 0.95, "G0+SJ": 0.75}), {"G", "H"}, True),
-        ("the correction's ratio is smaller than the exact one", dict(V3_55={"G0+SJ": 0.66}), {"G", "H"}, True),
+        ("G0 too far from the exact filter", dict(V3_55={"G0": 1.26, "G0+SJ": 0.86}), {"G"}, True),
+        ("G0+SJ too far from the exact filter", dict(V3_55={"shown": 0.2}), {"G"}, True),
+        ("the correction's ratio is larger than the exact one", dict(V3_55={"G0": 0.95, "G0+SJ": 0.75}), {"G"}, True),
+        ("the correction's ratio is smaller than the exact one", dict(V3_55={"G0+SJ": 0.66}), {"G"}, True),
         # H
         ("SH better by more than five per cent", dict(V5_55={"G0+SH": 0.64, "G0+SHx4": 0.64}), set(), False),
         ("SH better at one budget", dict(V5_55={"G0+SHx4": 0.4}), {"H"}, False),
@@ -765,6 +771,8 @@ def t_readings1():
     for what, change, want, ends in cases:
         r = R.stage1(cells1(**change), OPEN)
         ok(f"{what}: {sorted(failing(r))}, {'ends' if r['stop']['ends'] else 'goes on'}", failing(r) == want and r["stop"]["ends"] == ends)
+        if "G" in want:
+            continue
         n = r["readings"]["N"]
         own = {f: [q["holds"] for q in n["conditions"] if re.search(rf": {f}\+SJ(x4)? / ", q["what"])] for f in R.FILTERS}
         if n["met"] != {f: all(v) for f, v in own.items()} or [len(v) for v in own.values()] != [32, 32] or ("N" in want) != bool(r["missed"]):
@@ -785,9 +793,9 @@ def t_words():
     for change, words in (({}, "C, U and F hold"), (no_f, "C and U hold, F fails"), (no_u, "C and F hold, U fails"), ({**no_u, **no_f}, "C holds, U and F fail: the gain may be recall")):
         r = R.stage1(cells1(**change), OPEN)
         said = R.outcome1(r)
-        ok(f"{words} ..", sum(x.startswith(words) for x in said) == 1 and sum(x in R.BORROWED.values() for x in said) == 1)
+        ok(f"{words} ..", sum(x.startswith(words) for x in said) == 1 and sum(x.startswith(tuple(R.BORROWED.values())) for x in said) == 1)
     said = R.outcome1(R.stage1(cells1(V5_55={"GM+SJ": FEW_BETTER}), OPEN))
-    ok("C fails: neither a size nor a name for the gain", any(x.startswith("C fails") for x in said) and not any(x in R.BORROWED.values() for x in said))
+    ok("C fails: neither a size nor a name for the gain", any(x.startswith("C fails") for x in said) and not any(x.startswith(tuple(R.BORROWED.values())) for x in said))
     tail, own = ". No statement that the correction lowers the error of theta.", lambda x4, x: f"The candidate's own numbers: G0+SJx4 / G0x4 {x4} streams; G0+SJ / G0 {x} streams"
     eight, big, small = "0.700 [0.700, 0.700], better in 8 of 8", "16,384/2,048", "4,096/512"
     few = R.pair(cells1(V5_55={"G0+SJ": FEW_BETTER})["V5_55"], "G0+SJ", "G0")
@@ -803,21 +811,21 @@ def t_words():
     bad = {f: dict(V5_00={f"{f}+SJ": 1.3}) for f in R.FILTERS}
     n = lambda change, d=OPEN: R.outcome1(R.stage1(cells1(**change), d))
     said = n(bad["GM"])
-    ok("GM misses N: stage 2 follows, no harm is said of G0+SJ only", said[0] == "The study goes on to stage 2." and said[1].startswith("N holds for G0+SJ, the candidate: no harm ") and "GM+SJ did not meet N" in said[1]
+    ok("GM misses N: stage 2 follows, no harm is said of G0+SJ only", said[0] == "The study goes on to stage 2." and said[1].startswith("N holds for G0+SJ, the candidate: no harm ") and "GM+SJ did not meet N (harm in 4 ratios, the whole interval above 1)" in said[1]
        and "that sentence may be written for G0+SJ only" in said[1])
     ok("and GM+SJ's size stands beside it, marked, also where both sizes agree", any("GM+SJ (missed N at d = 5): by at least 15 %; G0+SJ: by at least 15 %" in x for x in said[2:]) and not re.search(r"GM\+SJ(?! \(missed)", " ".join(said[2:])))
     said = n(bad["G0"])
-    ok("the candidate misses N: the end, no sentence says no harm", said[0].startswith("The study ENDS after stage 1: the candidate G0+SJ fails N") and said[1].startswith("N fails for G0+SJ, the candidate") and "GM+SJ meets N, which decides nothing" in said[1]
-       and "no harm" not in " ".join(said))
+    ok("the candidate misses N: the end, no sentence says no harm", said[0].startswith("The study ENDS after stage 1: the candidate G0+SJ misses N where nothing is shared: harm in 4 ratios") and said[1].startswith("N is missed by G0+SJ, the candidate")
+       and "GM+SJ meets N, which decides nothing" in said[1] and "no harm" not in " ".join(said))
     said = n(dict(V5_00={"GM+SJ": 1.3, "G0+SJ": 1.3}))
-    ok("both miss N", "ENDS" in said[0] and "GM+SJ did not meet N either" in said[1] and "no harm" not in " ".join(said))
+    ok("both miss N", "ENDS" in said[0] and "GM+SJ did not meet N either: harm in 4 ratios" in said[1] and "no harm" not in " ".join(said))
     ok("both meet N: said of both, no mark", "N holds for both filters: no harm" in n({})[1] and "missed" not in " ".join(n({})))
     m = R.missing({"5": {"GM": False, "G0": True}, "3": {"GM": False, "G0": False}})
     text = "GM+SJx4 / GMx4, GM+SJ; GM+SJ's, GM+SH, E+SJ, G0+SJ / G0, P-B-BRPC-F-8192+own"
     ok("the mark: at either budget, only the filter's own correction, once", m == {"GM": "missed N at d = 5 and 3", "G0": "missed N at d = 3"} and R.marked(R.marked(text, m), m) == text.replace("GM+SJx4", "GM+SJx4 (missed N at d = 5 and 3)").replace(
         "GM+SJ;", "GM+SJ (missed N at d = 5 and 3);").replace("GM+SJ's", "GM+SJ (missed N at d = 5 and 3)'s").replace("G0+SJ", "G0+SJ (missed N at d = 3)"))
     said = R.outcome1(R.stage1(cells1(V3_55={"G0": 1.5}), OPEN))
-    ok("behind a failed gate nothing else is said", len(said) == 1 and said[0].startswith("G fails"))
+    ok("behind a failed gate nothing else is said", said == ["The study ENDS after stage 1. G fails: nothing else is read or printed, the filter is repaired first."])
     p = good["readings"]["P"]["beside"]
     ok("beside P*: GM+SJ, and BRPC-F without a detector on W5, W1 and W2", {("GM+SJx4", "P-B-BRPC-F-16384 clipped", "W5"), *(("G0+SJx4", "P-BRPC-F-16384 clipped", w) for w in ("W5", "W1", "W2"))} <= {(q["a"], q["b"], q["window"]) for q in p})
     ln = lambda *v: [math.log(x) for x in v]
@@ -841,7 +849,7 @@ def t_words():
         for x in c.values():
             x.rec = {s: {swap.get(k, k): q for k, q in arms.items()} for s, arms in x.rec.items()}
         r = R.stage1(c, g)
-        ok(f"with GM as candidate a miss of {f}'s {'ends the study' if ends else 'does not end it'}", r["stop"]["ends"] == ends and [v for v in r["stop"]["why"]] == ["the candidate GM+SJ fails N, it does harm where nothing is shared"] * ends)
+        ok(f"with GM as candidate a miss of {f}'s {'ends the study' if ends else 'does not end it'}", r["stop"]["ends"] == ends and [v for v in r["stop"]["why"]] == ["the candidate GM+SJ misses N where nothing is shared: harm in 4 ratios, the whole interval above 1"] * ends)
 
 
 def same_parts(a: dict, b: dict) -> bool:
@@ -861,7 +869,9 @@ def t_readings2():
             ("rough: no gain, no harm", dict(V5R={"G0+SJ": 1.0}), {"B V5R gain"}),
             ("rough: GM's gain is not asked", dict(V5R=both({"GM+SJ": 0.95})), set()),
             ("noise unknown: harm by the upper end", dict(V5Q={"GM+SJ": [0.6] * 7 + [1.3]}), {"B V5Q harmless"}),
-            ("a quarter shared: W3", dict(V5_25={"GM+SJ": {"": 0.8, "W3": 1.05}}), {"S25"}),
+            ("a quarter shared: W3", dict(V5_25={"G0+SJ": {"": 0.8, "W3": 1.15}}), {"S25"}),
+            ("a quarter shared: the larger budget", dict(V5_25={"G0+SJx4": 1.06}), {"S25"}),
+            ("a quarter shared: GM's harm is no veto", dict(V5_25=both({"GM+SJ": 1.5})), set()),
             ("a quarter shared: W1, the upper end", dict(V5_25={"G0+SJ": at("W1", [0.7] * 7 + [1.5], 0.7)}), {"S25"}),
             ("family D: worse than the prior mean on W2", dict(D5={"G0+SJ": {"": 0.7, "W2": 31.0}}), {"DC", "DY", "DP", "DA more"}),
             ("family D: BRPC-F without a detector is nearly as good", dict(D5={R.UNDETECTED: 0.8}), {"DP"}),
@@ -874,15 +884,15 @@ def t_readings2():
     ok("the paper's code beside the other cells", {x["cell"] for x in b["described"]} == {"V5_25", "V5_90", *R.BREAK, "V5U", "V5W"} and all(x["n"] == 4 for x in b["described"]))
     ok("groups against regimes for our arm and the paper's", {g["arm"] for g in b["groups"]} == {"G0+SJ", "G0+SJx4", A.PB + "+own"} and b["groups"][0]["split"] == 1.0)
     said = R.outcome2(r)
-    ok("the outcome names the cells and BRPC-F without a detector", "in which harm cannot be excluded: none" in " ".join(said) and "without a detector P-BRPC-F-16384 clipped" in said[2] and "V5T" in R.outcome2(go(V5T={"GM+SJ": 1.2}))[4])
+    ok("the outcome names the cells and BRPC-F without a detector", "that miss their no-harm limits: none" in " ".join(said) and "without a detector P-BRPC-F-16384 clipped" in said[2] and R.outcome2(go(V5T={"GM+SJ": 1.2}))[4] == "Break cells that miss their no-harm limits: V5T (GM+SJ: harm in 2 ratios, the whole interval above 1).")
     for met, change, words, missed in (
             (ALL, {}, "GM+SJ meets it, G0+SJ meets it. With stage 1's verdicts, no harm where nothing is shared may be written for GM+SJ (d = 5 and 3) and G0+SJ (d = 5 and 3).", {}),
             (NOT_GM, {}, "GM+SJ meets it, G0+SJ meets it. With stage 1's verdicts, no harm where nothing is shared may be written for G0+SJ (d = 5 and 3).", {"GM": "missed N at d = 5"}),
-            (NOT_GM, dict(V3_00={"GM+SJ": 1.3}), "GM+SJ misses it, G0+SJ meets it. With stage 1's verdicts, no harm where nothing is shared may be written for G0+SJ (d = 5 and 3).", {"GM": "missed N at d = 5 and 3"}),
-            (ALL, dict(V3_00={"G0+SJ": 1.2}), "GM+SJ meets it, G0+SJ misses it. With stage 1's verdicts, no harm where nothing is shared may be written for GM+SJ (d = 5 and 3) and G0+SJ (d = 5 only).", {"G0": "missed N at d = 3"}),
-            (NOT_GM, dict(D3={"G0": 1.3, "G0+SJ": 0.9}), "GM+SJ meets it, G0+SJ meets it. With stage 1's verdicts, no harm where nothing is shared may be written for G0+SJ (d = 5 only).", {"GM": "missed N at d = 5"})):
+            (NOT_GM, dict(V3_00={"GM+SJ": 1.3}), "GM+SJ misses it (harm in 4 ratios, the whole interval above 1), G0+SJ meets it. With stage 1's verdicts, no harm where nothing is shared may be written for G0+SJ (d = 5 and 3).", {"GM": "missed N at d = 5 and 3"}),
+            (ALL, dict(V3_00={"G0+SJ": 1.2}), "GM+SJ meets it, G0+SJ misses it (harm in 2 ratios, the whole interval above 1). With stage 1's verdicts, no harm where nothing is shared may be written for GM+SJ (d = 5 and 3) and G0+SJ (d = 5 only).", {"G0": "missed N at d = 3"}),
+            (NOT_GM, dict(D3={"G0": 1.3, "G0+SJ": 0.9}), ". With stage 1's verdicts, no harm where nothing is shared may be written for G0+SJ (d = 5 only).", {"GM": "missed N at d = 5"})):
         x = go(met, **change)
-        ok(f"N at d = 3 beside stage 1's: {words[:32]} {missed}", R.outcome2(x)[1] == "N at d = 3, which ends nothing: " + words and x["missed"] == missed and "stop" not in x)
+        ok(f"N at d = 3 beside stage 1's: {words[:32]} {missed}", R.outcome2(x)[1] == ("N at d = 3, which ends nothing: " if words[0] == "G" else "N at d = 3 is not read") + words and x["missed"] == missed and "stop" not in x)
 
 
 def t_report():
@@ -892,7 +902,7 @@ def t_report():
                 for v in arms.values():
                     v.setdefault("calls", 7.0)
         text = T.write(r, cells, said(r), ["note"], stage)
-        want = ["## Outcome", "holds |", "## Raw errors", "### ", "Whose advantage", "The archive against the regimes", "own shares"] + (["H. SH instead of SJ?: FAILS"] if stage == 1 else ["B V5T. No harm: holds", "Gain against the shared part"])
+        want = ["## Outcome", "holds |", "## Raw errors", "### ", "Whose advantage", "The archive against the regimes", "own shares"] + (["H. SH instead of SJ?: FAILS", "## U and F without the running regime's own rows"] if stage == 1 else ["B V5T. No harm: GM+SJ holds, G0+SJ holds", "S. A quarter shared: no harm: G0+SJ holds", "## V5T: how far b really turns", "Over 8 streams", "Gain against the shared part"])
         ok(f"stage {stage}: report with every part ({len(text.splitlines())} lines)", all(w in text for w in want))
         count = sum(len(q["conditions"]) for v in r["readings"].values() for q in ([v] if "conditions" in v else [v[k] for k in ("module", "more", "harmless", "gain") if k in v]))
         ok(f"stage {stage}: every one of the {count} conditions has its line", sum(l.rstrip().endswith(("| yes |", "| NO |")) for l in text.splitlines()) == count)
@@ -901,6 +911,8 @@ def t_report():
         ok(f"stage {stage}: both changes of the rules stand there with their numbers", "## Changed after the development results were known and before any run of the study" in text and all(
             w in text for w in ("- C, and with it", "a ratio <= 0.85", "in 0.65, the new one in 0.83", "- STOP: until then", "resampled from 16 development streams of V5_00, G0 met N in 0.98, GM in 0.46 and both in 0.45",
                       "worse in both (W5 0.227 and 0.224 against 0.116 and 0.187, ratio 1.45); over the other streams GM+SJ / GM is 1.01 [0.98, 1.04].")))
+        ok(f"stage {stage}: the corrections after the start and the factory's finding stand there", "## Corrected after the start of stage 1 and before any result was read" in text and all(f"- {s}" in text.splitlines() for s in T.CORRECTED) and len(T.CORRECTED) == 8
+           and "On the factory's rows the correction is NEGATIVE (pilot, 12 development streams of v5.25" in text and "1.01 (R20) and 1.00 (R4) of that from own rows only" in text)
         ok(f"stage {stage}: both met N, nothing is marked", "missed N" not in text and f"No harm where nothing is shared, d = {5 if stage == 1 else 3}: GM+SJ holds, G0+SJ holds" in text)
         bad = cells1(V5_00={"GM+SJ": 1.3}) if stage == 1 else cells
         for c in bad.values():
@@ -914,6 +926,151 @@ def t_report():
         ok(f"stage {stage}: GM missed N, and all {len(named)} lines with a GM+SJ say so {bare[:1]}", len(named) > 60 and not bare and not any("G0+SJ (missed" in l for l in lines))
         ab = [l for l in lines if l.startswith("|") and "| GM+SJ" in l and any(f"| {k} |" in l for k in ("filter", "memory", "correction"))]
         ok(f"stage {stage}: among them the split through GM+SJ, filter, memory and correction", len(ab) == 12)
+
+
+def dressed(cells: dict) -> dict:
+    for c in cells.values():
+        for arms in c.rec.values():
+            for v in arms.values():
+                v.setdefault("calls", 7.0)
+    return cells
+
+
+def t_corrected():
+    """The corrections made after the start of stage 1, one by one."""
+    main, zero = cells1()["V5_55"], cells1()["V5_00"]
+    two = lambda met=ALL, **k: R.stage2(cells2(**k), main, zero, OPEN, met)
+    # 1. a failed gate at d = 3
+    full = two()
+    for cell in ("S3", "V3_00", "V3_90", "D3"):
+        change = {cell: {"G0": 1.5}, **({} if cell == "S3" else {"S3": {"GM+SJ": 1.4}})}
+        r = two(**change)
+        said, text = R.outcome2(r), T.write(r, dressed(cells2(**change)), R.outcome2(r), ["note"], 2)
+        a, b = text.index("## G. Gate"), text.index("## D. Family D: C's rule")
+        rest = text[:a] + text[b:]
+        ok(f"G fails in {cell}: of d = 3 nothing but G is read or printed, d = 5 stays", failing(r) == {"G"} and "N" not in r["readings"] and r["missed"] == {} and set(r["met"]) == {"5"} and said[0].startswith("G fails at d = 3: nothing else")
+           and said[1].startswith("N at d = 3 is not read. ") and "d = 5 and 3" not in " ".join(said) and said[2:] == R.outcome2(full)[2:] and not re.search(r"\b(S3|V3_\d+|D3)\b", rest) and "## N." not in text and "### V5T, 8 streams" in text)
+    text = T.write(full, dressed(cells2()), R.outcome2(full), ["note"], 2)
+    ok("G holds: the cells of d = 3 are there", all(f"### {c}, 8 streams" in text for c in ("S3", "V3_00", "V3_90", "D3")) and "## N." in text)
+    # 2. PB by the raw reading
+    c = cells1(V5_55={"P-B-BRPC-F-8192": 1.8})
+    for arms in c["V5_55"].rec.values():
+        if "P-B-BRPC-F-16384" in arms:
+            v, th = arms["P-B-BRPC-F-16384"], c["V5_55"].target[next(s for s, a in c["V5_55"].rec.items() if a is arms)]
+            v["clipped"] = th + 0.8 * (v["mean"] - th)
+    r = R.stage1(c, OPEN)
+    ok("the split starts from the size with the lower raw error, P* may be the other's clipped reading", r["readings"]["P"]["best"] == "P-B-BRPC-F-16384 clipped" and {q["start"] for q in r["readings"]["A"]["splits"]} == {"P-B-BRPC-F-8192"}
+       and all(p[1]["b"] == "P-B-BRPC-F-8192+own" for q in r["readings"]["A"]["splits"] for k, p in q["parts"].items() if k == "correction") and r["readings"]["A"]["splits"][0]["parts"]["filter"][0]["a"] == "P-B-BRPC-F-8192")
+    # 3. P's sentence
+    c = hand("V5_55", {**both(OURS), **PAPER, **{A.label(m, 1024): 3.0 for m in A.METHODS}, "P-C-BRPC-F-8192": [0.69] * 6 + [6.0] * 10}, n=16, paper=16)
+    q = R.against_paper({"V5_55": c}, "V5_55", OPEN, [(R.PRIOR_MEAN, "W5")])
+    r = R.pair(c, "G0+SJ", "P-C-BRPC-F-8192", seeds=c.seeds)
+    n = 2 * len(A.contest(OPEN))
+    ok(f"P holds although another configuration wins in {r['worse']} of 16 streams, and its sentence claims no more than was asked", q["holds"] and r["worse"] == 6 and r["hi"] < 1 and len(q["ranking"]) == n
+       and R.beaten(q).startswith(f"holds: clearly better than the best configuration and reading of the paper's code; against each of the other {n - 1} only the interval was asked to lie below 1, and it does; best P-B-BRPC-F-16384 clipped; ")
+       and "every" not in R.beaten(q))
+    q = R.against_paper({"V5_55": hand("V5_55", {**both(OURS), **PAPER, **{A.label(m, 1024): 3.0 for m in A.METHODS}, EXTRA: 0.8})}, "V5_55", OPEN, [(R.PRIOR_MEAN, "W5")])
+    ok("P fails: no such statement, and how many conditions were missed", R.beaten(q).startswith("fails, 2 of 10 conditions missed: no statement that it is clearly better than the paper's code; best P-B-BRPC-F-16384-h0.02 clipped; "))
+    for said in (R.outcome1(R.stage1(cells1(), OPEN)), R.outcome2(full)):
+        ok("no outcome says better than every configuration", not any("every configuration" in x for x in said) and sum("clearly better than the best configuration" in x for x in said) == 1)
+    # 4. the running regime's own rows
+    closed = {"G0+SJ": [[5, 10, 13, 15, 20], [5, 11, 20, 26, 29]]}
+    c = hand("V5U", {**both(OURS), "closed": closed})
+    own = np.zeros((2, 50), bool)
+    own[0, 14], own[1, 12:15], own[1, 27:30] = True, True, True             # ends 13; 11; 26 (29 acts from batch 30 on, the next visit)
+    ok("own rows by hand: an end on a true border brings none, an end within a visit from the batch after it to the visit's end", all(np.array_equal(X.own_rows(c, "G0+SJ", s), own) for s in c.seeds) and not X.own_rows(c, "GM+SJ", 7000).any())
+    v = {arm: c.rec[7003][arm]["mean"] - c.target[7003] for arm in ("G0", "G0+SJ")}
+    c = hand("V5U", {**both(OURS), "closed": closed})
+    for s in c.seeds:                                      # a gain at the batches with own rows only
+        a, b = c.rec[s]["G0+SJ"], c.rec[s]["G0"]
+        b["mean"], b["response"] = np.where(own[..., None], 2.0 * b["mean"] - c.target[s], b["mean"]), np.where(own, 4.0, 1.0) * b["response"]
+        a["mean"] = np.where(own[..., None], c.target[s] + 0.1 * (b["mean"] - c.target[s]), b["mean"])
+        a["response"] = np.where(own, 0.01, 1.0) * b["response"]
+    q, whole = X.foreign(c, "G0+SJ", "G0", "W5"), X.compare(c, "G0+SJ", "G0", "W5")
+    ok(f"without them the ratio is that of the other batches, both arms on the same ones, kept {q['kept']:.3f}", abs(q["ratio"] - 1) < 1e-12 and whole["ratio"] < 0.97 and abs(q["kept"] - (1 - 7 / 90)) < 1e-12 and q["n"] == 8)
+    q = X.foreign(c, "G0+SJ", "G0", X.RESPONSE, "response")
+    ok("the response too, on its own window", abs(q["ratio"] - 1) < 1e-12 and abs(q["kept"] - (1 - 7 / 72)) < 1e-12)
+    ok("a stream without other batches drops out", X.foreign(hand("V5U", {**OURS, "closed": {"G0+SJ": [[x for x in range(1, 50) if x % 5 == 1]] * 2}}), "G0+SJ", "G0", "W1")["kept"] == 1.0)
+    d = hand("V5U", {**OURS, "closed": {"G0+SJ": [[x for x in range(1, 50) if x % 5]] * 2}})
+    for s in d.seeds:                                      # a closing within every visit, a window behind it
+        d.windows[s]["late"] = np.arange(50) % 5 > 1
+    q = X.foreign(d, "G0+SJ", "G0", "late")
+    r = R.stage1(cells1(), OPEN)
+    r["without_own"] = [dict(x, **{k: q[k] for k in ("ratio", "lo", "hi", "n", "kept")}) if x["cell"] == "V5U" and x["a"] == "G0+SJ" else x for x in r["without_own"]]
+    ok("no batch without own rows is left: no ratio, no name by U, and the report is still written", (q["n"], q["kept"]) == (0, 0.0) and math.isnan(q["ratio"]) and R.borrowed(r).startswith(R.BORROWED[False, True])
+       and json.dumps(V.plain(r), allow_nan=False) and "nan [nan, nan]" in T.write(r, dressed(cells1()), R.outcome1(r), ["note"], 1))
+    cells = cells1()
+    r = R.stage1(cells, OPEN)
+    ok("every ratio of U and F stands there again, at both budgets, for both filters", len(r["without_own"]) == 24 and {(q["cell"], q["window"], q["measure"]) for q in r["without_own"]} == {
+        ("V5_55", "W1", "theta"), ("V5_55", "W3", "theta"), *(("V5U", w, "theta") for w in ("W5", "W1", "W3")), ("V5U", X.RESPONSE, "response")} and all(abs(q["ratio"] - q["all"]["ratio"]) < 1e-12 and q["kept"] == 1.0 for q in r["without_own"]))
+    names = [x for x in R.outcome1(r) if x.startswith("C, U and F hold")]
+    ok("the sentence that names the shared error has these ratios beside it", len(names) == 1 and "it may be called the shared error's. A segment closed too early" in names[0] and "(W5) 0.68 to 0.70, largest upper end 0.70, 0.0 % of the batches left out" in names[0])
+    cells["V5U"] = c
+    r = R.stage1(cells, OPEN)
+    names = [x for x in R.outcome1(r) if x.startswith(tuple(R.BORROWED.values()))]
+    ok("U met by batches with own rows only: its verdict stays, but it does not carry the name", r["readings"]["U"]["holds"] and len(names) == 1 and names[0].startswith("C and F hold, U fails") and "U holds over all batches, but not without" in names[0]
+       and any(x.startswith("U (never returning): the gain is there") for x in R.outcome1(r)))
+    cells = cells1(V5_55={"closed": {"GM+SJ": [[5, 10, 11, 15]] * 2}})
+    for s in cells["V5_55"].seeds:                         # in W3 (batches 7-9, 12-14, 32-34, 37-39) GM+SJ is better at 12-14 only, where its archive has rows of their own
+        a, b = (cells["V5_55"].rec[s][k] for k in ("GM+SJ", "GM"))
+        a["mean"][:, 12:15] = cells["V5_55"].target[s][12:15]
+        for k in (7, 32, 37):
+            a["mean"][:, k:k + 3] = b["mean"][:, k:k + 3]
+    r = R.stage1(cells, OPEN)
+    ok("F in the same way, one filter at one budget is enough", r["readings"]["F"]["holds"] and any(x.startswith("C and U hold, F fails") and "F holds over all batches, but not without" in x for x in R.outcome1(r)))
+    # 5. no harm not shown, and harm
+    v = lambda lo, x, hi, w="W5": dict(cell="V5_00", measure="theta", window=w, a="G0+SJ", b="G0", lo=lo, ratio=x, hi=hi)
+    say = lambda *rs: R.state(R.spared([("G0", r, (1.05, 1.10), "") for r in rs]), "G0")
+    ok("a missed limit whose interval holds 1 is no harm not shown", say(v(0.9, 0.99, 1.11)) == "no harm not shown" and say(v(1.0, 1.06, 1.2)) == "no harm not shown")
+    ok("the whole interval above 1 and a missed limit: harm", say(v(1.01, 1.06, 1.09)) == "harm in 1 ratio, the whole interval above 1" and say(v(1.01, 1.06, 1.09), v(0.9, 1.0, 1.2), v(1.2, 1.3, 1.4)) == "harm in 2 ratios, the whole interval above 1")
+    ok("above 1 within the limits is no harm, also beside another miss", say(v(1.01, 1.02, 1.04)) == "no harm" and say(v(1.01, 1.02, 1.04), v(0.9, 1.0, 1.2)) == "no harm not shown")
+    wide = [0.9] * 7 + [1.2]
+    said = " ".join(R.outcome1(R.stage1(cells1(V5_00={"G0+SJ": wide}), OPEN)))
+    ok("N, the candidate", "ENDS after stage 1: the candidate G0+SJ misses N where nothing is shared: no harm not shown." in said and "N is missed by G0+SJ, the candidate, where the correction has nothing to learn: no harm not shown; it is not adopted" in said and "harm in" not in said)
+    said = " ".join(R.outcome1(R.stage1(cells1(V5_00={"GM+SJ": wide}), OPEN)))
+    ok("N, the other filter", "GM+SJ did not meet N (no harm not shown): the study goes by the candidate" in said and "harm in" not in said)
+    low, high = [0.6] * 7 + [1.3], 1.3
+    said = R.outcome2(two(V5Q={"GM+SJ": low}, V5R={"GM+SJ": low, "G0+SJ": high}, V5I={"G0+SJ": high}, V5_25={"G0+SJ": high}))
+    ok("every break cell and the quarter shared in the same words", said[4] == "Break cells that miss their no-harm limits: V5R (GM+SJ: no harm not shown, G0+SJ: harm in 1 ratio, the whole interval above 1); V5I (G0+SJ: harm in 1 ratio, the whole interval above 1); "
+       "V5Q (GM+SJ: no harm not shown)." and said[3] == "A quarter shared, G0+SJ: harm in 3 ratios, the whole interval above 1.")
+    r = two(V5Q={"GM+SJ": low}, V5I={"G0+SJ": high})
+    text = T.write(r, dressed(cells2()), R.outcome2(r), ["note"], 2)
+    ok("and in the report's sections, with the ratios that show harm", "## B V5Q. No harm: GM+SJ FAILS (no harm not shown), G0+SJ holds" in text and "## B V5I. No harm: GM+SJ holds, G0+SJ FAILS (harm in 1 ratio, the whole interval above 1)" in text
+       and text.count("Harm, a missed limit with the whole interval above 1: V5I at 4,096/512, theta, W5: G0+SJ / G0 1.300 [1.300, 1.300].") == 1 and text.count("Harm, a missed") == 1)
+    # 6. the drift as it was drawn
+    u = X.drift(9730, 15)
+    x = np.random.default_rng(3).random((200000, 8))
+    b, t = Z.smooth(x) @ u.T, X.turned(9730, 15)
+    norm = np.sqrt((b ** 2).mean(0))
+    angle = math.degrees(math.acos((b[:, 0] * b[:, -1]).mean() / norm[0] / norm[-1]))
+    ok(f"V5T's turn and size are those of the curves ({t['angle']:.1f}, {angle:.1f})", abs(t["angle"] - angle) < 0.6 and np.allclose([t["last"], t["least"], t["most"]], [norm[-1] / norm[0], norm.min() / norm[0], norm.max() / norm[0]], atol=0.01))
+    many = [X.turned(s, 15) for s in range(9700, 9800)]
+    ok("90 degrees and a constant size hold in the mean only", abs(np.mean([q["angle"] for q in many]) - 90) < 3 and max(q["angle"] for q in many) > 105 and min(q["angle"] for q in many) < 75 and max(q["last"] for q in many) > 1.3)
+    text = T.write(full, dressed(cells2()), R.outcome2(full), ["note"], 2)
+    q = [X.turned(s, 10) for s in range(7000, 7008)]
+    ok("the report has them for the cell's own streams", f"b {np.median([v['angle'] for v in q]):.0f} [{min(v['angle'] for v in q):.0f}, {max(v['angle'] for v in q):.0f}] degrees" in text and len(full["turned"]) == 8)
+    # 7. a quarter shared
+    q = two(V5_25=both({"GM+SJ": 1.5}))["readings"]["S25"]
+    ok("a quarter shared: the candidate decides, the other filter stands beside it", q["holds"] and q["met"] == {"G0": True} and [(x["a"], x["window"]) for x in q["beside"]] == [(a, w) for a in ("GM+SJx4", "GM+SJ") for w in ("W5", "W1", "W3")])
+
+
+def t_own_rows():
+    """On a stream whose filter closes a segment too early (development seed): no batch that was served by an archive with rows of the running regime passes for one that was not."""
+    st = Z.make("V5U", OWN_SEED)
+    at, true = {x.tobytes(): t for t, x in enumerate(st.X)}, {}
+
+    class Watched(H.Archive):
+        def b(self, X):
+            t = at.get(X.tobytes())
+            if t is not None:                             # the first call for a batch's rows is its own forecast
+                true.setdefault(t, any(end > t - t % st.length for _, end, _ in self.closed))
+            return super().b(X)
+
+    run = F.run(st, A.settings("G0", ""), 0, archive=Watched(st.fam, A.NOISE, "SJ"))
+    c = SimpleNamespace(target={0: st.theta}, info={0: dict(length=st.length)}, rec={0: {"a": dict(history=[run.archive.history])}})
+    mask, true = X.own_rows(c, "a", 0)[0], np.array([true.get(t, False) for t in range(len(st.X))])
+    ok("the records have the end of every archived segment", [q["end"] for q in run.archive.history] == [end for _, end, _ in run.archive.closed])
+    ok(f"{int(true.sum())} batches had rows of their own regime in the archive, {int(mask.sum())} are taken out, none is missed", true.sum() > 0 and not (true & ~mask).any() and mask.sum() <= true.sum() + 3 * len(st.order))
 
 
 # ------------------------------------------------------------------------------------------------------------ specification, runner, launcher
@@ -937,6 +1094,10 @@ def t_spec():
         refused("a segment of another length", "the constants are not those", precheck.check)
 
 
+def headings(text: str) -> list:
+    return [l for l in text.splitlines() if l.startswith("## ")]
+
+
 def handed_over(one: Path, two: Path, m: dict, n: dict) -> None:
     """Both stages' report jobs on hand-made cells: what stage 2 knows of N at d = 5 is what stage 1's report.json says, filter by filter.  m, n: the manifests of the folders."""
     for met in (dict(GM=False, G0=True), dict(GM=True, G0=False), dict(GM=False, G0=False), dict(GM=True, G0=True)):
@@ -953,6 +1114,19 @@ def handed_over(one: Path, two: Path, m: dict, n: dict) -> None:
         text = (two / "report.md").read_text()
         ok(f"stage 2 is handed stage 1's verdicts on N as they are: {met}", a["readings"]["readings"]["N"]["met"] == met == b["readings"]["met"]["5"]
            and set(b["readings"]["missed"]) == {f for f, v in met.items() if not v} and all((f"{f}+SJ (missed N at d = 5)" in text) != v for f, v in met.items()))
+    ok("both reports' JSON has the corrections after the start", a["corrected"] == b["corrected"] == list(T.CORRECTED))
+    first = cells1(V3_55={"G0": 1.5})
+    with patched(U, load=lambda out, m, only=None: {c: c for c in only or first}, joined=lambda a, b: a, cell_of=lambda name, by: first[name]):
+        U.report_job(one, m)
+    a, text = json.loads((one / "report.json").read_text()), (one / "report.md").read_text()
+    ok("stage 1's gate fails: its JSON has G and the reason of the end, nothing else that was read", set(a["readings"]) == {"readings", "stop", "missed", "candidate", "shown"} and set(a["readings"]["readings"]) == {"G"}
+       and a["readings"]["stop"] == dict(ends=True, why=["the gate failed"]) and not re.search("V5|S5|GM", json.dumps(dict(a, rules_changed=0, corrected=0))))
+    ok("and so does the report", headings(text) == ["## Outcome", "## G. Gate: the particle filter against the exact one, d = 3: FAILS"] and not re.search(r"V5|S5|GM", text.split("## Outcome")[1]))
+    refused("the study ends there", "ended the study: the gate failed", V.before, two, dict(n, development=False))
+    with patched(U, load=lambda out, m, only=None: {c: c for c in only or cells2()}, joined=lambda a, b: a, cell_of=lambda name, by: cells[2][name]):
+        U.report_job(two, n)
+    b = json.loads((two / "report.json").read_text())
+    ok("a development stage 2 behind it: nobody met N at d = 5", b["readings"]["met"]["5"] == dict(GM=False, G0=False))
     ok("both reports' JSON has the two changed rules in full", a["rules_changed"] == b["rules_changed"] == list(T.CHANGED) and len(T.CHANGED) == 2 and T.CHANGED[0].startswith("C, ") and T.CHANGED[1].startswith("STOP: "))
 
 
@@ -1145,13 +1319,17 @@ def t_smoke():
         ok(f"stage {stage}: every job ended", all(V.ended(f, j, m["decisions"]) for p in V.PARTS for j in V.jobs(p, m)))
         ok(f"stage {stage}: a report of this launch", r["manifest"] == m["key"] and "DEVELOPMENT RUN" in text and len(r["outcome"]) >= (1 if stage == 1 else 5))
         q = r["readings"]
+        if stage == 1 and "N" not in q["readings"]:         # a launch of one stream may well miss the gate
+            ok("stage 1's gate failed: nothing else is there", q["stop"]["why"] == ["the gate failed"] and len(headings(text)) == 2)
+            met = dict(GM=False, G0=False)
+            continue
         met = q["readings"]["N"]["met"] if stage == 1 else met
         ok(f"stage {stage}: stage 1's verdicts on N {met}, and the marks that follow", set(met) == {"GM", "G0"} and (stage == 1 or q["met"]["5"] == met) and all((f"{f}+SJ (missed N at d = 5" in text) != v for f, v in met.items()))
     log = (Path(out) / "s27_v527_run.log").read_text(encoding="utf-8")
     ok("the log: both stages, no missing job, the end", "STAGE 1" in log and "STAGE 2" in log and "MISSING" not in log and "ALLDONE" in log and not [l for l in log.splitlines() if l.startswith("DONE") and " rc=0 " not in l])
 
 
-TESTS = (t_same, t_correction, t_look, t_forecast, t_basis, t_search, t_groups, t_solve, t_shrink, t_streams, t_paper, t_arms, t_scores, t_readings1, t_words, t_readings2, t_report, t_spec, t_runner,
+TESTS = (t_same, t_correction, t_look, t_forecast, t_basis, t_search, t_groups, t_solve, t_shrink, t_streams, t_paper, t_arms, t_scores, t_readings1, t_words, t_readings2, t_report, t_corrected, t_own_rows, t_spec, t_runner,
          t_launcher, t_smoke)
 
 

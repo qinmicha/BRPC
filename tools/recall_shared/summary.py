@@ -61,10 +61,11 @@ def report_job(out: Path, m: dict) -> None:
         r = readings.stage1(cells, m["decisions"])
         said = readings.outcome1(r)
     else:
-        met = V.read_json(first / "report.json")["readings"]["readings"]["N"]["met"]           # stage 1's verdicts on N, as its report has them (V.before: that report is this manifest's)
+        read = V.read_json(first / "report.json")["readings"]["readings"]      # stage 1's verdicts on N, as its report has them (V.before: that report is this manifest's)
+        met = read["N"]["met"] if "N" in read else {f: False for f in readings.FILTERS}        # not read behind a failed gate, which only a development launch gets past: nobody may claim it
         r = readings.stage2(cells, cell_of(A.MAIN, borrowed[A.MAIN]), cell_of("V5_00", borrowed["V5_00"]), m["decisions"], met)
         said = readings.outcome2(r)
-    V.write_json(out / "report.json", dict(name="report", version=V.VERSION, stage=stage, manifest=m["key"], development=m["development"], outcome=said, rules_changed=list(report.CHANGED), readings=r, changed=since(m)))
+    V.write_json(out / "report.json", dict(name="report", version=V.VERSION, stage=stage, manifest=m["key"], development=m["development"], outcome=said, rules_changed=list(report.CHANGED), corrected=list(report.CORRECTED), readings=r, changed=since(m)))
     V.write(out / "report.md", report.write(r, cells, said, notes(m), stage))
 
 
