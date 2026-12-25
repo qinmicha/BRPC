@@ -3894,3 +3894,36 @@ Find what would make a conclusion wrong or unfair: use of future data, of the tr
 
 ### Action
 The conclusions stand. Do not say that the filter helps at the first batch after a change on R4: there it hurts.
+
+## Consultation 60 (2026-12-25, Chicago): review of v5.28 (before its run)
+
+### Question
+Code and design review before a study run, in this repository (BRPC, branch recall-v5.2). Read-only: change nothing, start no study, never run seeds 1090-1092, 7000-7999, splits 500-529 or the new redraws 4100-4135. Another study is running on this machine, so use one process at most.
+v5.28: a particle filter with theta constant inside a regime, jumps with hazard 0.05 and a jump law that remembers closed regimes, no change point given, against the paper's code on new redraws of the plant's rows, four rows a batch. Specification docs/notes/v528_spec.md, code tools/recall_static/, launcher figs/recall/logs/s28_v528_run.sh (all uncommitted). The idea came from three old redraws; v5.22 (docs/notes/v522_spec.md, figs/recall/s22/stage2/tables.md) is the study it follows.
+Find what would make a conclusion wrong or unfair: use of future data, of the truth or of knowledge that other arms lack; a wrong particle algorithm (weights of the guided jumps, the Metropolis step, storing of a regime, evidence); the paper's methods run differently from their own code or the best configuration chosen unfairly (rule: the first 12 streams choose, all 24 judge); wrong scores, pairing, intervals or readings that differ from the specification; report sentences that say more than the numbers.
+Two questions beside: (1) the expected gain under the new networks is 0.03 min and the limit for "clearly" is 0.05: is there a cheap, principled improvement of the filter that should be made before the run, in particular at the first two batches of a regime never seen before, where the paper's C-E is better (0.58 against 0.72)? (2) Which claim would this study support at best, given that every redraw reuses the same 1,200 rows?
+Answer with numbered findings, each with file:line, a concrete failure and severity (must fix before the run, or can wait), then the two answers, then one line: ready to run or not. Be concise.
+
+### Answer
+1. **Must fix before the run — rival selection.** `docs/notes/v528_spec.md:31-33`, `tools/recall_static/readings.py:85-91`, `run_v528.py:84-87`. The code follows the spec but violates your stated rule. C-E is reselected using all 24, while a winning B-E or RRA is judged on only 12. A synthetic counterexample changed CLEARLY BETTER to UNDECIDED. Freeze the winning configuration at 12 and run it on all 24. Update the tests at `test_v528.py:314-326` too.
+
+2. **Must fix before the run — inference after selection.** `readings.py:53-65,83-96`. The paired t calculation is correct for a fixed rival. Reusing the selection streams favours the rival and removes the usual 95% coverage guarantee. Prespecify the all-24 interval as descriptive and report the independent last-12 comparison alongside it.
+
+3. **Can wait — asymmetric tuning.** `arms.py:27-28`, `figs/recall/s22/stage2/tables.md:94`. A's winning warm-up configuration is excluded under E. This follows the spec but weakens the comparator search. Include it under E too if affordable, or disclose the omission prominently.
+
+4. **Can wait — invalid readings survive.** `report.py:84-99,124-125,154-158`. JSON assigns N to MODE0 and retains positive verdicts after R fails. Markdown also prints unqualified ensemble gains after failure. Suppress invalid verdicts in both outputs.
+
+5. **Can wait — evidence terminology.** `filters.py:137-164`, `test_v528.py:105-115`. The test compares mean log evidence with the grid. It cannot establish unbiasedness, especially with adaptive Metropolis scales and particle-derived memory. Call this approximate pseudo-evidence.
+
+6. **Can wait — overinterpretation.** `docs/notes/v528_spec.md:73-78`, `report.py:103-115`. An undecided M cannot attribute P to constant theta. A positive mean interval does not establish consistent gains across streams. State the exact-return assumption and describe NO HARM as within the specified tolerance.
+
+I found no substantive error in the guided weights, Metropolis target, birth-time memory, storage timing, causal likelihood, paired scoring or paper-runner wiring. I checked saved records and synthetic scoring only, without running a study or changing files.
+
+**1. Improve the filter before running?** No change to the primary method. Matching 0.58 instead of 0.72 on those ten of 288 batches would improve overall RMSE by approximately **0.008 min**, holding everything else fixed. A worthwhile separate variant would learn the memory share from past jumps' posterior probabilities of being returns. This preserves more uniform jump mass early, without knowing which regimes are new. Keep the 0.05 threshold.
+
+**2. Strongest defensible claim.** Conditional on these historical rows, frozen emulators and the specified replay mechanism, the filter achieves lower mean theta RMSE than the selected published-code configuration on unseen row groupings and regime orders, with exact recurring levels and no supplied boundaries. R4 uses 1,152 of the 1,200 rows per redraw (`calib/recall/dim_real.py:372`). Generalization to new plant observations remains untested.
+
+**Not ready to run.**
+
+### Action
+Not started. Points 1 and 2 are fixed before the run (rival frozen on the first 12 streams and run on all 24; the last 12 give the independent comparison); points 3 to 6 are fixed or disclosed in the same revision.
