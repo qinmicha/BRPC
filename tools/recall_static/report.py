@@ -67,10 +67,7 @@ def gather(out, m: dict) -> tuple:
                             V.fail(f"{f.name}: another stream")
                         add(u.arm, e, u.name, r, f"{v['method']} {v['cell']}", v["theta"])
     if V.jobs("selection", plan):
-        made, again = V.record(out, "selection", m), V.chosen(out, m)
-        if any(made[k] != v for k, v in V.json.loads(V.json.dumps(again)).items()):
-            V.fail("selection.json is not the choice that these records give")
-        facts["selection"], facts["redraws"], digest = made["groups"], V.distinct(out, m), V.sha256(out / "selection.json")
+        facts["selection"], facts["redraws"], digest = V.frozen(out, m), V.distinct(out, m), V.sha256(out / "selection.json")
     for part in ("rivals", "winner"):
         for name, (u, method, es) in V.jobs(part, plan).items():
             r = V.record(out, name, m)
@@ -88,12 +85,17 @@ def gather(out, m: dict) -> tuple:
 
 
 def readings(tables: dict, plan: dict, selection: dict) -> dict:
-    """{(kind, "A" or "E"): the readings the design has there}, with the merged tables.  MODE0 has R alone and a loss without a word; where R fails no word stands."""
-    out = {}
+    """({(kind, "A" or "E"): the readings the design has there}, with the merged tables; the cells that are incomplete).  A cell is read only with every planned run under every planned emulator.
+    MODE0 has R alone and a loss without a word; where R fails no word stands."""
+    out, incomplete = {}, []
     for kind in S.KINDS:
         for group in ("A", "E"):
-            mine = {e: tables[kind, e] for e in plan["emulators"] if (kind, e) in tables and (e == "A") == (group == "A")}
-            if not mine or len({tuple(t) for t in mine.values()}) != 1:                  # MODE0 with a job missing
+            runs, names = {u.name for u in V.units(plan) if u.arm == kind}, [e for e in plan["emulators"] if (e == "A") == (group == "A")]
+            if not runs or not names:
+                continue
+            mine = {e: tables.get((kind, e), {}) for e in names}
+            if any({*t} != runs for t in mine.values()):                                 # MODE0 with a job missing
+                incomplete.append((kind, group))
                 continue
             t = X.mean_of(list(mine.values()))
             v = dict(table=t, r=X.reading_r(t))
@@ -106,15 +108,16 @@ def readings(tables: dict, plan: dict, selection: dict) -> dict:
             else:
                 v["n"] = X.reading_n(t)
             out[kind, group] = v if v["r"]["agree"] else X.withheld(v)
-    return out
+    return out, incomplete
 
 
-SCOPE = ["What a gain below means: conditional on these historical rows, on the frozen emulators and on this way of replaying the rows, the filter has a lower mean RMSE of theta than the chosen",
+SCOPE = ["What a gain in reading P means: conditional on these historical rows, on the frozen emulators and on this way of replaying the rows, the filter has a lower mean RMSE of theta than the chosen",
          "configuration of the paper's published code, on groupings of rows and orders of regimes that no study had used, with no change point given. The streams suit it: theta is constant inside a",
          "regime and a level that comes back is exactly the old one. The paper's code runs with its published detector settings, apart from the prior, the noise and C-E's warm-up named in a",
          "configuration; batches of four rows (R4) are outside the design it was published for. R4 and P20 are redraws of the same 1,200 plant rows of mode 1, PAPER is these rows in their order,",
          "MODE0 is mode 0's own rows, no redraw of the 1,200. E was chosen after looking at the 1,200 rows, and the idea came from three R4 redraws of them. An interval is over redraws, not over new",
-         "plant data: nothing here is a confirmation on new data. A positive interval of a mean does not say that every stream gains: see the median and the counts."]
+         "plant data: nothing here is a confirmation on new data. A positive interval of a mean does not say that every stream gains: see the median and the counts.",
+         "Only P is about the paper's code. M compares `memory` with `static`, the same filter without memory; N compares it with `free`, v5.22's filter, and R the particles with the grid."]
 
 
 def p_rows(g: str, p: dict) -> list:
@@ -150,8 +153,8 @@ def text(m: dict, r: dict, facts: dict, edited: dict) -> str:
         rows += p_rows(g, get("R4", g)["p"]) if "p" in get("R4", g) else []
         if "m" in get("R4", g):
             q = r["R4", g]["m"]
-            rows += [[f"M, {g}, all batches", q["all"], span(q["gains"]["rmse"])], [f"M, {g}, revisits, first two batches", q["revisits"], span(q["gains"]["revisit"])],
-                     [f"M, {g}, first visits, first two batches", q["first"], f"loss {span(q['harm'])}"]]
+            rows += [[f"M, {g}, all batches", q["all"], f"`static` minus `memory` {span(q['gains']['rmse'])}"], [f"M, {g}, revisits, first two batches", q["revisits"], f"`static` minus `memory` {span(q['gains']['revisit'])}"],
+                     [f"M, {g}, first visits, first two batches", q["first"], f"loss of `memory` against `static` {span(q['harm'])}"]]
     for k in ("P20", "PAPER"):
         for g in ("E", "A"):
             if "n" in get(k, g):
@@ -159,6 +162,8 @@ def text(m: dict, r: dict, facts: dict, edited: dict) -> str:
     for g in ("E", "A"):
         if "loss" in get("MODE0", g):
             rows.append([f"beside N: MODE0, {g}", "no reading", f"known limitation, theta drifts there: loss of memory against free {span(r['MODE0', g]['loss'])} (one physical stream; the spread is particle noise)" + f"; {X.UNUSED}" * (not r["MODE0", g]["r"]["agree"])])
+        elif ("MODE0", g) in facts["incomplete"]:
+            rows.append([f"beside N: MODE0, {g}", "INCOMPLETE", "not every planned run under every planned emulator is there: no number"])
     for (k, g), v in r.items():
         rows.append([f"R, {k}, {g}", "AGREE" if v["r"]["agree"] else "DIFFER", ", ".join(f"{a} {v['r']['difference'][a]:+.4f}" for a in v["r"]["difference"])
                      + "; RMS distance of the trajectories " + ", ".join(num(float(np.mean(facts["estimates"][k, g, a]))) for a in A.OURS)])
@@ -205,6 +210,6 @@ def text(m: dict, r: dict, facts: dict, edited: dict) -> str:
 
 def make(out, m: dict, edited: dict) -> dict:
     tables, facts = gather(Path(out), m)
-    r = readings(tables, m["plan"], facts["selection"])
-    return dict(plain(dict(readings={f"{k} {g}": v for (k, g), v in r.items()}, tables={f"{k} {e}": v for (k, e), v in tables.items()}, edited=edited, same_as_v522=facts["same"], missing=facts["missing"],
+    r, facts["incomplete"] = readings(tables, m["plan"], facts["selection"])
+    return dict(plain(dict(readings={f"{k} {g}": v for (k, g), v in r.items()}, tables={f"{k} {e}": v for (k, e), v in tables.items()}, edited=edited, same_as_v522=facts["same"], missing=facts["missing"], incomplete=[f"{k} {g}" for k, g in facts["incomplete"]],
                            selection={g: v["winner"] for g, v in facts["selection"].items()}, redraws=facts["redraws"])), markdown=text(m, r, facts, edited))

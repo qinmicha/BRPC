@@ -13,7 +13,8 @@ PARTS; a part starts when the one before is complete:
                                                    made from.  Written once: neither it nor a rivals job is run again after it, and it is not made while a winner job is there
     winner     winner_R4_s4112_k4112_E52100        that configuration alone on the later R4 redraws, whichever method it is of
     report     report                              report.json, then report.md
-A MODE0 job of ours has no verdict to serve: if it fails, the others go on, the report names it, and the launcher's exit code is 1.  The report is made again once such a job has ended.
+A MODE0 job of ours has no verdict to serve: if it fails, the others go on, the report names it, and the launcher's exit code is 1.  The report is made again whenever a record is newer than it.
+Every winner job and the report check selection.json against the records it came from and against the list of configurations (frozen).
 PAPER and MODE0 hold old rows: there `free` and `free-q` must give the records of v5.22's stage 2 number for number (same_as_v522), and the rivals' numbers are read from those records.
 
 THE MANIFEST is the freeze record.  Its key covers what a RECORD depends on (the choice of the rival too): streams, jobs' design, constants, the source of E (v5.21's freeze record and the 25 networks by digest), the
@@ -106,9 +107,12 @@ def jobs(part: str, plan: dict) -> Dict[str, tuple]:
 
 
 def ended(out, job: str) -> bool:
-    """Its JSON is there; of the report, its text too, and no job that it had to do without has ended since."""
+    """Its JSON is there; of the report, its text too, and no record is newer: one made again, or one that the report had to do without."""
     f = Path(out) / f"{job}.json"
-    return f.is_file() and (job != "report" or ((f.with_name("report.md")).is_file() and not any(ended(out, n) for n in read_json(f)["missing"])))
+    if job != "report" or not f.is_file():
+        return f.is_file()
+    made = f.stat().st_mtime_ns
+    return f.with_name("report.md").is_file() and not any(p.is_file() and p.stat().st_mtime_ns > made for p in f.parent.glob("*.json"))
 
 
 def optional(job: str) -> bool:
@@ -295,9 +299,20 @@ def selection_job(out, m: dict, job: tuple, real: bool) -> dict:
     return dict(chosen(out, m), redraws=distinct(out, m))
 
 
+def frozen(out, m: dict) -> dict:
+    """The groups of selection.json, after a check that they and the digests are what the rivals' records give and that every winner is one of the configurations of the design."""
+    made, again = record(out, "selection", m), json.loads(json.dumps(chosen(out, m)))
+    if any(made.get(k) != v for k, v in again.items()):
+        fail("selection.json is not the choice that these records give")
+    odd = {v["winner"] for v in made["groups"].values()} - {f"{k} {c}" for k in m["plan"]["methods"] for c in A.cells(k)}
+    if odd:
+        fail(f"selection.json: {', '.join(sorted(odd))} is not one of the configurations of the design")
+    return made["groups"]
+
+
 def winner_job(out, m: dict, job: tuple, real: bool) -> dict:
     u, _, (e,) = job
-    method, cell = record(out, "selection", m)["groups"]["A" if e == "A" else "E"]["winner"].split(" ", 1)
+    method, cell = frozen(out, m)["A" if e == "A" else "E"]["winner"].split(" ", 1)
     return dict(rivals_job(out, m, (u, method, [e]), real, cell), selection=sha256(Path(out) / "selection.json"))
 
 

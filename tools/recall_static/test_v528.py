@@ -2,7 +2,8 @@
 
     python -m tools.recall_static.test_v528 [t_filter ...]
 
-On artificial responses (stream seeds 9600-, v5.22's development range) and on the old redraw R4_s1080_k400 alone; the new redraws are never built.  faults_v528.py puts faults into a copy of
+On artificial responses (stream seeds 9600-, v5.22's development range) and on the old redraws alone.  No check can build a new one: streams.make refuses them while CHECKS is set, and here
+the builder below it, dim_real.make_real_stream, is replaced by one that refuses their numbers (watched), so that it holds with streams.py broken too; at the end nobody may have asked it.  faults_v528.py puts faults into a copy of
 the package and expects these checks to fail."""
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ import numpy as np
 from scipy.special import logsumexp
 
 import tools.compare_brpc_plantsim as C
+from calib.recall import dim_real as DR
 from tools.recall_compare import ours as O
 from tools.recall_compare import particles as PF
 from tools.recall_compare import streams as S0
@@ -37,6 +39,19 @@ from . import streams as S
 
 OLD = S.Unit("R4", 1080, 400, 400)
 E1 = "E 52100"
+STUDY, ASKED, BUILDER = range(4100, 4136), [], DR.make_real_stream          # written out: not what streams.py says
+
+
+def watched(*a, **k):
+    """The builder of all streams, without the study's redraws."""
+    if any(isinstance(v, (int, np.integer)) and v in STUDY for v in (*a, *k.values())):
+        ASKED.append((a, k))
+        raise SystemExit("the builder was asked for a redraw of the study by a check")
+    return BUILDER(*a, **k)
+
+
+DR.make_real_stream = watched
+os.environ[S.CHECKS] = "1"
 same = lambda a, b: np.array_equal(np.asarray(a), np.asarray(b))
 
 
@@ -335,6 +350,10 @@ def t_streams():
     ok("... the winner on the other twelve, whatever it will be", len(late) == 72 and {*late} == {(s, e) for s, e in every if s >= 4112})
     ok("... a development launch has its own number of them", [len(v) for v in V.halves(V.launch(dict(streams="3", full="2"), False))] == [2, 1] and refused(lambda: V.launch(dict(streams="1", full="2"), False), "not above"))
     ok("a new redraw is refused outside the study", refused(lambda: S.make(new[0], False), "study alone") and refused(lambda: S.make(S.Unit("R4", 1080, 400, 4100), False), "study alone"))
+    study = S.Unit("R4", 4100, 4100, 4100)
+    ok("... and to the study itself while the checks run", refused(lambda: S.make(study, True), "while the checks run"))
+    ok("... and the builder below refuses it to a check", all(refused(f, "by a check") for f in (lambda: S0.make(study, True), lambda: C.rebuilt("R4", 4100, 4100), lambda: C.rebuilt("P20", 4135, 4135))) and len(ASKED) == 3)
+    ASKED.clear()
     ok("the study takes no other stream", refused(lambda: S.make(OLD, True), "not a stream of the study"))
     ok("a development launch has the old redraws", {(u.seed, u.split) for u in S.units(False) if u.arm == "R4"} == {(1080, 400), (1081, 410), (1082, 420)} and not {u.seed for u in S.units(False)} & ids)
 
@@ -449,12 +468,12 @@ def t_report():
     r, text, j, sel = made()
     p = j["readings"]["R4 E"]["p"]
     ok("the study's report: the frozen rival on all 24 and on the last 12", p["winner"] == "C-E prior matched" and (p["gain"]["n"], p["last"]["n"]) == (24, 12) and p["verdict"] == "CLEARLY BETTER"
-       and "| P, E, the last 12 alone | BETTER |" in text and "descriptive" in text and "excludes 0" in text)
+       and "| P, E, the last 12 alone | BETTER |" in text and "descriptive" in text and "excludes 0" in text and "| M, E, all batches | HELPS | `static` minus `memory` 0.060" in text)
     ok("... the file of the choice has all 14 configurations, their scores on 12 streams and the digests of 144 records", len(sel["groups"]["E"]["means"]) == 14 and {len(v) for v in sel["groups"]["E"]["scores"].values()} == {12} and len(sel["records"]) == 144 and sel["redraws"] == 30)
     ok("... M over all 24", j["readings"]["R4 E"]["m"]["gains"]["rmse"]["n"] == 24 and j["readings"]["R4 A"]["m"]["harm"]["n"] == 24)
     ok("... MODE0 has no word, its loss stands beside N", not {"n", "p", "m"} & {*j["readings"]["MODE0 E"]} and "| beside N: MODE0, E | no reading |" in text and text.index("N, PAPER, A") < text.index("beside N: MODE0, E"))
     ok("... what the specification wants said", all(w in " ".join(text.split()) for w in ("theta is constant inside a regime and a level that comes back is exactly the old one", "published detector settings", "outside the design it was published for",
-       "under A alone, however clear, is no evidence for E", "MODE0 is mode 0's own rows, no redraw", "conditional on these historical rows", "it is open whether a lead in P comes from the memory or from the constant theta", "median")))
+       "under A alone, however clear, is no evidence for E", "MODE0 is mode 0's own rows, no redraw", "conditional on these historical rows", "What a gain in reading P means", "M compares `memory` with `static`, the same filter without memory", "it is open whether a lead in P comes from the memory or from the constant theta", "median")))
     _, text, j, _ = made(C_E_prior_matched=late(.54, .40))
     p = j["readings"]["R4 E"]["p"]
     ok("a lead that the last 12 do not show is qualified, in both files", p["all_word"] == "CLEARLY BETTER" and p["verdict"] == "CLEARLY BETTER ON ALL 24 (descriptive); THE LAST 12 ALONE: NOT DECIDED" and "may not be written without saying so" in text and "includes 0" in text)
@@ -469,7 +488,10 @@ def t_report():
     ok("... PAPER, where R holds, keeps its word", j["readings"]["PAPER E"]["n"]["verdict"] == "NO HARM WITHIN THE TOLERANCE OF 0.05 MIN")
     lost = "ours_MODE0_p1_E52140"
     _, text, j, _ = made(drop=(lost,))
-    ok("a MODE0 job that failed is named and takes nothing else away", j["missing"] == [lost] and f"INCOMPLETE: 1 jobs of ours on MODE0 have failed: {lost}" in text and "MODE0 E" not in j["readings"] and "MODE0 A" in j["readings"] and "R4 E" in j["readings"])
+    ok("a MODE0 job that failed is named and takes nothing else away", j["missing"] == [lost] and f"INCOMPLETE: 1 jobs of ours on MODE0 have failed: {lost}" in text and "MODE0 E" not in j["readings"] and "MODE0 A" in j["readings"] and "R4 E" in j["readings"]
+       and j["incomplete"] == ["MODE0 E"] and "| beside N: MODE0, E | INCOMPLETE |" in text)
+    _, text, j, _ = made(drop=tuple(f"ours_MODE0_p{i}_E52140" for i in range(3)))
+    ok("... all three of one ensemble: E is not read from the other four", "MODE0 E" not in j["readings"] and j["incomplete"] == ["MODE0 E"] and "| beside N: MODE0, E | INCOMPLETE |" in text and "## MODE0, E" not in text)
 
 
 def t_choice():
@@ -495,6 +517,26 @@ def t_choice():
         finally:
             V.rivals_job = keep
         ok("a winner job runs the winner of its own emulator group", len(ran) == 72 and {*ran} == {(e, "C-E prior matched" if e == "A" else "B-E prior") for e in A.EMULATORS} and {v["selection"] for v in made} == {V.sha256(f)})
+
+        def dispatched(change, *words):
+            """Whether a winner job with a changed selection.json stops before anything runs."""
+            old, keep, ran = f.read_bytes(), V.rivals_job, []
+            r = json.loads(old)
+            change(r)
+            V.write_json(f, r)
+            V.rivals_job = lambda *a: ran.append(a) or {}
+            try:
+                return refused(lambda: V.winner_job(out, m, V.jobs("winner", plan)[late.stem], True), *words) and not ran
+            finally:
+                V.rivals_job = keep
+                f.write_bytes(old)
+        ok("a winner job does not start with a damaged choice: another winner, another score, another digest", dispatched(lambda r: r["groups"]["A"].update(winner="C-E matched"), "not the choice")
+           and dispatched(lambda r: r["groups"]["E"]["means"].update({"RRA prior": .1}), "not the choice") and dispatched(lambda r: r["records"].update({one.stem: "0"}), "not the choice"))
+        keep, V.chosen = V.chosen, lambda out, m: {}                                  # as if the records gave it
+        try:
+            ok("... nor with a configuration that is none of the 14", dispatched(lambda r: r["groups"]["A"].update(winner="C-E matched"), "C-E matched is not one of"))
+        finally:
+            V.chosen = keep
 
         def broken(path, change, *words):
             old = path.read_bytes()
@@ -578,6 +620,10 @@ def t_launch():
         ok("... free on MODE0 was compared with v5.22's record", j["same_as_v522"] == 2 * 4 * 288 + 2 * 4 * 60)
         words = "".join(p.read_text() for p in out.glob("*.txt")) + (out / "s28_v528_run.log").read_text()
         ok("no result in the log or in the jobs' words", not any(w in words for w in ("RMSE", "rmse", "BETTER", "UNDECIDED", "gain", "prior", "warm-up")))
+        (out / "winner_R4_s1081_k410_A.json").unlink()
+        r, old = go(**given), now
+        now = {p.name: p.stat().st_mtime_ns for p in out.glob("*.json")}
+        ok("a winner record that is made again after the report: the report is made again", r.returncode == 0 and {k for k in now if now[k] != old[k]} == {"winner_R4_s1081_k410_A.json", "report.json"})
         r = go(**given)
         ok("once more: nothing is run twice", r.returncode == 0 and now == {p.name: p.stat().st_mtime_ns for p in out.glob("*.json")})
         r = go(**dict(given, BRPC_V528_DEV="--streams 2 --kinds R4 --methods C-E --emulators A"))
@@ -606,6 +652,7 @@ def main(argv=None) -> int:
             t1 = time.perf_counter()
             fn()
             print(f"      {fn.__name__} {time.perf_counter() - t1:.0f} s", flush=True)
+    ok("no check asked the builder for a redraw of the study", not ASKED)
     print(f"{'the named' if asked else 'all'} checks passed ({time.perf_counter() - t0:.0f} s)")
     return 0
 

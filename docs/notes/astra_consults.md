@@ -3927,3 +3927,31 @@ I found no substantive error in the guided weights, Metropolis target, birth-tim
 
 ### Action
 Not started. Points 1 and 2 are fixed before the run (rival frozen on the first 12 streams and run on all 24; the last 12 give the independent comparison); points 3 to 6 are fixed or disclosed in the same revision.
+
+## Consultation 61 (2026-12-25, Chicago): second review of v5.28 (before its run)
+
+### Question
+Second review, before the run, in this repository (BRPC, branch recall-v5.2). Read-only: change nothing, start no study, build or score no redraw 4100-4123 or 4130-4135, never run seeds 1090-1092 or 1080-1082 or splits 500-529. One process at most.
+v5.28 (docs/notes/v528_spec.md, tools/recall_static/, launcher figs/recall/logs/s28_v528_run.sh) was corrected after your first review, which is consultation 60 in docs/notes/astra_consults.md. The rival is now chosen by tools/recall_static/choice.py on the first 12 R4 redraws among 14 configurations per emulator, written once to selection.json, and the winner alone runs on the other 12; the verdict on all 24 is descriptive and the last 12 stand beside it. C-E with warm-up 1 (noise 0.10, and adaptive noise) is a rival under A and E.
+Check: (a) whether your points 1 to 6 are really fixed; (b) new errors in the selection step, the runner's five parts, stop and resume, the paired readings on 24 and on the last 12, and the sentences of the report; (c) whether the added adaptive-noise configuration runs the paper's own code correctly and fairly. Do not repeat the review of the filter.
+Answer with numbered findings, each with file:line, a concrete failure and "must fix before the run" or "can wait", then one line: ready to run or not. Be concise.
+
+### Answer
+Consultation 60’s six points are addressed. Synthetic checks confirmed correct selection and paired intervals for all three possible winning methods. The adaptive C-E configuration uses the paper’s detector and the correct emulator-specific noise.
+
+1. **Must fix before the run.** `tools/recall_static/faults_v528.py:71`, `test_v528.py:337`, `streams.py:38-42`. Fault 41 disables the guard, so its test actually builds real redraw 4100 before failing. Mock the underlying stream builder. This violates the pre-run specification even though it produces no score.
+
+2. **Can wait.** `run_v528.py:298-301`, `report.py:69-73`. A damaged `selection.json` can dispatch an unselected configuration, even oracle `C-E matched`, before the report detects it. Validate the frozen choice before winner execution.
+
+3. **Can wait.** `run_v528.py:108-111`. If a winner record disappears after a completed report, resuming regenerates that record but skips the existing report. Its numbers and consistency checks can remain stale.
+
+4. **Can wait.** `report.py:95-99`. Losing all three MODE0 jobs for one ensemble produces an E comparison averaged over four ensembles. Losing just one job suppresses E entirely. Require the complete planned group.
+
+5. **Can wait.** `report.py:112-117,153-154`. The introductory definition attributes gains to beating the published-code rival, although M measures improvement over `static`. Name M’s comparator explicitly.
+
+The review was read-only. No study or prohibited redraw was run.
+
+**Not ready to run.**
+
+### Action
+All five points fixed before the launch and the changes reviewed again. Redraw 4100 had been built five times in memory by a planted fault, without a score; the specification says so and the redraw stays in the study.

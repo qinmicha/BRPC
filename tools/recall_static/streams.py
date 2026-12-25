@@ -5,10 +5,11 @@
     P20     6 new redraws, 20 rows per batch, 60 batches, 6 levels in rising order, no level twice: 4130-4135
     PAPER   the paper's own stream and MODE0, its drifting mode: known since long, particle seeds 0-2, the runs of v5.22's stage 2
 The particle seed of a redraw is its split id, as in v5.22.
-A NEW redraw is built by a job of the study alone (make): neither a development launch nor a check gets one.  OLD: the three redraws of v5.22 on which the idea was found; development
+A NEW redraw is built by a job of the study alone (make): neither a development launch nor a check gets one; while the checks run (CHECKS in the environment) make refuses them to everybody.  OLD: the three redraws of v5.22 on which the idea was found; development
 runs on these."""
 from __future__ import annotations
 
+import os
 from typing import List
 
 from tools.recall_compare import streams as S
@@ -21,6 +22,7 @@ FULL = 12                                                # R4 redraws on which e
 OLD = tuple((1080 + i, 400 + 10 * i) for i in range(3))
 KNOWN, SEEDS = ("PAPER", "MODE0"), (0, 1, 2)             # particle seeds of v5.22's stage 2
 KINDS = ("R4", "P20", *KNOWN)
+CHECKS = "V528_CHECKS"                                   # set by test_v528.py for itself and for the launches it starts
 
 
 def units(real: bool, streams: int = 3) -> List[Unit]:
@@ -39,4 +41,6 @@ def make(u: Unit, real: bool):
         fail(f"{u.name}: a new redraw is built by the study alone")
     if real and u not in units(True):
         fail(f"{u.name}: not a stream of the study")
+    if os.environ.get(CHECKS) and new & {u.seed, u.split, u.particle}:
+        fail(f"{u.name}: no new redraw while the checks run")
     return S.make(u, True)

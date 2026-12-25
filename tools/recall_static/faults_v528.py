@@ -4,7 +4,7 @@
 
 As tools/recall_shared/faults_v527.py: a fault is one or more edits of a temporary copy of this package, of the launcher and of the specification; before an edit its text must occur exactly
 once in its file.  Everything else is a link to the repository's.  The named checks run on the copy, one process per fault, N faults at a time (default 1), and one of them has to fail with its own words (a crash counts only
-where the fault says so).  Before the faults the unchanged copy has to pass every check that is named.  The new redraws are never built."""
+where the fault says so).  Before the faults the unchanged copy has to pass every check that is named.  The new redraws are never built: see watched in test_v528.py, which no fault edits."""
 from __future__ import annotations
 
 import os
@@ -68,7 +68,10 @@ FAULTS = [
     ("the added configuration stays among v5.22's settings", "t_arms", (AR, '        M.SETTINGS["C-E"] = keep\n', "        pass\n")),
     ("the freeze record is not handed to the rivals' guard", "t_v522", (AR, "noise[e], freeze) for e in names", "noise[e], None) for e in names"), CRASH),
     # ---- streams
-    ("development may build the new redraws", "t_streams", (ST, "    if not real and new & {u.seed, u.split, u.particle}:", "    if False:")),
+    ("development may ask for the new redraws (the barrier of the checks still holds)", "t_streams", (ST, "    if not real and new & {u.seed, u.split, u.particle}:", "    if False:")),
+    ("streams.py refuses nobody (the builder of the checks does)", "t_streams", (ST, "    if not real and new & {u.seed, u.split, u.particle}:", "    if False:"),
+     (ST, "    if os.environ.get(CHECKS) and new & {u.seed, u.split, u.particle}:", "    if False:")),
+    ("the study may build its redraws while the checks run", "t_streams", (ST, "    if os.environ.get(CHECKS) and new & {u.seed, u.split, u.particle}:", "    if False:")),
     ("the study takes any stream", "t_streams", (ST, "    if real and u not in units(True):", "    if False:")),
     ("twenty-three redraws", "t_streams t_spec", (ST, "range(4100, 4124)", "range(4100, 4123)")),
     ("the choice rests on the first eleven", "t_streams t_spec", (ST, "FULL = 12 ", "FULL = 11 ")),
@@ -105,10 +108,12 @@ FAULTS = [
     # ---- the choice's file and the report
     ("the choice can be made again", "t_choice", (RU, 'if part in ("rivals", "selection") and ended(out, "selection"):', "if False:")),
     ("... while a winner job is there", "t_choice", (RU, "    if late:\n        fail(f\"the choice", "    if False:\n        fail(f\"the choice")),
-    ("the report believes the file of the choice", "t_choice", (RP, "if any(made[k] != v for k, v in", "if False and any(made[k] != v for k, v in")),
+    ("jobs believe the file of the choice", "t_choice", (RU, "if any(made.get(k) != v for k, v in", "if False and any(made.get(k) != v for k, v in")),
+    ("a winner job does not check the choice", "t_choice", (RU, 'method, cell = frozen(out, m)["A"', 'method, cell = record(out, "selection", m)["groups"]["A"')),
+    ("a winner outside the 14 configurations passes", "t_choice", (RU, "    if odd:\n", "    if False:\n")),
     ("the report does not look which configuration a winner job ran", "t_choice", (RP, "                want = {(a, es[0], c)}\n", '                want = {(v["method"], v["emulator"], v["cell"]) for v in r["runs"]}\n')),
     ("... nor with which choice", "t_choice", (RP, 'or (part == "winner" and r["selection"] != digest)', "")),
-    ("the winner jobs under E run A's winner", "t_choice", (RU, '["groups"]["A" if e == "A" else "E"]["winner"]', '["groups"]["A"]["winner"]')),
+    ("the winner jobs under E run A's winner", "t_choice", (RU, 'frozen(out, m)["A" if e == "A" else "E"]["winner"]', 'frozen(out, m)["A"]["winner"]')),
     ("the choice does not wait until the redraws differ", "t_choice", (RU, "return dict(chosen(out, m), redraws=distinct(out, m))", "return dict(chosen(out, m), redraws=30)")),
     ("two equal redraws pass", "t_choice", (RU, "or len({*every}) != len(every):", "or False:")),
     ("a redraw of v5.22 passes", "t_choice", (RU, 'if not m["development"] and {*every} & {*m["digests"]}:', "if False:")),
@@ -121,7 +126,10 @@ FAULTS = [
     ("a MODE0 job that fails stops the rivals", "t_launch", (LA, "$PY jobs $part --missing --needed", "$PY jobs $part --missing")),
     ("... and leaves the exit code at 0", "t_launch", (LA, "exit $BAD", "exit 0")),
     ("any job of ours may be missing", "t_launch", (RU, 'return job.startswith("ours_MODE0_")', 'return job.startswith("ours_")')),
-    ("the report is not made again when the missing job has ended", "t_launch", (RU, ' and not any(ended(out, n) for n in read_json(f)["missing"])', "")),
+    ("the report is not made again when a record is newer", "t_launch", (RU, " and not any(p.is_file() and p.stat().st_mtime_ns > made for p in f.parent.glob(\"*.json\"))", "")),
+    ("... only when a job that was missing has ended", "t_launch", (RU, "> made for p in f.parent.glob(\"*.json\"))", "> made for p in f.parent.glob(\"ours_*.json\"))")),
+    ("E is read from the ensembles that are there", "t_report", (RP, "names = {u.name for u in V.units(plan) if u.arm == kind}, [e for e in plan[\"emulators\"] if ", "names = {u.name for u in V.units(plan) if u.arm == kind}, [e for e in plan[\"emulators\"] if (kind, e) in tables and ")),
+    ("M does not say what it compares with", "t_report", (RP, "f\"`static` minus `memory` {span(q['gains']['rmse'])}\"", "f\"{span(q['gains']['rmse'])}\"")),
     # ---- specification, runner, launcher
     ("the Metropolis step in the code alone", "t_spec", (FI, "STEP, LEAST = 2.38,", "STEP, LEAST = 2.0,")),
     ("the first three batches of a regime", "t_spec", (CH, "EARLY = 2 ", "EARLY = 3 ")),

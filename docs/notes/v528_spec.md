@@ -4,6 +4,9 @@ Status: written 2026-12-25 (Chicago), before any run on the new redraws. Seen so
 tools/recall_static/, results in figs/recall/s28/; calib/ and the other packages are imported, not changed. RESERVED, never used: stream seeds 1090-1092 and 7000-7999, splits 500-529.
 **Changed 2026-12-25 after two reviews, before any run**: the rival is chosen on the first 12 redraws and frozen; the last 12 are read by themselves; two C-E configurations were added under A and E; a failed
 MODE0 job stops nothing; no word where R fails; words and tests. The filter, its constants, the limits and the streams were not changed.
+**One study redraw was built before the launch, by mistake.** A planted fault switched off the guard of streams.py, and its check then built R4 redraw 4100 (12:20 to 16:32 Chicago time, 2026-12-25; five times,
+once in each full run of the faults) before it stopped. The stream existed in the memory of that process only: no filter or rival ran on it, no score was made, nobody saw a number of it, no copy was saved. The
+seed stays in the study. Since then the builder itself refuses the study's numbers while checks run.
 
 ## Why
 In v5.22 nobody was given change points and nothing was borrowed. With 4 rows a batch (R4) and the networks E our filter `free` lost to the best of 12 configurations of the paper's code, 0.526 against
@@ -34,7 +37,7 @@ which four rows seldom do. The birth batch, the Metropolis step and storing by b
   A and the five ensembles 52100, 52120, 52140, 52160, 52180.
 - **The rival is chosen once.** All 14 run on the first 12 R4 redraws. Under A, and under E for the five ensembles together, the one with the lowest mean RMSE there wins, whichever method it is of; the
   score is the verdict's. The choice is written to selection.json with all scores and the digests of its records, once; a resumed run keeps it. The winner alone then runs on the last 12. Nothing is chosen
-  again on all 24. The report makes the choice again from the records and stops if it differs.
+  again on all 24. Every winner job and the report make the choice again from the records and stop if it differs or is none of the 14.
 
 ## Constants, frozen, and why
 - h = 0.05 per batch: a regime of 20 batches on average. The middle of the three tried (0.02, 0.05, 0.10). On R4 under E 0.10 was slightly better; it is not taken, because it was picked by the score.
@@ -97,6 +100,6 @@ these configurations: its detectors have their published settings but for the wa
 
 ## Run
 Parts ours (216 jobs), rivals (144), selection (1), winner (72), report. On six free workers about 4 h: ours 0.8 h, rivals 3.0 h (development launch; RRA by v5.22's times), winner 3 min if it is a C-E,
-about half an hour if it is an RRA under both; on a busy machine up to 5 h. A MODE0 job of ours that fails stops nothing: the log and the report name it and the exit code is 1; any other failure stops the parts
+about half an hour if it is an RRA under both; on a busy machine up to 5 h. A MODE0 job of ours that fails stops nothing: the log and the report name it, a cell without all its planned runs is INCOMPLETE, and the exit code is 1; any other failure stops the parts
 after it. Before the run: tools/recall_static/test_v528.py and faults_v528.py. The new redraws are built by jobs of the study alone. A correction in readings.py or report.py after the launch is allowed, is
 committed, and is named in the report; the score and the choice (choice.py) are in the key. The limits above are checked against this text at the launch.
