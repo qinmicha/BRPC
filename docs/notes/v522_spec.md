@@ -109,3 +109,10 @@ runs, in favour of the paper); on PAPER and P20 also published and prior are pri
 **Tables.** Every arm that is given change points is marked so in its name, in every table. On R20, R4 and P4 only the lowest own-detector configuration
 stands beside free; the others go to one table at the end. The column Ac - A is printed before any sentence, because clipping at 30 min can handicap the
 paper's unbounded particles. "Widens" or "narrows the advantage" is written only when ours is ahead under both emulators.
+
+**Three readings settled (2026-12-25, after the code review, before any run).**
+- "The same verdict" in "clear overall" means clear for the same side. Level on every stream is no clear result: overall unclear, and the text says that it is level everywhere.
+- Under A the paper's lowest configuration is chosen among all 24, under E among the 12 that run with the ensembles (the other detector settings do not).
+  If A's lowest is one of the other settings, E is judged against a weaker candidate, in our favour; the report has to say so beside the overall verdict.
+- MODE0 runs published and prior only, as in the second amendment.
+Measured times: stage 1 about 1.4 h, stage 2 about 3.0 h on six free workers.

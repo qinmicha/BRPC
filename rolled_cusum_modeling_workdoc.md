@@ -10027,3 +10027,318 @@ responses): 7 to 10 s per fit job of ten networks, freeze under 1 s; per filter 
 to 140 s; reports 1 to 2 s. Nearly all of it is the evaluation of the networks at the 1,201 points. The study: 9.3 hours of processor time for v5.21,
 4.5 for the companion. v5.20's study took 1.6 times what its single jobs and six workers would give, so with six workers about 2.5 hours for v5.21 and
 1.2 for the companion. Memory 0.8 GB per worker at most; about 100 MB of output for v5.21, 50 MB for the companion.
+
+### v5.22 the paper's methods and ours with two emulators: tools/recall_compare (2026-12-24)
+
+Specification `docs/notes/v522_spec.md` (binding) with its four amendments of 2026-12-24, all before any run of the study. First: our filter is a
+particle filter again, the grid of v5.17 to v5.21 stands beside it as a numerical reference. Second and third: what does every method do when NOBODY
+is told the change points (the new headline), other settings of the paper's detectors, the drift stream MODE0, projected targets, ten particle seeds
+of ours. Fourth: the study runs in STAGES, with a rule for its verdict that was fixed before any run. Background: consultations 30, 45, 47 and 50, and
+the v5.21 section above for the ensembles. The older question stays: how much of our lead over B-E, C-E and RRA on the historical plant rows is the
+filter and its recall, how much is what we are told (change points, prior, noise), and does a better emulator change the gap between the methods?
+Descriptive: no pass or fail, the rows were used many times and E was chosen after looking at them, so nothing in it is a confirmation.
+
+calib/, the file in use, `tools/compare_brpc_plantsim.py` (the earlier comparison, "s13") and the other tools/ stay as they are and are only imported;
+what the paper's runner needs is replaced at run time. The code was written while v5.21 ran, with A and Ac on the plant's responses and stand-in
+networks (training seeds 9450-9459, which learned A's curve + noise) on artificial ones. After v5.21 had been read, its ensembles met the plant's
+responses here in one check only (`t_study`: our filter against v5.21's, bit for bit); NO ERROR OF THETA OF A PAPER METHOD WITH E WAS COMPUTED before
+the study.
+
+**Commands** (repository root; python = `conda run -n BRPC python`, on the Mac `.venv/Scripts/python`; by hand with OMP_NUM_THREADS=1)
+
+    BRPC_V522_STAGE=1 bash tools/mac/job.sh start v522-1 -- bash figs/recall/logs/s22_v522_run.sh
+                                                                                          stage 1: six workers (BRPC_V522_WORKERS), figs/recall/s22/stage1; only
+                                                                                          after v5.21's report is there. Read figs/recall/s22/stage1/tables.md
+    BRPC_V522_STAGE=2 bash tools/mac/job.sh start v522-2 -- bash figs/recall/logs/s22_v522_run.sh
+                                                                                          stage 2, when stage 1 has ended: figs/recall/s22/stage2
+    BRPC_V522_DEV="--networks /a/development/folder/of/v5.21 --streams 9600" BRPC_V522_OUT=/some/folder BRPC_V522_WORKERS=2 BRPC_V522_STAGE=1 \
+        bash figs/recall/logs/s22_v522_run.sh                                             development with stand-ins and artificial responses
+    BRPC_V522_DEV="--plant --methods C-E" BRPC_V522_OUT=/some/folder BRPC_V522_STAGE=3 bash figs/recall/logs/s22_v522_run.sh
+                                                                                          development with A and Ac alone on the study's streams
+    python -m tools.recall_compare.test_v522 [t_paths ...]                                the checks (BRPC_V522_STANDINS, BRPC_V522_SMOKE, BRPC_V522_SMOKE_PLANT)
+    python -m tools.recall_compare.faults_v522 [number ... | from-to]                     faults the checks have to catch
+
+Both kinds of development launch take `--arms`, `--particles N`, `--splits N` and `--methods`, and stage 3 too, the full design below; each stage
+writes to `stage<N>` in the folder. The study takes a stage, 1 or 2, and nothing else: seeds, splits, ensembles and configurations follow from it. The
+launcher sits in the gitignored figs/: `git add -f figs/recall/logs/s22_v522_run.sh`. The study needs committed files, that launcher and v5.21's
+freeze.json and E_*.npz among them.
+
+**Files.** `emulators.py` A, Ac and E for the paper's runner; `streams.py` runs, streams, MODE0, artificial responses; `methods.py` the eight
+configurations and the settings of the detectors, noise per batch, projected targets, alarms, comparison with s13; `particles.py` our filter;
+`ours.py` flat, veto, free, free-q, the grid beside them, constant theta, replay of alarms; `stages.py` which runs, jobs and configurations a stage
+has; `run_v522.py` manifest, guards, jobs, command line; `summary.py` from the records to the numbers and the text, with `scores.py` (scores,
+averages, contrasts, the rule, the outcome) and `report.py` (tables.md); `test_v522.py`; `faults_v522.py`.
+
+**Stages** (fourth amendment). In stages 1 and 2 NOBODY is told a change point: ours is free and free-q, the grid beside them, and the paper's methods
+run with their own detectors.
+
+| stage | emulators | the paper's methods | runs | jobs | runs of the paper's methods |
+| --- | --- | --- | --- | --- | --- |
+| 1 | A, Ac | published, prior, prior fixed, prior matched and all other settings of the detectors: 24 configurations | PAPER and MODE0 particle seeds 0-9; P20 and R4 splits 400, 410, 420 | 201 | 888 |
+| 2 | A, Ac, ensembles 1, 5, 9, 13, 17 | the first four of these per method: 12 | the same with particle seeds 0-2 | 265 | 882 |
+| 3 | A, Ac, all twenty | everything below, change points given too | all below | 1,559 | 7,980 |
+
+Stage 2 runs after stage 1 whatever that shows. Stage 3 is not part of the study: it needs a new amendment that names the cells, and runs in
+development launches alone. What follows on given boundaries, matched cells, flat, veto, constant theta, the replay, R20, P4 and the outcome belongs
+to it.
+
+**The rule** (fixed before any run). On a stream and under an emulator D = RMSE of theirs - RMSE of free, theirs being the lowest of their
+configurations there, paired by run.
+
+    clear for one side     |D| >= 0.05 min, every run has that sign, and |D| >= 2 standard errors over the runs
+    level                  |D| <= 0.02 min and 2 standard errors <= 0.05 min            otherwise unclear
+    clear overall          PAPER, P20 and R4 give the same verdict under A; under E the mean of the five ensembles gives it too, with at least four of the five on that side;
+                           free within 0.02 min of the grid
+
+A's verdicts are stage 1's (ten particle seeds, 24 configurations), E's stage 2's. Before stage 2 the overall verdict is "open". Level on every stream
+is no clear result, so "unclear" overall, and the text says that it is this case. PAPER's standard error is particle noise only, and "clear" means
+clear on these rows; both stand beside the word. Ac decides nothing: the column Ac - A comes before any sentence. MODE0 has a section of its own and
+no verdict.
+
+**The tables.** Whoever is told the change points says so in the name, in every table. On R4 (R20, P4) only the lowest configuration stands beside
+free, the others are in one table at the end. The text of stages 1 and 2 has no word on recall: neither filter that ran uses the past.
+
+**Emulators.** A the file in use. E v5.21's twenty ensembles, one by one, by the digests of `figs/recall/s21/freeze.json`. Ac = A at theta clipped to
+[1, 30] min, as E clips it; the particles still move where they like. All that the runner knows of the emulator comes from two globals of its module:
+
+    emu       PlantEmulatorNNStd.predict(x [B, 5], theta [N, 1]) -> [B, N]            B-E, C-E, RRA, everywhere
+    nn_std    predict_y_s_from_Xfull_s([M, 6])                                       inside emu; and _sim_func_std_np: the types da, bc, paper_pf
+              .model, through PlantEmulatorNNStdTorch.predict and .sim_func          the OGP methods (they need a GPU here)
+
+`emulators.installed` replaces the two and the torch class for one run. E's stand-in takes the runner's standardised row back to raw units and
+minutes, clips, builds the nine features and averages the five networks in double precision; its numbers are those of
+`recall_nine.networks.Emulators.at` bit for bit. While E is installed every evaluation of A's network raises, and is counted, because the runner
+catches exceptions in one place; the run stops if there was one. The documented second shape of PlantEmulatorNNStd (one theta per row) cannot be
+reached in the runner: its first case catches such a call and gives [B, B]; the replacement does the same. Two savings that change no bit: E keeps the
+values of a row under a set of particles (the last 12 sets; a third fewer evaluations for B-E and C-E, a seventh for RRA), and it evaluates 512 rows
+at once instead of 4,096 (a fifth faster).
+
+**Runs of the full design.** PAPER with the particle seeds 0-9; R4 and P20 with s13's splits 400, 401, 410, 411, 420, 421; R20 and P4 with 400, 410,
+420; particle seed = split id. That is 28 runs per method, configuration and emulator, on 19 streams. MODE0, the paper's drifting mode (mode 0 of the
+file, 20 rows, original order, particle seeds 0-9), adds ten: theta moves from row to row, the truth of a batch is the mean theta of its rows, as in
+the paper's runner. MIND THE DIFFERENCE FROM v5.21: its R4, R20 and P4 leave out B's calibration rows (R4: 11 batches per visit, 264 in all), s13's
+have all rows (12 and 288). Our filter's numbers on these streams are therefore not v5.21's, although the filter is; P20 has the same rows in both.
+
+| cell | boundaries | prior | noise | emulators |
+| --- | --- | --- | --- | --- |
+| published | detector | [3, 21] | 0.05 | A, Ac, all twenty |
+| boundaries | true | [3, 21] | 0.05 | A, Ac, five |
+| prior | detector | [1, 30] | 0.05 | A, Ac, five; its alarms go into the replay |
+| both | true | [1, 30] | 0.05 | A, Ac, five |
+| fixed | true | [1, 30] | 0.10 | A, Ac, five |
+| matched | true | [1, 30] | s_t | A, Ac, all twenty |
+| prior fixed | detector | [1, 30] | 0.10 | A, Ac, five |
+| prior matched | detector | [1, 30] | s_t | A, Ac, five |
+| other settings of the detector | detector | [1, 30] | 0.05, some 0.10 or s_t | A (stage 1: A, Ac) |
+| on MODE0: published and prior | detector | [3, 21], [1, 30] | 0.05 | A, Ac, five |
+
+The five are the ensembles 1, 5, 9, 13, 17. The settings: C-E warm-up 1; warm-up 1 with threshold 0.10 and kappa 0.10; warm-up 2; warm-up 1 with noise
+0.10. B-E lambda 20; margin 0 with cooldown 0; both; both with noise 0.10. B-E and RRA a constant hazard of 0.02 per batch, noise 0.05 and s_t. RRA
+with noise 0.10 is the cell "prior fixed". The code's hazard is 1 / (lambda + run length in rows), lambda = 200 as published, so what the second
+amendment calls hazard 1/20 is lambda = 20. The runner reads all of this from one dictionary per method; `methods.detector` changes the entries for
+one run, and every run checks what its detector really had. With true boundaries C-E's discrepancy and detector change nothing (found in s13): they
+are left out there, which gives the same numbers in a tenth of the time.
+
+**Noise per batch.** s_t^2 = max(0.10^2, min over the 1,201 points of SSE_t / N), from the emulator under test: `Shared.s2` of our filter, bit for
+bit. The runner reads its noise from one place (`cfg.model.sigma_eps`) whenever it needs it; a subclass of its calibrator sets s_t there before batch
+t. Everything follows: particle weights and moves, expert masses, and, set separately, the noise in the exact discrepancy of experts born earlier.
+RRA's discrepancy fits a noise of its own, as in the runner.
+
+**Ours: a particle filter.** The model is unchanged: from batch to batch theta takes a Gaussian step q inside the box or, with probability h = 0.02,
+is drawn anew from the box; prior of a segment 0.25 U + 0.75 history; veto, fingerprints and selection as before. New is only how 1,024 particles are
+drawn (`particles.py`). At every step systematic ancestors, then a fixed share p = 0.25 of the particles, a random subset, is redrawn at stratified
+places of the box, one in each of 256 strata; the others take the Gaussian step. Importance weights bring back the model:
+
+    v = h / p = 0.08 for a redrawn particle, (1 - h) / (1 - p) = 1.307 for the others
+    evidence of a batch   (1/M) sum v_i L(theta_i), unbiased      weights   proportional to v_i L(theta_i)      smoother   these weights, density of the model (h)
+
+The old filter redrew M h = 20 particles, so after an unmarked change few or none was near the new level. The emulator is evaluated at every particle,
+E through the same ensemble as in the paper's runner. Ten particle seeds on PAPER and MODE0, each paired with the paper's methods' run of the same
+seed, one on every redraw; the same for all emulators, for true, detected and no boundaries. With p = h it is v5.17's particle arm with its scheme
+"redraws", bit for bit.
+
+THE GRID (1,201 points, v5.21's filter as it is, "flat grid" and "veto grid"; the same without boundaries, "free grid" and "free-q grid") runs beside
+it with the same segments, noise and selection. It has a table of its own: RMSE of both, their difference, the root mean square distance of the two
+trajectories, the difference in the first batch after a change. No gap, step, outcome or gain uses it. Where the RMSE, mean over the runs of a stream,
+differ by more than 0.02 min under an emulator, the particle numbers of that law, stream and emulator are not used: "-" there and in everything that
+needs them, "not decided" for an outcome, and a sentence in bold. Constant theta stays on the grid: inside a known segment, uniform prior on [1, 30]
+at its first batch, then the product of the batches' likelihoods, no recall. Particles and grid stay in [1, 30], so Ac is A for all of them.
+
+**No change point given.** "free": the filter above once over the whole stream, uniform start on [1, 30], no segment, no history, no veto. "free-q":
+three of them with q = 0.05, 0.4833 and 2.0 min per batch; the estimate after batch t is the mean of their posterior means with weights exp(sum of
+their log one-step evidences up to and with t), nothing forgotten, same s_t for all three. As s_t comes from the responses that evidence is a
+pseudo-likelihood score. free-q costs three times free. Beside them the paper's methods with their own detectors. `tables.md` begins with this part
+and says what may be said: the arms were chosen after an independent review had looked at the historical rows, with their approximate result known; on
+PAPER and P20 the published settings stand against ours directly; on R20, R4 and P4, where the published detector is outside its design, the lowest
+configuration alone, the one with the lowest RMSE of all that ran on the stream, chosen on the scored rows and so in favour of the paper's methods.
+free uses no history, so nothing of this is evidence for recall. The results are those of the authors' published code: its runner takes the mass of a
+new expert from the existing experts' predictive likelihoods, the paper's Eq. 30 from the new expert's own.
+
+By batch since the change (first, second, third, fourth and later; the stream's first segment apart). For every true change: did the method renew
+theta in the change batch itself, later in the segment, or never, and the error of the change batch in each case. The methods can restart in the
+alarming batch, and then estimate it from the prior and this batch alone.
+
+PROJECTED TARGET: for every level the theta in [1, 30] that minimises the squared error of the emulator under test over all 200 rows of the level. All
+scores are given against it too; it is a second yardstick estimated from labelled rows, not a split of the error into shares.
+
+**The replay.** An alarm counts if it renews theta: "full" (B-E, RRA) and "wcusum" (C-E); "delta_only" (B-E renews the discrepancy alone) does not.
+The new expert sees the batch of the alarm first, in all three methods, so our new segment begins with that batch. Nothing earlier is corrected. The
+errors are taken against the true visits. It is the only arm that asks whether borrowing helps when the changes are found imperfectly (the second
+amendment had dropped it, the third brought it back).
+
+**Scores and averages.** Every run is scored alone over all its batches, RMSE per run, then the mean over runs. PAPER and MODE0: particle seeds, then
+ensembles; E's run beside A's with the same particle seed; SD and range over the ensembles, and beside them, never mixed in, the SD between particle
+seeds inside an ensemble. Other streams: splits, stream seeds, ensembles. The headline streams PAPER, P20 and R4 are never pooled. For M matched and
+emulator e:
+
+    whole = M - veto      filter = M - flat      recall = flat - veto      interaction = the gap under E - the gap under A
+
+The way from published to matched is given in both orders of boundaries and prior; what depends on the order ("crossed") belongs to neither.
+
+**The outcome** (stage 3). The specification gives no number that decides between its three sentences; the rule taken here before any result: a
+direction ("theirs larger", "ours larger") if the mean interaction and at least 16 of the 20 ensembles have it, otherwise "gains alike". The rule does
+not look at the size. The gap to veto holds the filter and recall, so the sentences do not call it recall, and "narrows" or "widens our advantage" is
+said only where ours has the smaller error under A and under E.
+
+**Order and guards.** Six parts; a part starts when all jobs of the part before have ended (jobs in stages 1, 2 and 3):
+
+1. ours (26, 12, 38): our filters, the grid beside them, s_t and the projected targets for one run; in stage 3 those with boundaries and constant
+   theta too. The jobs of PAPER, and of MODE0, compute the same grid once per particle seed; the summary stops if two of them differ, or if two
+   particle seeds have the same estimates.
+2. ends (48, 108, 980): published, in stage 3 matched too. A and Ac first, then the ensembles; long jobs first.
+3. settings (48, 0, 84): the other settings of the detectors.
+4. drift (30, 36, 120): MODE0.
+5. cells (48, 108, 336): the other configurations; in stage 3 the replay.
+6. summary (1): `summary.json`, then `tables.md`.
+
+Every stage refuses to start until `report.json` and `report.md` of v5.21 are there; it does not open them. Stage 2 starts only when stage 1 is over
+beside it, with its text, made by the same code of the runs and on the same streams; A and Ac ran in both, and the summary stops unless every one of
+their scores is the same in both. A run stops if it was given true change points without being a cell that is told them, or the other way round, and
+if it did not draw with its own particle seed. Every job makes the manifest again (code, launcher, specification, data, s13's records, networks,
+versions, constants) and compares. Every run with A that s13 holds is compared with s13 before its job may end. E on the plant's responses needs the
+study's freeze record, by digest, at the run itself; a development record is refused. A job that needs some of the twenty hands the filter's guard the
+freeze record cut to their networks, names and digests unchanged. The summary makes every stream again, compares digest, truths and runs of every
+record with the design, and stops if one is missing. Neither the log nor a job's words hold a result.
+
+**When something changed during a launch.** As for v5.21: restore the file (chmod 644 for a launcher made executable, the old versions for a library),
+then the same command; finished jobs stay. THE SUMMARY HAS ITS OWN KEY: scores.py, report.py and summary.py are not in the manifest of the runs, no
+job but the summary imports them. After a correction there, committed: delete `summary.json` and `tables.md` of the stage, the same command; no run is
+made again. The record (`made_by`) and the last table of the text name the digests of the three files and the commit, and stage 2's text says if stage
+1's was made by other code (then make that again too).
+
+**Random numbers.** The runner's own, by the particle seed; the emulator and the noise per batch draw none. Our filter: `particles.key`, one pair per
+stream and repetition, the repetition being the particle seed on PAPER and MODE0. Artificial responses: those of `make_real_stream(response="emu")`;
+on MODE0 A's curve at every row's own theta + 0.10 e.
+
+**Choices the specification leaves open** (defaults taken before any run of the study; those that belong to the amendments after v5.21 had been read)
+1. The rule for the outcome, above.
+2. The noise in the exact discrepancy follows s_t too, also for experts born earlier. With a constant 0.10 this is the runner's own option bit for
+   bit.
+3. Constant theta uses the grid's trapezoid weights for the uniform prior, as flat does; `diag_constant_theta` used equal weights.
+4. The replay with Ac's alarms uses A's curves and noise, which are Ac's inside [1, 30]. Constant theta is not replayed.
+5. An alarm at batch 0 is the start of the stream.
+6. The grid's and constant theta's one run on PAPER stands beside every particle seed. s13's own "ours" was the old particle filter with other random
+   numbers; ours equals it up to Monte Carlo noise only.
+7. The weight of a particle is that of the component it was drawn from, h / p or (1 - h) / (1 - p), as the amendment says, not the density ratio at
+   its place. The start of a segment and the draw from a borrowed prior are the existing ones. The flat and the borrowing filter are replayed at n = 1
+   .. 6 with the generator of the batch and go on afterwards, as in v5.17's arm.
+8. SDs with n - 1; the SD inside the ensembles pooled as a root mean square.
+9. The mass outside [1, 30] is that of the weighted particles after each batch, all experts together.
+10. s13's records are not in git; the manifest holds one digest over the folder.
+11. Where a difference is exactly 0 (the recall part on PAPER and P20: no level comes back) an ensemble counts neither as above nor as below 0, and
+    the label is "gains alike".
+12. The limit of 0.02 min is applied per law, stream and emulator, to the replays too; a mean over ensembles is open as soon as one of them is.
+13. "All configurations that ran" for the lowest one: those with the method's own detector (stage 1: 24 under A and Ac; stage 2: 12; stage 3: 24 under
+    A, 12 otherwise). Those that are told
+    the true boundaries are not among them. E's lowest is the one with the lowest mean over the five.
+14. The first segment of a stream is a bin of its own by batch since the change ("start"), not n = 1 to 4. The change-batch table pools the changes of
+    all runs, because a run may have none of a case. A renewal of B-E's discrepancy alone is no restart of theta.
+15. The constant hazard of 0.02 is the runner's own hazard type "constant" with lambda = 50. Everything else stays as published.
+16. Projected targets are searched on 0.1 min, then on 0.001 min; Ac's are A's.
+17. The table of all configurations gives E over the five and over all it has, so that an endpoint is never read over twenty beside a cell over five.
+18. Stage 1 runs the other settings of the detectors with Ac too, because Ac - A is asked for the lowest configuration, which may be one of them.
+    MODE0 has the published settings and those with prior [1, 30] in every stage, as the second amendment says.
+19. Under E the D of a run is the mean over the five ensembles, and the standard error is that over the runs. An ensemble is on a side by its own mean
+    D.
+
+**What the study cannot tell.** One plant, 1,200 rows used many times, one physical stream behind PAPER and redraws of its rows behind the others, a
+second one behind MODE0. E was chosen on these rows. RRA's mean of Table 1 is not reproduced by s13 (1.499 against 1.048) and B-E's only in the
+median, and the masses of s13's experts are not those of the paper's formulas: `tables.md` says all three first. The twenty ensembles share their
+simulator rows; their spread is that of training alone.
+
+**Checks** (`test_v522`, 363 checks with those of three finished development launches, 29 minutes).
+
+- EMULATORS: E in the runner against `Emulators.at` bit for bit and by hand from the networks' weights; clipping; double precision; both shapes; the
+  torch class with its gradient; the cache; everything back in place after a run.
+- PATHS: every use of the runner's emulator in the text of `run_plantSim`, all holders of A's network in the process, and B-E, C-E, RRA, DA, BC and
+  the paper's particle filter run with E under a counter on A's networks: no call; a call that is swallowed stops the run.
+- MODE0: C-E as published on it through the harness is the runner's own run of mode 0, bit for bit.
+- NOISE: s_t against our filter's; every update of every particle filter in short runs of all three methods has the batch's s_t, and its log
+  likelihoods and weights are recomputed by hand.
+- THE DETECTORS' SETTINGS: written out a second time from the specification and compared with what each run's detector had; the hazard at every call
+  inside the runner against 1 / (lambda + rows) or 0.02.
+- S13: C-E and B-E in full runs, value by value; a change in the last digit is noticed.
+- REPLAY: at every alarm the particles are new and the alarm's batch is the first they see. Change batches by hand.
+- OUR FILTER: one step from 64 weighted particles against the grid's transition, 20,000 times; the evidence, flat and borrowing, over an unmarked jump
+  against the grid's exact value, 6,000 times (1.002 +- 0.004 and 0.996 +- 0.004 of it); the smoothed laws against the grid's; with p = h v5.17's arm
+  bit for bit at 288 queries and 276 stored laws; four repetitions under true, late and missed boundaries, with A and with an ensemble: 0.03 min (root
+  mean square) from the grid's estimates, their mean as near to it as Monte Carlo error alone allows, a stream's RMSE within 0.008 min of the grid's.
+  Redraws of h alone are 0.086 min away under missed boundaries.
+- FREE AND FREE-Q: the grid by hand in minutes with dense matrices, estimates, weights and evidence; particles 0.01 min from it, their log evidence of
+  a batch within 0.6 at the changes too; with A on the plant the grid gives the independent review's numbers, from other code: PAPER 0.695 and 0.692,
+  MODE0 0.872 and 0.769.
+- THE GRID AND CONSTANT THETA: v5.21's filter bit for bit; constant theta by hand, and outside the tests on all 30 redraws of s13: 0.741 min on R4 and
+  0.627 on P20, consultation 31's numbers.
+- E ON THE PLANT (`t_study`): the study's own launch loads the twenty ensembles; on the grid flat, veto, noise and firing with two of them on s13's
+  PAPER, P20 and R4 are those of `recall_refit.filters.record` with the networks as `recall_nine` loads them, bit for bit (4,896 values; once outside
+  the tests for all twenty on the same three streams), and the particles keep to that grid. No error of theta is computed.
+- SCORES, projected targets, contrasts, both orders, the best setting, the limit of 0.02 min and the report by loops on made-up tables; the grid
+  changes nothing but its own table.
+- THE RUNNER: a small launch job by job, spoiled records one after the other, a summary from made-up records of a design with several particle seeds
+  and splits, the launcher with a stand-in python. The summaries of a finished development launch of stages 1 and 2 were recomputed from the records
+  by a script that shares no code with the package, the rule and the verdicts included: 21,031 numbers, none different; the launch had been killed
+  once and resumed.
+- THE STAGES: jobs, runs and configurations of both written out a second time from the amendment; the rule on examples made by hand (clear, level,
+  unclear, streams that disagree, a stream that is missing, a filter too far from the grid); stage 2 beside no stage 1, an unfinished one, one on
+  other streams; a record that differs from stage 1's in the ninth digit; the summary made again by other code while the runs' manifest stays; that no
+  job of a run imports the summary's files.
+- THE TEXT of both stages on made-up numbers: Ac - A before any sentence, no word on recall, every arm that is told the change points marked in every
+  table, on R4 the lowest configuration alone beside free.
+- CHANGE POINTS AND SEEDS OF A RUN: a run with its own detector that was given the true changes, a cell that is told them and misses one or restarts
+  elsewhere, another particle seed: each stops at the job.
+- FAULTS: `faults_v522` changes a copy of the package, the launcher or the specification in 321 ways; every fault made a check fail or stopped the
+  code by its own words.
+- S13 AGAIN: theta, SD and alarms of A's runs against the saved ones. All 420 runs that s13 holds (28 per method, five cells) with the code before the
+  amendments: 117,620 values (B-E 39,383, C-E 39,158, RRA 39,079). With the code before the stages C-E again in full (39,158), B-E and RRA on particle
+  seed 0 of PAPER with all five cells (1,257) and B-E with prior [1, 30] on eleven more runs of PAPER, P20, R20 and R4 (2,876). After the stages,
+  which added to `methods.py` the check of a run's change points and seed: C-E on the study's three runs of P20, 741 values. None differs. The cells
+  matched, prior fixed and prior matched, the settings and MODE0 have no counterpart in s13.
+- THE SETTINGS OF C-E AND B-E against the independent review's 120 runs with other code (RMSE and RMSE of the change batch): the same to 1e-14. RRA's,
+  and the constant hazard, were not in that review.
+- PARTICLES AGAINST THE GRID with A on all 38 runs of the study: the mean RMSE of flat, veto, free, free-q and of the replays with C-E's alarms differ
+  by at most 0.0055 min on every stream (limit 0.02), those of the first batch after a change by at most 0.011.
+
+**Time.** Seconds per run on the Mac (8 cores, 6 of them fast) beside other processes. A: medians of the reproduction over all runs of the arm for the
+five cells that s13 holds; the two "prior" cells with other noise by their ratio to "prior" in the last development launches. E: A's plus the extra
+time of E in the development launches (measured on PAPER and either R4 or R20; the other streams taken as the nearest of these). Smallest to largest
+of the eight cells:
+
+| | PAPER, A / E | P20, A / E | R4, A / E | R20, A / E | P4, A / E | MODE0, A / E |
+| --- | --- | --- | --- | --- | --- | --- |
+| RRA | 50-57 / 108-182 | 57-66 / 119-190 | 133-165 / 193-289 | 28-37 / 85-162 | 196-264 / 286-371 | 23 / 78 |
+| B-E | 28-38 / 60-86 | 27-39 / 60-86 | 44-60 / 78-103 | 20-27 / 50-80 | 53-87 / 87-129 | 15 / 35 |
+| C-E, its detector | 12 / 18-25 | 12 / 18-26 | 7 / 19-21 | 8 / 13-21 | 10 / 21-24 | 6 / 14-15 |
+| C-E, true boundaries | 1 / 7 | 1 / 7 | 1 / 7-8 | 1 / 7 | 2 / 7-8 | - |
+
+Ours, PAPER, A / E per ensemble: flat and veto together 3 / 24, free 0.7 / 6.6, free-q 2 / 20; the grid 0.1; about 3 s per ensemble for its curves and
+2.6 for its projected targets. About 5 s of start per job. Processor time and time with six workers, when nothing else runs and the machine does not
+sleep:
+
+| | processor hours | of these RRA, B-E, C-E, ours | six workers |
+| --- | --- | --- | --- |
+| stage 1 | 8.2 | 4.0, 3.2, 0.9, 0.1 | 1.4 hours |
+| stage 2 | 18.1 | 11.2, 4.9, 1.5, 0.6 | 3.0 hours |
+| the full design | 185 | 112, 48, 9, 8 (starts and replays 7) | 31 hours |
+
+The longest job takes 14 minutes. RRA's time is the fit of its Gaussian process, which cannot be made faster with the same numbers. Memory up to 1.3
+GB per worker.
