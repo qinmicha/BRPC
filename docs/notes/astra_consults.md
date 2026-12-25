@@ -3767,3 +3767,29 @@ No files changed, networks trained, or study seeds run. The additional numerical
 
 ### Action
 docs/notes/v526_spec.md, amendment: one small stage (PAPER, R4 beside it), INV0 and INV10 side by side, FWD10 added, the question "can the filter be dispensed with" first, no combined SE, coverage at 5-25 min.
+
+## Consultation 55 (2026-12-25, Chicago): code review of v5.25
+
+### Question
+Review code before a study run, in this repository (BRPC, branch recall-v5.2, last commit). Read-only: change nothing, do not start the study, run no scored stream (seeds 1090-1092, 1080-1082, splits 500-529 and those the spec scores).
+Code: tools/recall_memory/, figs/recall/logs/s25_v525_run.sh, and tools/recall_compare/{__init__,emulators,particles}.py. Specification: docs/notes/v525_spec.md (its amendment wins); consultation 52 in docs/notes/astra_consults.md is your previous advice on it; the coder's choices are in tools/recall_memory/WORKDOC.md. One review already found no fault that affects the result.
+Find what would make a conclusion wrong or unfair: use of future data or of knowledge other arms lack; wrong Gaussian-process algebra, noise, checks or weights for the borrowed discrepancy; the paper's methods run or forecast differently from their own runner, or the best configuration chosen unfairly; the repeated observation not left out everywhere; scores, intervals, pairing or readings that differ from the spec; a report sentence that claims more than was measured; a launcher or resume fault that would lose or mix results.
+Answer with numbered findings, each with file:line, a concrete failure and severity (must fix before the run, or can wait), then one line: ready to run or not. Be concise.
+
+### Answer
+1. **Must fix before the run** — `tools/recall_memory/test_v525.py:757–760`. The mandatory grid check asserts only arms 1–4, excluding W despite its role in reading 6. It also reverses the specified denominator. A mock comparison passed with W differing by 16.7% and another passed with arm 4 differing by 1.005%.
+
+2. **Must fix before the run** — `tools/recall_memory/memory.py:188–191,204–209`, `scores.py:52`. Arms 1k and 3k receive advance knowledge of the first boundary. Their N1 and ALL sensitivity comparisons include that privileged forecast. Exclude it from all four sensitivity arms. The primary readings are unaffected.
+
+3. **Can wait** — `tools/recall_memory/report.py:58–61`. The success sentence attributes the entire arm 4/Best advantage to memory. I verified with invented scores that all readings can pass while memory *increases* PRED RMSE by 3.2% against arm 1. Attribute the incremental effect using arm 4/1 or 3/1.
+
+4. **Can wait** — `tools/recall_memory/run_v525.py:166–169`, `figs/recall/logs/s25_v525_run.sh:35–41`. A missing manifest can be recreated over existing results. The launcher then skips nonempty files, including an old report, potentially declaring success under a different manifest.
+
+5. **Can wait** — `figs/recall/logs/s25_v525_run.sh:47,61`. The worker override accepts values above two, violating the specification’s concurrency limit. The default is correct.
+
+6. **Can wait** — `tools/recall_memory/scores.py:150–152`, `report.py:149–154`. The kernel sensitivity discards measures b and c despite amendment 2 requiring all three measures for every arm.
+
+**Not ready to run.** Reviewed `cf8a087` read-only. No streams were run.
+
+### Action
+All six points are fixed before the run (commit after this one).
