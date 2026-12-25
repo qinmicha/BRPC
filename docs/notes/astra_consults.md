@@ -3719,3 +3719,51 @@ Read-only review completed. No files changed and no seeds were run.
 ### Action
 docs/notes/v524_spec.md, Amendment 2: gate at d = 5 by the factorised family and repeated jump integrals, every reading at two particle budgets, configuration 4 for the
 paper's methods, the upper interval end below 1 against every eligible configuration, constants beside family D, GM / GS required at d = 5. The filter is unchanged.
+
+## Consultation 54 (2026-12-25, Chicago): v5.26, a model that predicts theta directly
+
+### Question
+You are consulted on the online calibration project in this repository (BRPC, branch recall-v5.2). Read-only: change nothing, run no study seeds (1090-1092, splits 500-529).
+The owner asked why we do not directly train a model that predicts theta (customer interarrival time) from the inputs and the response. Read docs/notes/v526_spec.md, the design of that baseline (pilot scripts and numbers in /private/tmp/claude-501/s/202570774666/scratchpad/v526_design/), and for context docs/notes/v522_spec.md with its fourth amendment and tools/recall_compare/.
+Questions:
+1. Is the form right (ratio network over 30 levels with theta as an input; a batch as the sum of log ratios divided by 1 + (N-1) rho), and is it a fair representative of "directly predict theta", or would a reviewer say we built a weak opponent? Which stronger but still simple inverse model would they name?
+2. Is INV10 (trained with response noise 0.10) rightly the main one and INV0 the alternative, given that the choice was made after a pilot on artificial data and the plant's noise is part of our own filter's knowledge?
+3. Is the 2 x 2 comparison (inverse or forward, batch alone or in the filter) clean, and the rule for "better" sound? Any leak of plant rows?
+4. Is anything larger than needed? The owner asked for a small exploratory run. What can be cut?
+Separate must-fix from optional; answer concisely with numbered points and file references.
+
+### Answer
+**Keep the ratio network.** It is a credible inverse baseline. The biggest reviewer risk is making INV10 alone represent the entire inverse approach when the pilot already suggests INV0 could be considerably stronger on this plant.
+
+#### Must-fix
+
+1. **Qualify the mathematics.** Candidate θ as an input is legitimate. The network learns a posterior over candidates without receiving the true θ at inference. The product of \(q_i/\pi\) is correct under conditional independence and an independent simulator design. Between integer levels, the ratio is a learned interpolation. Dividing by \(1+(N-1)\rho\) is reasonable empirical tempering, with no guarantee that \(\rho\) represents an actual correlation. The single-network log probabilities of −1.15 versus −1.57 support the shared-logit architecture. [v526_spec.md:11–32](docs/notes/v526_spec.md#L11) · [pilot inv.py]( /private/tmp/claude-501/s/202570774666/scratchpad/v526_design/inv.py#L94) · [p02.txt]( /private/tmp/claude-501/s/202570774666/scratchpad/v526_design/p02.txt#L14)
+
+2. **Fix the batch cross-validation.** The pilot pools out-of-fold predictions across folds before constructing batches. I verified that each fold contains only 5–13 held-out rows per level. Every 20-row batch therefore mixes different fitted ensembles, weakening the shared-error effect that \(\rho\) is intended to correct. Reaggregating saved predictions into same-fold four-row batches gave INV10 RMSE 0.87 versus the pilot's 1.05. Validate using one fitted ensemble per held-out batch, or retain the pilot constants as exploratory choices and remove the mandatory reproduction thresholds. [p03_levels.py:30–54]( /private/tmp/claude-501/s/202570774666/scratchpad/v526_design/p03_levels.py#L30) · [v526_spec.md:99–100](docs/notes/v526_spec.md#L99)
+
+3. **Give INV0 equal prominence.** INV10 is defensible as the primary comparison under the filter's assumed noise. But 0.10 originates from the old emulator's error on 24 held-out simulator rows. It is not measured plant observation noise. The pilot makes the distinction consequential.
+
+   | Pilot RMSE, minutes | INV0 | INV10 | FWD |
+   |---|---:|---:|---:|
+   | Clean simulator, 20 rows | 0.52 | 0.69 | 0.47 |
+   | Clean simulator, 4 rows | 0.64 | 1.05 | 0.75 |
+   | Added noise 0.10, 4 rows, θ≥10 | 9.23 | 0.89 | 0.86 |
+
+   The artificial pilot justifies robustness testing. It cannot establish which noise assumption fits the plant. Report both upfront and reserve an unqualified forward-superiority claim for agreement against both. [dim_real.py:100–103](calib/recall/dim_real.py#L100) · [p07.txt]( /private/tmp/claude-501/s/202570774666/scratchpad/v526_design/p07.txt#L2) · [p06.txt]( /private/tmp/claude-501/s/202570774666/scratchpad/v526_design/p06.txt#L6)
+
+4. **Keep the 2×2, clarify its interpretation.** The shared filter and absence of supplied change points are sound. FWD alone adapts its noise to current responses, so this compares complete estimation procedures. Use fixed-noise FWD10 if claiming to isolate model form. Add the missing direct contrast **INV alone versus FWD free**. That answers whether the owner could dispense with filtering. Remove the claim that FWD's batch estimate can only be beaten through emulator misspecification. [v526_spec.md:36–41,66–79](docs/notes/v526_spec.md#L36) · [filters.py:48–58](tools/recall_refit/filters.py#L48)
+
+5. **Repair the verdict and coverage rules.** The 0.05-minute threshold and four-of-five agreement are reasonable descriptive conventions. Report training-draw and particle variability separately. The proposed crossed SE double-counts the interaction component. Keep MODE0 outside the verdict as in v5.22, since θ varies within its batches. Most importantly, continuous central intervals cannot cover θ=30. PAPER's maximum coverage after excluding change batches is \(46/55=83.6\%\), making the proposed 85% threshold impossible. Judge coverage at 5–25 minutes and report 30 separately. [v526_spec.md:71–83](docs/notes/v526_spec.md#L71) · [v522_spec.md:100–107](docs/notes/v522_spec.md#L100) · [exact.py:36–46](tools/recall_grid/exact.py#L36)
+
+6. **Correct the leakage wording.** I verified zero input-vector matches between all 2,400 plant rows and all 2,000 simulator rows. I found no plant-response training leakage into the inverse networks. However, the audit reads actual responses, and even artificial stream construction loads and standardizes them before replacement. Plant inputs and true trajectories also inform the pilots. Describe this as historical exploratory evaluation with frozen models. Keep whole-level targets strictly post hoc. [d00_facts.py:23–47]( /private/tmp/claude-501/s/202570774666/scratchpad/v526_design/d00_facts.py#L23) · [dim_real.py:730–742](calib/recall/dim_real.py#L730) · [streams.py:95–105](tools/recall_compare/streams.py#L95)
+
+#### Optional improvements and cuts
+
+7. **The strongest simple reviewer suggestion is Deep Sets** — a small shared row encoder, mean pooling plus batch size, and a regression head predicting θ. Train on resampled same-level simulator subsets, splitting rows before assembling sets. Limited in-box support is a genuine weakness, but “cannot be trained” overstates it. A bin-integrated mixture-density network is another viable alternative. I would leave both for follow-up. Also drop the leave-level sensitivity unless omitted classes are removed from the training softmax denominator. Currently they remain negative examples. [v526_spec.md:14–16,88–90](docs/notes/v526_spec.md#L14) · [inv.py:96–114]( /private/tmp/claude-501/s/202570774666/scratchpad/v526_design/inv.py#L96)
+
+8. **Make the exploration smaller.** Keep PAPER, five matched training draws, three particle seeds, INV0/INV10/FWD alone and free, NAIVE alone, A free, and the grid check. Keep R4 as an optional robustness table. Cut stage 2, MODE0 as a decision criterion, projected targets, additional artificial references, NAIVE intervals, and the paper-method competition. The latter also depends on v5.22 records absent from this checkout. [v526_spec.md:102–107](docs/notes/v526_spec.md#L102) · [stages.py:28–34](tools/recall_compare/stages.py#L28)
+
+No files changed, networks trained, or study seeds run. The additional numerical checks used only existing saved predictions and input vectors.
+
+### Action
+docs/notes/v526_spec.md, amendment: one small stage (PAPER, R4 beside it), INV0 and INV10 side by side, FWD10 added, the question "can the filter be dispensed with" first, no combined SE, coverage at 5-25 min.
