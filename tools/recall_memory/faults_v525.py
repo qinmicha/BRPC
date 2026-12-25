@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 P, LA, SP = "tools/recall_memory", "figs/recall/logs/s25_v525_run.sh", "docs/notes/v525_spec.md"
 ST, KE, LW, ME, PA, SC, RE, RU = (f"{P}/{f}.py" for f in ("streams", "kernel", "laws", "memory", "paper", "scores", "report", "run_v525"))
-CRASH = "crash"
+TE, CRASH = f"{P}/test_v525.py", "crash"                       # TE: for a rule that a check itself holds
 UNIQUE = (ME, 'if copies and any(', 'if False and any(')
 
 FAULTS = [
@@ -47,6 +47,9 @@ FAULTS = [
     ("LOCAL takes the borrowing run", "t_laws", (LW, 'local = [Law(*r["out"]["A"]["laws"][0], s.x, table) for r in rows]', 'local = [Law(*r["out"]["A"]["laws"][-1], s.x, table) for r in rows]')),
     ("the law of the batch after", "t_future", (LW, 'local = [Law(*r["out"]["A"]["laws"][0], s.x, table) for r in rows]', 'local = [Law(*r["out"]["A"]["laws"][0], s.x, table) for r in rows[1:] + rows[-1:]]')),
     ("the grid's law is not its posterior", "t_grid", (LW, "return dict(out, laws=[(self.g.x, np.exp(a - a.max())", "return dict(out, laws=[(self.g.x + 0.2, np.exp(a - a.max())")),
+    ("W is another forecast with the grid's laws", "t_grid", (ME, "values[a].append(done[key])", 'values[a].append(done[key] + (0.05 if a == "W" and len(law.w) == 1201 else 0.0))')),
+    ("the check against the grid leaves W out", "t_grid", (TE, "return [a for a in REAL if not abs(grid", "return [a for a in M.MAIN if not abs(grid")),
+    ("the check against the grid divides by the grid's RMSE", "t_grid", (TE, "abs(grid[a] / particles[a] - 1) <= 0.01", "abs(particles[a] / grid[a] - 1) <= 0.01")),
     # the forecast
     ("one degree of freedom too few", "t_forecast", (ME, "K.SCALE + 0.5 * (r ** 2).sum(0), 2 * K.SHAPE + len(D)", "K.SCALE + 0.5 * (r ** 2).sum(0), K.SHAPE + len(D)")),
     ("the squares of the residuals count twice", "t_forecast", (ME, "K.SCALE + 0.5 * (r ** 2).sum(0)", "K.SCALE + (r ** 2).sum(0)")),
@@ -93,6 +96,10 @@ FAULTS = [
     ("a forecast of arm 1 that is no number is passed over", "t_failed", (ME, "            if a not in OWN_KERNEL:\n                fail(", "            if a not in OWN_KERNEL and a != \"1\":\n                fail(")),
     ("a failed arm keeps the forecasts before the stop", "t_failed", (ME, "        values[a] = np.full_like(values[a], np.nan)", "        pass")),
     ("a failed stream stays in the kernel's comparison", "t_scores", (SC, "whole = [q for q in qs if not q.failed]", "whole = list(qs)")),
+    ("the kernel's comparison keeps the first batch after the first segment", "t_scores", (SC, "(q.segment > 1) | ((q.segment == 1) & (q.n >= 2)) if how", "(q.segment > 0) if how")),
+    ("... and says that it does not know of the end", "t_report", (RE, "leave out, for all four arms, the forecasts of the first segment and of the first batch after it", "leave out, for all four arms, the forecasts of the first segment")),
+    ("the kernel's comparison shows measure a under the names of b and c", "t_report", (RE, "v, show = t.late[k], ", 'v, show = t.late["a"], ')),
+    ("the kernel's comparison in measure a alone", "t_report", (RE, "    for k, words in X.MEASURES.items():\n        v, show = t.late", '    for k, words in list(X.MEASURES.items())[:1]:\n        v, show = t.late')),
     ("the report hides the failures", "t_report", (RE, 'f"Arms 1k and 3k failed on {len(units)} of', 'f"Arms 1k and 3k failed on 0 of')),
     ("the failures do not reach the report", "t_stored", (RU, 'failed=ours["failed"],', "failed={},")),
     ("arm 1 drops its rows when it knows that the segment ends", "t_boundary", (ME, '"1": (local, NONE, True), "2"', '"1": (local, NONE, not last), "2"')),
@@ -118,6 +125,9 @@ FAULTS = [
     ("the whole stream's column shows the primary result", "t_report", (RE, '(("Best", "PRED", "a"), ("Best", "ALL", "a"), ("Best", "ALL", "b")', '(("Best", "PRED", "a"), ("Best", "PRED", "a"), ("Best", "ALL", "b")')),
     ("one missed reading does not end the direction", "t_report", (RE, 'if v["ended"]:', 'if len(v["ended"]) > 1:')),
     ("the four numbers with theta's at revisits", "t_report", (RE, 'z=("2", "1", "PRED")', 'z=("2", "1", "REV")')),
+    ("the memory is credited though arm 4 is worse than arm 1", "t_report", (RE, 'if r["m"] < 1 else', "if True else")),
+    ("the memory's step is the whole advantage over Best", "t_report", (RE, 'm=("4", "1", "PRED")', 'm=("4", "Best", "PRED")')),
+    ("arm 3's step at revisits is arm 4's", "t_report", (RE, 'd_rev=("3", "1", "REV")', 'd_rev=("4", "1", "REV")')),
     ("a claim the amendment forbids", "t_report", (RE, "is not predicted by any method here: its forecast", "is unpredictable: its forecast")),
     ("rounded readings", "t_report", (RE, "f\"{c['value']:.4f}\"", "f\"{c['value']:.2f}\"")),
     ("a development run looks like the study", "t_report", (RE, "    if development:", "    if False:")),
@@ -140,10 +150,12 @@ FAULTS = [
     ("records of another stream are taken", "t_runner", (RU, 'bad = [k for k, v in want.items() if r.get(k) != v]', "bad = []")),
     ("the measures are not compared with the runner's", "t_runner", (RU, "    as_runner(q, runs)\n    return q", "    return q")),
     ("a folder of another launch is taken", "t_runner", (RU, '    if diff:\n        fail(f"{f} is the manifest', '    if False:\n        fail(f"{f} is the manifest')),
+    ("a new manifest beside results that have none", "t_runner", (RU, 'if left and "manifest.json" not in left:', "if False:")),
     ("the limits are not in the manifest", "t_runner", (RU, "limits=X.LIMITS, ", "")),
     ("missing comparisons with the saved runs do not stop the report", "t_runner", (RU, 'if not m["development"] and same !=', "if False and same !=")),
     ("the launcher goes on after a failed job", "t_launcher", (LA, "[ $missing -eq 0 ] ||", "true ||")),
     ("four workers by default", "t_launcher", (LA, "WORKERS=${BRPC_V525_WORKERS:-2}", "WORKERS=${BRPC_V525_WORKERS:-4}")),
+    ("any number of workers", "t_launcher", (LA, 'case "$WORKERS" in 1|2) ;; *) stop', "case \"$WORKERS\" in [1-9]*) ;; *) stop")),
     ("a report without its text counts as done", "t_launcher", (LA, '{ [ "$1" != report ] || [ -s "$O/tables.md" ]; }', "true")),
     ("the study's jobs run as development", "t_launcher", (LA, "then KIND=--study;", 'then KIND="";')),
 ]

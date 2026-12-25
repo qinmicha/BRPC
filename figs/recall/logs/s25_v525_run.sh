@@ -12,12 +12,13 @@
 # gitignored folder: git add -f; .DS_Store files do not count).  run_v525 checks that at the launch and at every job, and every job compares its code, data, constants and library versions
 # with the folder's manifest, so an edit or an update during the study stops the jobs that have not started.  After an edit: restore the file.  After "chmod +x" on this launcher, which git
 # counts as a change: chmod 644.  After a library update: bring back the versions that manifest.json names.  Then the same command again; finished jobs stay.
-#   BRPC_V525_WORKERS  parallel jobs, default 2, the specification's limit
+#   BRPC_V525_WORKERS  parallel jobs, 1 or 2 (default 2, the specification's limit); any other value is refused
 #   development only: BRPC_V525_DEV, the settings of a development launch for run_v525 manifest (its module text), and BRPC_V525_OUT, a folder outside figs/recall, both together
 #   ("DEVELOPMENT" in the START line; the log is then <folder>/s25_v525_run.log).  For example BRPC_V525_DEV="--seeds 1083 1084 1085 --splits 1"
 # Run (detached, resumes after a reboot; job.sh saves these variables):
 #   bash tools/mac/job.sh start v525 -- bash figs/recall/logs/s25_v525_run.sh
-# Output in figs/recall/s25: manifest.json (the freeze record; a later launch with other constants, digests or versions is refused), one <job>.json per job, that is one per stream and
+# Output in figs/recall/s25: manifest.json (the freeze record; a later launch with other constants, digests or versions is refused, and so is a folder that holds
+# results but no manifest), one <job>.json per job, that is one per stream and
 # method, written only at its end, and its text <job>.txt; a job whose JSON exists is skipped, so rerunning resumes.  Log: START (date, commit, uncommitted files, workers), PART <part>,
 # DONE <job> rc=<code> <date>, MISSING <job>, then ALLDONE; exit code 1 if a JSON is missing: the later parts do not start, so a failed job never ends as a result.  tables.md is written
 # after report.json, and a report job begins by removing both.  To make the tables again: delete both, the same command.  The log never holds a result.  Stop it with "job.sh stop v525".
@@ -44,7 +45,7 @@ if [ "${1:-}" = --one ]; then         # one job
   exit 0
 fi
 
-case "$WORKERS" in ''|*[!0-9]*|0) stop "BRPC_V525_WORKERS $WORKERS is not a number >= 1." ;; esac
+case "$WORKERS" in 1|2) ;; *) stop "BRPC_V525_WORKERS is $WORKERS: 1 or 2, the specification allows two processes at most." ;; esac
 # settings, folder, committed files, the specification's constants and the manifest: written once, checked on every later launch
 if ! err=$($PY manifest --out "$O" $KIND ${BRPC_V525_DEV:-} 2>&1 >/dev/null); then
   echo "$err" >&2

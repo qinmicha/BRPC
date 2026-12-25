@@ -56,7 +56,8 @@ The study (only after everything it reads is committed; the launcher is in an ig
 bash tools/mac/job.sh start v525 -- bash figs/recall/logs/s25_v525_run.sh
 ```
 
-Two workers by default (`BRPC_V525_WORKERS`). One result file per stream and method in `figs/recall/s25`; the same command resumes. Read `figs/recall/s25/tables.md`.
+Two workers by default; `BRPC_V525_WORKERS` may be 1 or 2, anything else is refused. One result file per stream and method in `figs/recall/s25`; the same command resumes. A folder that holds results but no
+`manifest.json` is refused: no new manifest is made beside them. Read `figs/recall/s25/tables.md`.
 
 Time, from two development launches on six streams with one worker while other jobs were running: ours 67 to 105 s (R4) and 28 to 40 s (R20) a stream, the paper's six configurations 380 to 474 s and 158 to 192 s. For the
 60 streams that is 5.3 to 6.8 h of computing, 2.7 to 3.4 h with two workers, after four to six minutes for the pre-flight. All checks take about 40 minutes, the faults about 40. That launch reproduced the pilot: our arms on every stratum to 1e-9 when scored as there (the two copies in memory and scores), within 0.1 % on
@@ -65,8 +66,11 @@ PRED as specified now, the paper's theta trajectories exactly and its RMSE to 1e
 ## Readings of the text where it left a choice
 
 - A borrowed row whose other copy is in the segment or in the batch to forecast is dropped before the check as well as before the forecast, for O, V and W too.
-- The kernel without mode 0 exists from the end of the first segment on; its comparison leaves the forecasts of the first segment out for all arms of that table.
-- That kernel is fitted after the last batch of the first segment. So when 1k and 3k forecast the first batch after it, they know that the segment has ended, which no other method is told before the responses arrive.
+- The kernel without mode 0 is fitted after the last batch of the first segment. So when 1k and 3k forecast the first batch after it, they know that the segment has ended, which no other method is told before the
+  responses arrive. Its comparison leaves out, for all four arms, the forecasts of the first segment and of that first batch; it is printed in all three measures.
+- If all readings hold, the specification's sentence would credit the memory with the whole advantage of arm 4 over Best. The report credits it with the step from arm 1 to arm 4 (arm 3 against arm 1 beside it), and where
+  arm 4 is not better than arm 1 from the second batch on, it says that memory did not help. The four numbers of the specification are still in the sentence.
+- The check against the grid covers arms 1-4 and S, O, V, W; the 1 % are of the particles' RMSE.
 - A stop inside 1k or 3k leaves that arm out of the stream with its reason, and the job goes on. The report prints the count and the streams; its table for these arms is then of the other streams. In arms 1-4, S, O, V and W
   a stop ends the job.
 - The systematic draw that thins the mixture to 128 particles goes through them in the order of theta. In the order of their numbers, as in the pilot, it moved interval ends by up to 0.14 and missed the

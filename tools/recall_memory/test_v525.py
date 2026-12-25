@@ -747,18 +747,26 @@ def rmse(s, v: np.ndarray, copies: bool = False) -> dict:
     return {k: math.sqrt(sum(v) / len(v)) for k, v in out.items()}
 
 
+def off_grid(particles: dict, grid: dict) -> list:
+    """The arms whose RMSE with the grid's theta laws is not within 1 % of the particles' (check 7: the particles' RMSE is the denominator), every one of 1-4, S, O, V, W."""
+    return [a for a in REAL if not abs(grid[a] / particles[a] - 1) <= 0.01]
+
+
 def t_grid():
-    """Check 7: with the theta laws of the 1,201-point grid the RMSE on PRED is within 1 % of the particles'."""
-    worst = {}
+    """Check 7: with the theta laws of the 1,201-point grid the RMSE on PRED of every arm is within 1 % of the particles'."""
+    even = {a: 40000.0 + 1000 * i for i, a in enumerate(REAL)}
+    moved = lambda a, by: off_grid(even, {**even, a: even[a] * by})
+    ok("the 1 % are of the particles' RMSE and hold for each arm by itself: W off by 16.7 % is found, arm 4 off by 1.005 %, and any other arm; 0.995 % is within", moved("W", 1.167) == moved("W", 1 / 1.167) == ["W"] and moved("4", 1.01005) == ["4"]
+       and all(moved(a, by) == [a] for a in REAL for by in (1.01005, 0.98995, math.nan)) and all(moved(a, by) == [] for a in REAL for by in (1.00995, 0.99005)) and {"1", "2", "3", "4", "W"} <= set(REAL))
     for u in PILOT[:1] if QUICK else PILOT:
         w = whole(u)
         laws = L.run(w.s, "grid")
         g = M.run(w.s, laws)
-        r = {a: rmse(w.s, w.a.raw[a][0])["PRED"] / rmse(w.s, g.raw[a][0])["PRED"] - 1 for a in REAL}
+        ours, its = ({a: rmse(w.s, v.raw[a][0])["PRED"] for a in REAL} for v in (w.a, g))
+        r = {a: its[a] / ours[a] - 1 for a in REAL}
         d = np.sqrt(np.mean((laws.theta["local"] - w.laws.theta["local"]) ** 2))
-        print(f"      {u.name}: particles / grid - 1 on PRED, % " + " ".join(f"{a} {100 * v:+.2f}" for a, v in r.items()) + f"; veto decisions that differ {int((laws.used != w.laws.used).sum())}; theta {d:.3f} min", flush=True)
-        ok(f"{u.name}: arms 1-4 within 1 % of the grid's on PRED", max(abs(r[a]) for a in M.MAIN) <= 0.01 and len(laws.local[0].w) == 1201 and 0 < d < 0.1, str(r))
-        worst[u.name] = max(r.values(), key=abs)
+        print(f"      {u.name}: grid / particles - 1 on PRED, % " + " ".join(f"{a} {100 * v:+.2f}" for a, v in r.items()) + f"; veto decisions that differ {int((laws.used != w.laws.used).sum())}; theta {d:.3f} min", flush=True)
+        ok(f"{u.name}: arms 1-4, S, O, V and W with the grid's laws within 1 % of the particles' on PRED", off_grid(ours, its) == [] and len(laws.local[0].w) == 1201 and 0 < d < 0.1, str(r))
 
 
 def t_pilot():
@@ -822,7 +830,7 @@ def t_scores():
         at, ys = {}, []
         for i in range(len(q.row)):
             out = {"main": (46, 179), "copies in": (), "16 out": same_inputs, X.LATE: (46, 179)}[how]
-            if strata[s](q.n[i], q.revisit[i]) and q.row[i] not in out and (how != X.LATE or q.segment[i] > 0):
+            if strata[s](q.n[i], q.revisit[i]) and q.row[i] not in out and (how != X.LATE or q.segment[i] > 1 or q.segment[i] == 1 and q.n[i] >= 2):
                 y = (q.y if scale == "raw" else q.y_s)[i]
                 at.setdefault(q.batch[i], []).append((getattr(q, scale)[m][0][i] - y) ** 2)
                 ys.append(y)
@@ -831,8 +839,18 @@ def t_scores():
         return a, sum(math.sqrt(sum(b) / len(b)) for b in at.values()) / len(at), a / math.sqrt(sum(y * y for y in ys) / len(ys))
     bad = [(how, s, m) for how in X.LEFT_OUT for s in X.STRATA for m in X.METHODS[::3] for i in (0, 17) if not np.allclose([t.values[how][k][s][m][i] for k in "abc"], loops(qs[i], m, s, how), rtol=1e-12)]
     ok("the three measures on every stratum, without the copies, with them and without the 16 rows, are those of loops over the rows", not bad, str(bad[:4]))
-    ok("... on the standardised scale and from the second segment on too", all(np.isclose(t.std[s]["4"][5], loops(qs[5], "4", s, "main", "std")[0], rtol=1e-12) and np.isclose(t.late[s][a][5], loops(qs[5], a, s, X.LATE)[0], rtol=1e-12)
-                                                                               for s in X.STRATA for a in ("1", "3", "1k", "3k")))
+    ok("... on the standardised scale too, and all three for the kernel's comparison, from the second batch of the second segment on", all(np.isclose(t.std[s]["4"][5], loops(qs[5], "4", s, "main", "std")[0], rtol=1e-12) for s in X.STRATA)
+       and all(np.allclose([t.late[k][s][a][5] for k in "abc"], loops(qs[5], a, s, X.LATE), rtol=1e-12) for s in X.STRATA for a in ("1", "3", "1k", "3k")))
+
+    def shifted(n_) -> SimpleNamespace:
+        """The tables when the forecasts of 1, 3, 1k and 3k for batch n_ of the second segment are far off in stream 5."""
+        far = thirty("R4", {**{c: 0.06 + 0.01 * i for i, c in enumerate(P.CONFIGURATIONS)}, "4": 0.03, "RRA 0.05": 0.05})
+        for a in ("1", "3", "1k", "3k"):
+            far[5].raw[a][:, (far[5].segment == 1) & (far[5].n == n_)] *= 3
+        return X.tables(far).late
+    first, second = shifted(1), shifted(2)
+    ok("the first batch after the first segment, of which 1k and 3k alone know that the segment has ended, is in no number of that comparison, for none of its four arms; the batch after it is", all(
+        same(first[k][s][a], t.late[k][s][a]) for k in "abc" for s in X.STRATA for a in ("1", "3", "1k", "3k")) and all(second[k][s][a][5] > t.late[k][s][a][5] for k in "ab" for s in ("PRED", "ALL") for a in ("1", "3", "1k", "3k")))
     ok("the two copies are scored for no method, and scoring them would show", all(t.values["main"]["a"]["ALL"][m][0] != t.values["copies in"]["a"]["ALL"][m][0] for m in X.METHODS)
        and all(sorted(q.row[~X.kept(q, "main")]) == [46, 179] for q in qs) and all(X.kept(q, "copies in").all() for q in qs) and all({*q.row[~X.kept(q, "16 out")]} == {*q.row} & {*S.alike()} for q in qs))
     means = {how: {k: {s: {c: np.mean([t.values[how][k][s][c][i] for i in range(30)]) for c in P.CONFIGURATIONS} for s in X.STRATA} for k in "abc"} for how in X.LEFT_OUT}
@@ -864,7 +882,7 @@ def t_scores():
     u, full = X.tables(some), X.tables(thirty("R4"))
     rest = [i for i in range(30) if i not in (4, 7)]
     ok("streams on which 1k or 3k has failed are left out of the kernel's comparison, for all its columns, and of nothing else", u.failed == [(some[4].unit.name, "1k", "a"), (some[4].unit.name, "3k", "a"), (some[7].unit.name, "3k", "b")]
-       and all(same(u.late[k][a], full.late[k][a][rest]) for k in X.STRATA for a in ("1", "3", "1k", "3k")) and u.late_seeds == [full.seeds[i] for i in rest] and len(u.fits) == 28
+       and all(same(u.late[m][k][a], full.late[m][k][a][rest]) for m in "abc" for k in X.STRATA for a in ("1", "3", "1k", "3k")) and u.late_seeds == [full.seeds[i] for i in rest] and len(u.fits) == 28
        and all(same(u.values["main"]["a"][k][a], full.values["main"]["a"][k][a]) for k in X.STRATA for a in X.METHODS) and u.gates["labels, check"] == full.gates["labels, check"] and full.failed == [])
     for q in some:
         q.failed, q.labels = {"3k": "c"}, dict(q.labels, **{"own kernel": None})
@@ -954,7 +972,7 @@ def t_report():
     paper = {c: 0.05 for c in P.CONFIGURATIONS}
     types, rows, v, md = made_report({**paper, "1": 0.05, "2": 0.05, "3": 0.05, "4": 0.05})
     tabs = tables_of(md)
-    ok("the report: every table is whole, no number is missing where there is one", all(len({len(r) for r in tab}) == 1 for tab in tabs) and "nan" not in md and "None" not in md and len(tabs) >= 2 + 2 * 10)
+    ok("the report: every table is whole, no number is missing where there is one", all(len({len(r) for r in tab}) == 1 for tab in tabs) and "nan" not in md and "None" not in md and len(tabs) >= 2 + 2 * 12)
     ok("readings missed: the sentence of the specification, no claim", set(v["ended"]) >= {"1", "2", "3"} and "borrowing history gives no clear win in response prediction, and this direction ends until there are new data" in md
        and "What may be said" not in md)
     read = tabs[0]
@@ -966,7 +984,7 @@ def t_report():
         want = [X.ratio(t, "4", b, s, k)["mean"] for b, s, k in (("Best", "PRED", "a"), ("Best", "ALL", "a"), ("Best", "ALL", "b"), ("1", "PRED", "a"), ("1", "ALL", "a"))]
         ok(f"{part_}: the whole stream stands beside the primary result, with the share of the first batch", r[0] == part_ and [c.split()[0] for c in r[1:6]] == [f"{x:.3f}" for x in want] and r[6] == f"{100 * t.share['4']['mean']:.1f} %"
            and tabs[1][0][1].endswith("PRED (primary)") and "whole stream" in tabs[1][0][2])
-        main = next(tab for tab in tabs[2 + i * 10:] if tab[0][0] == "method")
+        main = next(tab for tab in tabs[2 + i * 12:] if tab[0][0] == "method")
         ok("... and in the main table of all arms, references and six configurations", [r[0].split(",")[0].replace("arm ", "") for r in main[1:]] == [m.split(",")[0] for m in X.METHODS] and [h.split()[0] for h in main[0][1:6]] == list(RE.COLUMNS)
            and all(r[4].startswith(f"{np.mean(t.values['main']['a']['ALL'][m]) / 1000:.1f} [") and f"; {np.mean(t.std['ALL'][m]):.3f}" in r[4] for r, m in zip(main[1:], X.METHODS))
            and [sum("**Best**" in r[j] for r in main[1:]) for j in range(1, 6)] == [1] * 5)
@@ -981,12 +999,18 @@ def t_report():
     ok("arm 4 and arm 1 against each of the six configurations, mean, range, count and seeds as against Best, on both stream types, marked as no part of a reading", len(all_) == 2 and md.count("NOT PART OF ANY READING") == 2
        and all(r[1 + j] == RE.cell(X.ratio(types[part_], a, c, k)) for part_, tab in zip(("R4", "R20"), all_) for r, (a, c) in zip(tab[1:], [(a, c) for a in ("4", "1") for c in P.CONFIGURATIONS]) for j, k in enumerate(RE.COLUMNS))
        and all(md.index("NOT PART OF ANY READING", md.index(f"## {part_}:")) < md.index("arm 4 / B-E 0.05", md.index(f"## {part_}:")) for part_ in ("R4", "R20")) and not any(c in r[2] and "Best" not in r[2] for r in read[1:] for c in P.CONFIGURATIONS))
-    ok("... the report says that 1k and 3k know that the first segment has ended when they forecast the batch after it", md.count("when 1k and 3k forecast the first batch after it, they know that the first segment has ended") == 2)
+    ok("... the report says that 1k and 3k know that the first segment has ended when they forecast the batch after it, and that this batch is left out for all four arms", md.count("when 1k and 3k forecast the first batch after it, they "
+       "know that the first segment has ended") == md.count("leave out, for all four arms, the forecasts of the first segment and of the first batch after it") == 2)
+    kern = [tab for tab in tabs if tab[-1][0] == "3k / 1k"]
+    ok("... the kernel's comparison stands there in all three measures, on both stream types", len(kern) == 6 and all(md.count(f"Kernel without mode 0, measure {k}, {X.MEASURES[k]}") == 2 for k in "abc") and all(
+        [r[0] for r in tab[1:]] == ["arm 1", "arm 3", "1k", "3k", "1k / arm 1", "3k / arm 3", "arm 3 / arm 1", "3k / 1k"]
+        and all(tab[1 + i][1 + j] == (f"{v:.4f}" if k == "c" else f"{v / 1000:.1f}") for i, a in enumerate(("1", "3", "1k", "3k")) for j, s in enumerate(RE.COLUMNS) for v in [np.mean(types[part_].late[k][s][a])])
+        and all(tab[-1][1 + j] == RE.cell(X.paired(types[part_].late[k][s]["3k"], types[part_].late[k][s]["1k"], types[part_].late_seeds)) for j, s in enumerate(RE.COLUMNS)) for (part_, k), tab in zip([(p, k) for p in ("R4", "R20") for k in "abc"], kern)))
     ok("... and on how many streams they failed", md.count("Arms 1k and 3k failed on 0 of 30 streams.") == 2)
     f_types, _, _, f_md = made_report(paper, failed=(3, 11))
     row = next(tab for tab in tables_of(f_md) if tab[-1][0] == "3k / 1k")[-1]
     ok("two failed streams: count, names and reasons are printed, their table is that of the other 28", "Arms 1k and 3k failed on 2 of 30 streams: R4_s1080_k403, 3k (batch 9, its check: LinAlgError: x); R4_s1081_k411, 3k (" in f_md
-       and "/28; " in row[1] and row[1] == RE.cell(X.paired(f_types["R4"].late["PRED"]["3k"], f_types["R4"].late["PRED"]["1k"], f_types["R4"].late_seeds)) and "nan" not in f_md)
+       and "/28; " in row[1] and row[1] == RE.cell(X.paired(f_types["R4"].late["a"]["PRED"]["3k"], f_types["R4"].late["a"]["PRED"]["1k"], f_types["R4"].late_seeds)) and "nan" not in f_md)
     n_md = made_report(paper, failed=range(30))[3]
     ok("... all failed: said, without a table", "failed on 30 of 30 streams" in n_md and "No stream is left for the comparison" in n_md and "nan" not in n_md and "own kernel -" in n_md)
     good = {**{c: 0.10 for c in P.CONFIGURATIONS}, "1": 0.05, "2": 0.05, "3": 0.05, "4": 0.05}
@@ -995,9 +1019,24 @@ def t_report():
        and "no claim until the gate is repaired, on other splits" in md)
     fine = dict(met={k: True for k in X.READINGS}, ended=[], repair=[], all=True)
     said = "\n".join(RE.sentences(types, fine))
-    r = {part_: [X.ratio(t, *q)["mean"] for q in (("4", "Best", "PRED"), ("4", "Best", "REV"), ("2", "1", "PRED"), ("4", "Best", "ALL"))] for part_, t in types.items()}
-    ok("all readings met: the sentence with its four numbers together, per stream type, and the share of the first batch", all(all(f"{100 * (x - 1):+.1f} %" in line for x in r[part_]) and f"{100 * types[part_].share['4']['mean']:.1f} %" in line
+    numbers_ = (("4", "Best", "PRED"), ("4", "Best", "REV"), ("2", "1", "PRED"), ("4", "Best", "ALL"), ("4", "1", "PRED"), ("4", "1", "REV"), ("3", "1", "PRED"), ("3", "1", "REV"))
+    r = {part_: [X.ratio(t, *q)["mean"] for q in numbers_] for part_, t in types.items()}
+    ok("all readings met: the sentence with its four numbers and the steps from arm 1 together, per stream type, and the share of the first batch", all(all(f"{100 * (x - 1):+.1f} %" in line for x in r[part_]) and f"{100 * types[part_].share['4']['mean']:.1f} %" in line
                                                                                                                              for part_, line in zip(("R4", "R20"), [q for q in said.splitlines() if q.startswith("- ")])) and "no claim" not in said)
+    # a case made by hand: every reading holds, but from the second batch on arm 4 is worse than arm 1 on R4 (+3.2 %) and better on R20 (-10 %)
+    hand = knobs({("R4", "1", "PRED"): 0.85 / 1.032, ("R4", "3", "PRED"): 0.85, ("R4", "W", "PRED"): 0.85 / 1.032, ("R20", "3", "PRED"): 0.91, **{(p, "2", "PRED"): 0.99 for p in ("R4", "R20")}, **{(p, "3", "REV"): 0.81 for p in ("R4", "R20")}})
+    for t in hand.values():
+        t.share = {"4": dict(mean=0.9)}
+    v = X.verdict(X.conditions(hand))
+    r4, r20 = [q for q in RE.sentences(hand, v) if q.startswith("- ")]
+    ok("the memory is credited with arm 4 / arm 1 alone: where all readings hold and it raises the RMSE from the second batch on, the sentence says that it did not help", v["all"] and "Memory did not help" in r4 and "arm 4 against arm 1, which is the "
+       "same without memory, +3.2 % (-20.0 % at revisits)" in r4 and "-15.0 % against the best" in r4 and "What the memory of earlier visits gives" not in r4, r4)
+    ok("... where it lowers it, by how much, with arm 3 / arm 1 beside it", "Memory did not help" not in r20 and "What the memory of earlier visits gives is the step from arm 1: arm 4 against arm 1, which is the same without memory, -10.0 % (-20.0 % at "
+       "revisits); borrowing the discrepancy alone (arm 3 against arm 1) -9.0 % (-19.0 % at revisits), borrowing theta alone (arm 2 against arm 1) -1.0 %" in r20, r20)
+    even = knobs({("R4", "1", "PRED"): 0.85, ("R4", "3", "PRED"): 0.85, ("R4", "W", "PRED"): 0.85, ("R20", "3", "PRED"): 0.9, **{(p, "2", "PRED"): 1.0 for p in ("R4", "R20")}, **{(p, "3", "REV"): 0.8 for p in ("R4", "R20")}})
+    for t in even.values():
+        t.share = {"4": dict(mean=0.9)}
+    ok("... and equal is not better", "Memory did not help" in [q for q in RE.sentences(even, v) if q.startswith("- ")][0])
     ok("a development run says so in its first lines", "**DEVELOPMENT RUN" in made_report(paper, True)[3].split("\n")[2])
 
 
@@ -1086,6 +1125,18 @@ def t_runner():
         f.write_text(json.dumps(good))
         ok("... and with the record back it is made again", V.job("report", out, False)["readings"] == rec["readings"])
         ok("a launch with other settings, and a folder of the other kind, are refused", refused(lambda: V.make_manifest(out, dict(seeds=[1084], splits=1), False), "is the manifest of other runs") and refused(lambda: V.read_manifest(out, True), "that of a development folder"))
+        away, kept_ = out / "manifest.json", (out / "manifest.json").read_text()
+        away.unlink()
+        ok("results without a manifest: no new one is made beside them, and no job starts", refused(lambda: V.make_manifest(out, given, False), "and no manifest.json") and not away.exists()
+           and refused(lambda: V.job("report", out, False), "") and (out / "report.json").exists())
+        for name_ in ("ours_x.json", "ours_x.txt", V.TEXT):
+            alone = Path(td) / f"alone_{name_}"
+            alone.mkdir()
+            (alone / name_).write_text("{}")
+            if not refused(lambda: V.make_manifest(alone, given, False), "and no manifest.json") or (alone / "manifest.json").exists():
+                ok(f"a folder with nothing but {name_} is refused", False)
+        away.write_text(kept_)
+        ok("... with the manifest back the launch goes on; an empty folder gets a new one", V.make_manifest(out, given, False)["key"] == m["key"] and (Path(td) / "empty").mkdir() is None and V.make_manifest(Path(td) / "empty", given, False)["key"] == m["key"])
         with patched((X, "LIMITS", dict(X.LIMITS, revisit=0.9))):
             ok("another limit after the launch stops every job", refused(lambda: V.job("report", out, False), "changed since the launch: design limits"))
         old = V.sha256
@@ -1237,6 +1288,8 @@ def t_launcher():
         ok("... a development launch: its settings and folder, no --study, marked; the parts in their order", r.returncode == 0 and there(dev) == {*jobs} and new[0].endswith(f"manifest --out {dev} --seeds 1083 --splits 1") and not any("--study" in v for v in new)
            and "DEVELOPMENT --seeds 1083 --splits 1" in (dev / "s25_v525_run.log").read_text() and [v.split()[1] for v in new if v.startswith("end")] == jobs, r.stderr)
         n = len(said())
+        ok("... more than two workers are refused, so is what is not 1 or 2: nothing started, not even the manifest", all(q.returncode == 1 and "two processes at most" in q.stderr and "Nothing started" in q.stderr
+                                                                                                                       for q in (go(WORKERS=x) for x in ("3", "4", "20", "02", "-1", "2 ", "1.5"))) and len(said()) == n)
         ok("... half of its settings, workers that are no number, a refused manifest: nothing started", all(q.returncode == 1 and "Nothing started" in q.stderr for q in (go(DEV="--splits 1"), go(OUT=str(dev)), go(WORKERS="0"), go(WORKERS="x"), go(no="1")))
            and not ran(said(n)))
 

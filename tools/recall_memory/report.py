@@ -53,11 +53,16 @@ def sentences(types: Dict[str, SimpleNamespace], v: dict) -> List[str]:
     if v["repair"]:
         out.append(f"**Reading{'s' * (len(v['repair']) > 1)} {', '.join(v['repair'])} missed on at least one stream type: no claim until the gate is repaired, on other splits.**")
     if v["all"]:
-        out.append("**All six readings hold on both stream types.** What may be said, the four numbers always together:")
+        out.append("**All six readings hold on both stream types.** What may be said, the numbers of a line always together; the memory is credited with the step from arm 1 to arm 4 alone:")
         for part, t in types.items():
-            r = {k: X.ratio(t, *q)["mean"] for k, q in dict(x=("4", "Best", "PRED"), y=("4", "Best", "REV"), z=("2", "1", "PRED"), w=("4", "Best", "ALL")).items()}
-            out.append(f"- {part}: from the second batch of a segment on, memory of earlier visits changes the one-batch-ahead response RMSE by {change(r['x'])} against the best of the paper's configurations "
-                       f"({change(r['y'])} at revisits); borrowing theta alone changes it by {change(r['z'])} (against arm 1); over the whole stream the RMSE changes by {change(r['w'])}, because the first batch "
+            r = {k: X.ratio(t, *q)["mean"] for k, q in dict(x=("4", "Best", "PRED"), y=("4", "Best", "REV"), z=("2", "1", "PRED"), w=("4", "Best", "ALL"), m=("4", "1", "PRED"),
+                                                              m_rev=("4", "1", "REV"), d=("3", "1", "PRED"), d_rev=("3", "1", "REV")).items()}
+            step = f"arm 4 against arm 1, which is the same without memory, {change(r['m'])} ({change(r['m_rev'])} at revisits)"
+            alone = f"borrowing the discrepancy alone (arm 3 against arm 1) {change(r['d'])} ({change(r['d_rev'])} at revisits), borrowing theta alone (arm 2 against arm 1) {change(r['z'])}"
+            out.append(f"- {part}: from the second batch of a segment on, arm 4 (our filter, kernel and noise scale, with memory) changes the one-batch-ahead response RMSE by {change(r['x'])} against the best of the "
+                       f"paper's configurations ({change(r['y'])} at revisits). " + (f"What the memory of earlier visits gives is the step from arm 1: {step}; {alone}." if r["m"] < 1 else
+                                                                                     f"**Memory did not help from the second batch on**: {step}; {alone}. The advantage over the paper's configurations is not the memory's.")
+                       + f" Over the whole stream arm 4 changes the RMSE by {change(r['w'])} against the best of the paper's configurations, because the first batch "
                        f"after a change, not predicted by any method here, carries {pct(t.share['4']['mean'])} of the squared error.")
     return [*out, "", "Over the whole stream no win is claimed whatever the outcome, by none of the three measures; no reading is attached to measure b, which was seen before the limits were written. The intervals are "
             "described, not claimed. Nothing is retuned after this run."]
@@ -140,7 +145,7 @@ def sensitivities(t) -> List[str]:
 def own_kernel(t) -> List[str]:
     """The sensitivity without mode 0, and the streams on which one of its arms has failed."""
     units = sorted({u for u, _, _ in t.failed})
-    out = [f"Arms 1k and 3k failed on {len(units)} of {len(t.units)} streams" + ("." if not units else ": " + "; ".join(f"{u}, {a} ({why})" for u, a, why in t.failed) + ". These streams are left out of the whole table below, "
+    out = [f"Arms 1k and 3k failed on {len(units)} of {len(t.units)} streams" + ("." if not units else ": " + "; ".join(f"{u}, {a} ({why})" for u, a, why in t.failed) + ". These streams are left out of the tables below, "
                                                                                  "for arms 1 and 3 too; the arms of the readings, the references and W are not touched by such a failure."), ""]
     if t.late is None:
         return [*out, "No stream is left for the comparison with the kernel fitted without mode 0.", ""]
@@ -148,10 +153,13 @@ def own_kernel(t) -> List[str]:
     pair = (("1k", "1"), ("3k", "3"), ("3", "1"), ("3k", "1k"))
     out += [f"The kernel without mode 0: l and rho by maximum likelihood on the rows of the stream's first segment, then fixed (l {np.min(l):.2f} to {np.max(l):.2f}, median {np.median(l):.2f}; rho {np.min(rho):.1e} to "
             f"{np.max(rho):.1e}, median {np.median(rho):.1e}; {edge} of {len(l)} fits end on the edge of the search box, l 0.1-10 and rho 1e-6-1). Arms 1k and 3k use it also in the check and the labels. They exist from the "
-            "end of the first segment on, so all numbers of this table leave the forecasts of the first segment out. One forecast of theirs has an advantage: their kernel is fitted after the last batch of the first segment, so "
-            "when 1k and 3k forecast the first batch after it, they know that the first segment has ended, which no other method is told before that batch's responses arrive.",
-            *table(["", *(TITLES[s] for s in COLUMNS)], [[a if a not in M.MAIN else f"arm {a}", *(k0(np.mean(t.late[s][a])) for s in COLUMNS)] for a in ("1", "3", *M.OWN_KERNEL)]
-                   + [[f"{name(a)} / {name(b)}", *(cell(X.paired(t.late[s][a], t.late[s][b], t.late_seeds)) for s in COLUMNS)] for a, b in pair])]
+            "end of the first segment on, and when 1k and 3k forecast the first batch after it, they know that the first segment has ended, which no other method is told before that batch's responses arrive. So the tables "
+            "of this comparison leave out, for all four arms, the forecasts of the first segment and of the first batch after it; the whole stream (ALL) and n = 1 (N1) are those of the rest.", ""]
+    for k, words in X.MEASURES.items():
+        v, show = t.late[k], (lambda x: f"{x:.4f}") if k == "c" else k0
+        out += [f"Kernel without mode 0, measure {k}, {words}" + ("." if k == "c" else ", thousands."),
+                *table(["", *(TITLES[s] for s in COLUMNS)], [[a if a not in M.MAIN else f"arm {a}", *(show(np.mean(v[s][a])) for s in COLUMNS)] for a in ("1", "3", *M.OWN_KERNEL)]
+                       + [[f"{name(a)} / {name(b)}", *(cell(X.paired(v[s][a], v[s][b], t.late_seeds)) for s in COLUMNS)] for a, b in pair])]
     return out
 
 

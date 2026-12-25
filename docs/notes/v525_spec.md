@@ -135,3 +135,9 @@ standardised scale arm 4 / Best on PRED is -27 % (R4) and -20 % (R20), and at re
 5. The study is exploratory: 15 of the 30 scored splits per stream type were already looked at in the review of the same day. Paired ranges and means per stream seed are reported, no confidence claims.
 6. Wording: "adaptive modular prediction"; the check of the history uses the segment's responses that also shaped the local theta (causal, but in-sample). Arm 3 against arm 1 is the cleanest attribution to history.
 7. Added sensitivity: arms 1 and 3 with the kernel values l and rho fitted without mode 0: maximum likelihood on the rows of the first segment of the stream, then fixed.
+
+## Second amendment (2026-12-25, before the scored run; consultation 55, code review)
+- The sentence for "all readings hold" credits memory only with the step from arm 1 to arm 4 (arm 1 = the same filter, kernel and noise scale without memory); the advantage over the paper's best configuration is named as that of the
+  whole procedure. If arm 4 is not below arm 1 on PRED the text says that memory did not help. The readings and limits are unchanged.
+- The kernel sensitivity (1, 3, 1k, 3k) leaves out, for all four arms, the first batch after the first segment, because 1k and 3k know there that the segment has ended; it prints measures a, b and c.
+- The check against the grid (limit 1 % of the RMSE) covers every arm used in a reading, W included.

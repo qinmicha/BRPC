@@ -27,7 +27,8 @@ from .streams import ARMS, COPIES, LEVELS, alike, fail
 STRATA = ("PRED", "REV", "FIRST", "N1", "ALL")
 MEASURES = {"a": "RMSE over the rows", "b": "mean of the batch RMSEs (the runner's y_rmse)", "c": "RMSE over the rows / root mean square of the responses (the runner's y_rel_rmse)"}
 LEFT_OUT = {"main": "without the two copies of the repeated observation", "copies in": "with the two copies", "16 out": "without the 16 rows that share their inputs with another row"}
-LATE = "second segment on"                               # where the arms 1k and 3k exist; the copies are out here too
+LATE = "from the second batch of the second segment on"  # where 1k and 3k exist and know no more than the others: when they forecast the first batch after segment 0, their kernel is
+                                                         # already fitted, so they know that the segment has ended; the copies are out here too
 OURS = tuple(M.MAIN) + tuple(M.REFERENCES)
 METHODS = OURS + P.CONFIGURATIONS
 BINS = {"1": (1, 1), "2": (2, 2), "3": (3, 3), "4": (4, 4), "5-8": (5, 8), "9-12": (9, 12)}
@@ -49,7 +50,7 @@ def masks(q) -> Dict[str, np.ndarray]:
 def kept(q, how: str) -> np.ndarray:
     """The rows that are scored (module text)."""
     out = {"main": COPIES, LATE: COPIES, "copies in": (), "16 out": alike()}[how]
-    return ~np.isin(q.row, out) & ((q.segment > 0) if how == LATE else True)
+    return ~np.isin(q.row, out) & ((q.segment > 1) | ((q.segment == 1) & (q.n >= 2)) if how == LATE else True)
 
 
 def measure(e: np.ndarray, y: np.ndarray, batch: np.ndarray, on: np.ndarray) -> Dict[str, float]:
@@ -145,11 +146,11 @@ def gates(qs) -> dict:
 
 def tables(qs) -> SimpleNamespace:
     """Everything the report shows of one stream type.  qs: per stream row, batch, segment, n, revisit, level, y, y_s [rows]; raw, std {method: [3, rows]}; gates, labels, kinds, levels, fit; unit; failed
-    {sensitivity arm: reason}.  late, late_seeds, fits: the streams on which neither 1k nor 3k has failed, so that all its columns are of the same streams; late None if there is none."""
+    {sensitivity arm: reason}.  late (arms 1, 3, 1k, 3k on the rows LATE, all three measures), late_seeds, fits: the streams on which neither 1k nor 3k has failed, so that all its columns are of the same streams; late None if there is none."""
     seeds = [q.unit.seed for q in qs]
     v = {how: collect([one(q, METHODS, how) for q in qs]) for how in LEFT_OUT}
     whole = [q for q in qs if not q.failed]
-    late = collect([one(q, ("1", "3", *M.OWN_KERNEL), LATE) for q in whole])["a"] if whole else None
+    late = collect([one(q, ("1", "3", *M.OWN_KERNEL), LATE) for q in whole]) if whole else None
     named = {how: {k: {s: best(v[how][k][s]) for s in STRATA} for k in MEASURES} for how in LEFT_OUT}
     share = {m: spread([float((x := (q.raw[m][0] - q.y) ** 2 * kept(q, "main"))[q.n == 1].sum() / x.sum()) for q in qs]) for m in METHODS}
     return SimpleNamespace(units=[q.unit for q in qs], seeds=seeds, values=v, std=collect([one(q, METHODS, "main", "std") for q in qs])["a"], late=late, best=named, share=share, by_n=by_n(qs),

@@ -160,7 +160,11 @@ def basis(given: dict, real: bool) -> dict:
 
 
 def make_manifest(out, given: dict, real: bool) -> dict:
-    """Writes the manifest, or checks that the one there is this launch's."""
+    """Writes the manifest, or checks that the one there is this launch's.  A folder that holds results without a manifest is refused: nobody could say with what code they were made."""
+    left = sorted(p.name for p in Path(out).glob("*") if p.suffix in (".json", ".txt", ".md"))
+    if left and "manifest.json" not in left:
+        fail(f"{out} holds results of an earlier launch ({', '.join(left[:3])}{' ...' * (len(left) > 3)}) and no manifest.json: they are not continued under a new one. Bring its manifest.json back, or move the "
+             "folder away")
     m = basis(given, real)
     m.update(commit=core.git("rev-parse", "HEAD"), jobs=[n for p in PARTS for n in jobs(p, m["seeds"])])
     f = Path(out) / "manifest.json"
