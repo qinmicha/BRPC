@@ -82,3 +82,30 @@ It overrides the second amendment where they differ.
 5. For every true change: whether a paper method restarted in that batch, later or never, and the error of the batch in each case. The paper's methods can restart in the alarming batch itself.
 6. Wording: with the response-dependent noise scale the evidence is a pseudo-likelihood score, so free-q is adaptive weighting by it. The runner takes the mass of a new expert from the existing experts' predictive likelihoods, the paper's
    Eq. 30 from the new expert's own: the results hold for the authors' published code. The best setting per stream is the lowest over ALL configurations of the paper's methods that ran on it, RRA included.
+
+## Fourth amendment (2026-12-24, before any run of the study): stages
+The full design (1,559 jobs, about 31 h on six workers) is not run; nine tenths of it was the paper's methods with twenty retrained ensembles.
+Where this section differs from the text above, it wins.
+
+**Stage 1 (about 1 h).** Emulators A and Ac. Change points given to nobody. Ours: free, free-q, the grid beside them. The paper's methods with
+their own detector: published, prior, prior fixed, prior matched, the other detector settings. PAPER and MODE0 with particle seeds 0-9, P20 and R4
+with splits 400, 410, 420 (the first of every stream seed). Ten seeds on PAPER and MODE0, because the lowest of 24 configurations on three seeds
+would be a winner's pick (the paper gives a seed SD of 0.41 for RRA and 0.24 for C-BRPC-E).
+**Stage 2 (about 2.6 h).** The same without the other detector settings, with the five ensembles (spec's five); PAPER and MODE0 with seeds 0-2; A
+again on the same runs. Run after stage 1 whatever it shows.
+**Stage 3 (the rest: twenty ensembles, given boundaries, replay, R20, P4).** Only if stages 1 and 2 end unclear by the rule below, and then as a new
+amendment that names the cells needed. The question of the original outcome sentence (does a better emulator help recall more than theirs) belongs to
+stage 3 and is not answered before; no sentence of stages 1 and 2 speaks of recall, since free uses no history.
+
+**Rule, fixed now.** D = RMSE of theirs minus RMSE of free, paired by run. Theirs is the lowest configuration of the stream (chosen on the scored
+runs, in favour of the paper); on PAPER and P20 also published and prior are printed.
+- Clear for one side on a stream: |D| >= 0.05 min, every run has that sign, and |D| >= 2 standard errors over runs.
+- Level: |D| <= 0.02 min and 2 standard errors <= 0.05 min. Otherwise unclear.
+- Clear overall: PAPER, P20 and R4 give the same verdict under A; under E the mean of the five ensembles gives it too, with at least four of the five on
+  that side; free is within 0.02 min of the grid.
+- PAPER is one physical stream; its standard error is particle noise only, and the text says so. The three streams are the same factory's rows: "clear"
+  means clear on these rows. MODE0 is reported apart and enters no verdict.
+
+**Tables.** Every arm that is given change points is marked so in its name, in every table. On R20, R4 and P4 only the lowest own-detector configuration
+stands beside free; the others go to one table at the end. The column Ac - A is printed before any sentence, because clipping at 30 min can handicap the
+paper's unbounded particles. "Widens" or "narrows the advantage" is written only when ours is ahead under both emulators.
