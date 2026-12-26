@@ -485,7 +485,7 @@ def t_readings():
     g = lambda m, half: dict(mean=m, low=m - half, high=m + half)
     ok("the words of Y", [X.word_y(g(*a), k, s) for a, k, s in (((.85, .1), "R4", None), ((.86, .1), "R4", None), ((.89, .05), "R20", 4), ((.89, .05), "R20", 3), ((.95, .06), "R4", 5), ((1.1, .05), "R4", 5))]
        == [X.LEAD[0], X.LEAD[1], X.LEAD[0], X.LEAD[1], "UNDECIDED", "WORSE"])
-    ok("... of B, F and T", [X.word_b(g(*a), .8) for a in ((.8, .1), (.81, .1), (.95, .06), (1.1, .05))] == [*X.HELP, "UNDECIDED", "THE HISTORY HARMS"] and [X.word_f(g(*a)) for a in ((1.0, .02), (1.01, .02), (1.03, .02))] == ["NO PRICE AT FIRST VISITS", "PRICE NOT EXCLUDED", "PRICE"]
+    ok("... of B, F and T", [X.word_b(g(*a), .8) for a in ((.8, .1), (.81, .1), (.95, .06), (1.1, .05))] == [*X.HELP, "UNDECIDED", "THE HISTORY HARMS"] and [X.word_f(g(*a)) for a in ((1.0, .02), (1.01, .02), (1.03, .02))] == [X.NO_PRICE, "PRICE NOT EXCLUDED", "PRICE"]
        and [X.word_t(g(*a)) for a in ((.02, .02), (.04, .02), (.05, .02))] == [X.NO_LOSS, "LOSS NOT EXCLUDED", "LOSS"] and X.word_y(X.interval([.5]), "R4", None) == "no reading")
     ens = {f"E {i}": table_of(recall=dict(ours, PRED=wave(60 if i < 3 else 101)), own=own, Y=y, Z=z) for i in range(5)}
     v5 = X.against("R4", ens, first, dict(Y="Y", T="Z"))["y"]
@@ -494,9 +494,14 @@ def t_readings():
     ok("the answer: YES needs Y, returns and theta without a qualification", X.answer(cell).startswith("YES") and X.answer(dict(cell, t=lost)) == "ON ALL STREAMS ONLY (descriptive), NOT ON THE LATER HALF" + X.but(h) and X.answer(dict(cell, h=dict(h, revisits="UNDECIDED"))) == "NOT SHOWN"
        and X.answer(dict(cell, y=dict(v["y"], verdict="UNDECIDED", all_word="UNDECIDED"))) == "NOT SHOWN" and X.answer(dict(cell, c=dict(c, agree=False))) == X.UNUSED)
     q = lambda pred, visits, word: dict(h, firsts=word, ratios=dict(h["ratios"], PRED=g(pred, .01), FIRST=g(visits, .005)))
-    said = [X.answer(dict(cell, h=q(*a))) for a in ((.8, 1.0, "NO PRICE AT FIRST VISITS"), (1.2, 1.0, "NO PRICE AT FIRST VISITS"), (.8, 1.01, "NO PRICE AT FIRST VISITS"), (1.2, 1.3, "PRICE"))]
-    ok("... and it names what borrowing harms, in the same line", said == ["YES", "YES; BUT BORROWING HARMS FROM THE SECOND BATCH ON (ratio 1.200)", "YES; BUT BORROWING HARMS AT FIRST VISITS (ratio 1.010)",
+    said = [X.answer(dict(cell, h=q(*a))) for a in ((.8, 1.0, X.NO_PRICE), (1.2, 1.0, X.NO_PRICE), (.8, 1.01, X.NO_PRICE), (1.2, 1.3, "PRICE"))]
+    ok("... and it names what borrowing harms, in the same line", said == ["YES", "YES; BUT BORROWING HARMS FROM THE SECOND BATCH ON (ratio 1.200)", "YES; AT FIRST VISITS BORROWING IS WORSE, WITHIN THE TOLERANCE OF 1.02 (ratio 1.010)",
        "YES; BUT BORROWING HARMS FROM THE SECOND BATCH ON (ratio 1.200) AND AT FIRST VISITS (ratio 1.300)"])
+
+
+    f = dict(mean=1.010, low=1.005, high=1.015)
+    ok("first visits 1.010 [1.005, 1.015]: worse, within the tolerance, and no word of harm", X.word_f(f) == "NO PRICE WITHIN THE TOLERANCE OF 1.02" and "HARMS" not in X.but(dict(h, firsts=X.word_f(f), ratios=dict(h["ratios"], FIRST=f)))
+       and "HARMS AT FIRST VISITS" in X.but(dict(h, firsts=X.word_f(dict(f, high=1.025)), ratios=dict(h["ratios"], FIRST=dict(f, high=1.025)))))
 
 
 # ------------------------------------------------------------------------------------------------------------ choice and report, on made-up records
@@ -547,6 +552,15 @@ def made(plan=None, change=None, **k) -> tuple:
         m = invented(out, plan or V.launch({}, True), {**BASE, **(change or {})}, **k)
         r = T.make(out, m, {})
         return r["markdown"], json.loads(json.dumps(r, allow_nan=False)), V.read_json(out / "selection.json")
+
+
+def t_left():
+    """The sentence on the whole stream."""
+    why = "because one batch per regime"
+    a, b, c, d = T.left(1.0, .6, (.9, .8)), T.left(1.02, .6, (.9, .5)), T.left(.98, .6, (.9, .8)), T.left(.98, .6, (.4, .8))
+    ok("a whole-stream ratio at or above 1: no lead is left", all("no lead is left" in v and "less than half" not in v for v in (a, b)) and "no lead on either" in T.left(1.1, 1.2, (.9, .9)))
+    ok("the reason stands only if the first batches have more than half of the squared error in both methods", why in a and why in c and why not in b and why not in d and "less than half" in c and "less than half" in d)
+    ok("... and not where half of the difference is there", why not in T.left(.7, .6, (.9, .9)) and "at least half" in T.left(.7, .6, (.9, .9)) and why not in T.left(.98, 1.1, (.9, .9)))
 
 
 def t_report():
@@ -763,7 +777,7 @@ def t_launch():
         ok("a job refuses to go on with other code", "changed since the launch" in alone().stderr)
 
 
-TESTS = (t_laws, t_stores, t_returned, t_mixture, t_rows, t_look, t_arms, t_kernel, t_two, t_rivals, t_look_rivals, t_streams, t_scores, t_readings, t_report, t_choice, t_waits, t_spec, t_runner, t_launch)
+TESTS = (t_laws, t_stores, t_returned, t_mixture, t_rows, t_look, t_arms, t_kernel, t_two, t_rivals, t_look_rivals, t_streams, t_scores, t_readings, t_left, t_report, t_choice, t_waits, t_spec, t_runner, t_launch)
 
 
 def main(argv=None) -> int:

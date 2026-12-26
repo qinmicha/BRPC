@@ -18,6 +18,7 @@ CLEAR = {"R4": 0.85, "R20": 0.90}                        # Y, mean ratio on PRED
 HISTORY, FIRST, THETA, CONTROL = 0.80, 1.02, 0.05, 1.5   # B on REV (v5.25's); F on FIRST; T, minutes; the control
 ENSEMBLES = 4                                            # of the five that must be on the side of the mean
 ANSWER = "R4 E"                                          # the cell that answers the question of the study
+NO_PRICE = f"NO PRICE WITHIN THE TOLERANCE OF {FIRST:.2f}"
 UNUSED = "NOT USED: a control failed"
 LEAD = ("CLEARLY BETTER", "BETTER, NOT CLEARLY")
 HELP = ("THE HISTORY HELPS CLEARLY", "THE HISTORY HELPS")
@@ -67,7 +68,7 @@ def word_b(g: dict, limit: Optional[float]) -> str:
 
 def word_f(g: dict) -> str:
     top = g["high"] if math.isfinite(g["high"]) else g["mean"]
-    return "no reading" if not math.isfinite(top) else "NO PRICE AT FIRST VISITS" if top <= FIRST else "PRICE NOT EXCLUDED" if g["mean"] <= FIRST else "PRICE"
+    return "no reading" if not math.isfinite(top) else NO_PRICE if top <= FIRST else "PRICE NOT EXCLUDED" if g["mean"] <= FIRST else "PRICE"
 
 
 def together(every: str, later: str, agrees: bool, n: int, k: int) -> str:
@@ -123,8 +124,9 @@ def withheld(v: dict) -> dict:
 def but(h: dict) -> str:
     """What stands in the line of a YES if borrowing harms somewhere: h of history."""
     p, f = h["ratios"]["PRED"], h["ratios"]["FIRST"]
-    said = [f"FROM THE SECOND BATCH ON (ratio {p['mean']:.3f})"] * (p["low"] > 1) + [f"AT FIRST VISITS (ratio {f['mean']:.3f})"] * (f["low"] > 1 or h["firsts"] == "PRICE")
-    return "; BUT BORROWING HARMS " + " AND ".join(said) if said else ""
+    said = [f"FROM THE SECOND BATCH ON (ratio {p['mean']:.3f})"] * (p["low"] > 1) + [f"AT FIRST VISITS (ratio {f['mean']:.3f})"] * (h["firsts"] == "PRICE" or (f["low"] > 1 and h["firsts"] != NO_PRICE))
+    within = f"; AT FIRST VISITS BORROWING IS WORSE, WITHIN THE TOLERANCE OF {FIRST:.2f} (ratio {f['mean']:.3f})" * (f["low"] > 1 and h["firsts"] == NO_PRICE)
+    return ("; BUT BORROWING HARMS " + " AND ".join(said) if said else "") + within
 
 
 def answer(v: dict) -> str:

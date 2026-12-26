@@ -89,6 +89,18 @@ SCOPE = ["Nobody but the reference `told` was given a change point, a level or a
          "are all that comes from it, and the paper's code has nothing of the kind."]
 
 
+def left(whole: float, behind: float, shares: tuple) -> str:
+    """What is left on the whole stream of the difference from the second batch on (ratios ours / rival); the reason only where N1 has more than half of the squared error in both methods (shares)."""
+    if whole >= 1:
+        said = "no lead is left on the whole stream" if behind < 1 else "there is no lead on either"
+    elif behind >= 1:
+        said = "the lead is on the whole stream alone"
+    else:
+        said = "less than half of the difference is left" if 1 - whole < 0.5 * (1 - behind) else "the whole stream shows at least half of the difference too"
+    because = whole > behind and min(shares) > 0.5 and "at least half" not in said
+    return said + ", because one batch per regime outweighs the others. " * because + ". " * (not because)
+
+
 def outcome(c: str, v: dict) -> list:
     """The ratios side by side: from the second batch on, on the whole stream, as mean of the batch RMSEs; then where the squared error is."""
     y, h, mean, unused, b = v["y"], v["h"], v["means"], not v["c"]["agree"], v["batch"]
@@ -103,8 +115,7 @@ def outcome(c: str, v: dict) -> list:
                 ["borrowing / own, MEAN OF THE BATCH RMSEs, every forecast batch", ci(b["own"]), ci(b["own later"]), "secondary, no limit"]])
     if not unused:
         behind, whole = y["all"]["mean"], v["whole"]["mean"]
-        nearer = abs(1 - whole) < 0.5 * abs(1 - behind)
-        L += [f"Ours / BRPC is {num(whole)} on the whole stream and {num(behind)} from the second batch on: " + ("less than half of the difference is left, because one batch per regime outweighs the others. " if nearer else "the whole stream shows at least half of the difference too. ")
+        L += [f"Ours / BRPC is {num(whole)} on the whole stream and {num(behind)} from the second batch on: " + left(whole, behind, (mean["recall"]["share"], mean[who]["share"]))
               + f"The first batch after a change carries {100 * mean['recall']['share']:.1f} % of the squared error of `recall` over the whole stream, {100 * mean['own']['share']:.1f} % of that of `own` and "
               f"{100 * mean[who]['share']:.1f} % of the rival's (mean over the streams). Its RMSE is {num(mean['recall']['N1'] / 1000, 1)} thousand for `recall` and {num(mean[who]['N1'] / 1000, 1)} for the rival (ratio {ci(v['one'])}), against "
               f"{num(mean['recall']['PRED'] / 1000, 1)} and {num(mean[who]['PRED'] / 1000, 1)} from the second batch on. Both forecast that batch as if the regime went on: neither method anticipates a change"

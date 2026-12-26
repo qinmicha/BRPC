@@ -67,11 +67,11 @@ if the later half agrees: for Y its interval has to lie below 1, for T it has to
   WORSE: lower end above 1. Otherwise UNDECIDED.
 - **B** `recall` / `own`, all streams (no choice is in it). On REV: THE HISTORY HELPS CLEARLY: upper end below 1 and mean <= 0.80 (v5.25's limit); HELPS: upper end below 1; HARMS: lower end above 1; otherwise UNDECIDED. On PRED the same words but
   for "clearly", for which v5.25 had no limit.
-- **F** `recall` / `own` on FIRST: upper end <= 1.02: NO PRICE at first visits; mean <= 1.02: PRICE NOT EXCLUDED; otherwise PRICE.
+- **F** `recall` / `own` on FIRST: upper end <= 1.02: NO PRICE WITHIN THE TOLERANCE OF 1.02; mean <= 1.02: PRICE NOT EXCLUDED; otherwise PRICE.
 - **T** Theta: loss of `recall` against rival T, minutes. Upper end below 0.05: NO LOSS WITHIN THE TOLERANCE OF 0.05 MIN; mean below it: LOSS NOT EXCLUDED; otherwise LOSS. The loss against rival Y stands beside it, without a word.
 - **C** Controls: `shifted` / `own` on REV above 1.5, and particles against grid within 0.02 min in the mean RMSE of theta (as v5.28's R, here again on these streams). If one fails, the cell has no word.
 The limits for "clearly" are v5.25's and are looser than the effect in development (Y about 0.65, B on REV about 0.71): to pass them does not say that the development effect was reached. The ratio itself says that.
-The question is answered by R4 under E ALONE: YES only if there Y is BETTER or CLEARLY BETTER, B on REV HELPS and T is NO LOSS, each without a qualification. If borrowing harms on PRED or on FIRST (interval above 1, or PRICE), the line of the YES says so.
+The question is answered by R4 under E ALONE: YES only if there Y is BETTER or CLEARLY BETTER, B on REV HELPS and T is NO LOSS, each without a qualification. If borrowing harms on PRED or on FIRST (interval above 1, or PRICE), the line of the YES says so; on FIRST within the tolerance it says: worse, within the tolerance.
 The other three cells have their readings, not an answer.
 
 ## Development (one process; old redraws only; no study stream)

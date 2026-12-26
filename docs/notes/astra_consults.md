@@ -4002,3 +4002,25 @@ In v5.25, R4’s whole-stream ratio was 0.814 by this measure versus 0.963 by po
 
 ### Action
 Not started. Findings 1 to 8 are fixed before the run; the mean per-batch RMSE over every forecast batch is added as a secondary endpoint fixed in advance.
+
+## Consultation 63 (2026-12-25, Chicago): second review of v5.29 (before its run)
+
+### Question
+Second review, before the run, in this repository (BRPC, branch recall-v5.2). Read-only: change nothing, start no study, build or score no redraw 4300-4341, never run seeds 1090-1092, 7000-7999 or splits 500-529. One process at most.
+v5.29 (docs/notes/v529_spec.md, tools/recall_borrow/, launcher figs/recall/logs/s29_v529_run.sh) was corrected after your first review, consultation 62 in docs/notes/astra_consults.md. Main changes: discrepancy.history (repeated observation borrowed at most once), run_v529.paired (same rows, segments and truth in all records of a stream), arms.kernel (convergence), choice.response (secondary score: mean per-batch RMSE over every forecast batch), report.outcome, readings.but and together, the look-ahead test for all 14 configurations.
+Check: (a) whether your findings 1 to 8 are really fixed; (b) new errors in the changed code; (c) whether anything in checks or planted faults can build a study redraw. Do not repeat the rest of the review.
+Answer with numbered findings, each with file:line, a concrete failure and "must fix before the run" or "can wait", then one line: ready to run or not. Be concise.
+
+### Answer
+Findings 1, 3–6 are fixed. The secondary BATCH score is correct, and the look-ahead check recomputes noise for all 14 configurations.
+
+1. **Can wait** — `tools/recall_borrow/laws.py:72–76`, `discrepancy.py:38–42`. Finding 2 is functionally fixed. Merging stores can produce regime order 2,1,3,4, retaining the later duplicate. Only one survives, and the observations are identical.
+2. **Can wait** — `tools/recall_borrow/readings.py:68–70,123–127`. Finding 7’s later-half loss is fixed, but FIRST ratio 1.010 [1.005, 1.015] produces both `HARMS` and `NO PRICE`. Print the 1.02 tolerance explicitly.
+3. **Can wait** — `tools/recall_borrow/report.py:104–111`. Finding 8 is partly fixed. PRED 0.900 with N1 error shares of 25% and 5% gives ALL 1.013. The report still claims one batch outweighs the others, despite neither share exceeding half and the advantage reversing.
+
+No listed check or planted fault can build a study redraw. The independent builder guard catches the disabled outer guard (`test_v529.py:47–59,424–428`, `faults_v529.py:74–78`). Static review only. No runs or changes.
+
+**Ready to run.**
+
+### Action
+Points 2 and 3 (two sentences of the report) corrected before the launch; point 1 changes no number.
