@@ -4130,3 +4130,79 @@ Consultation 65 findings **2, 4, 5 and 6 are fixed**. Findings 1 and 3 remain in
 
 ### Action
 Findings 1 and 2 fixed (the guard covers the whole block 4500-4599 and numbers given as text; the search reads lists of seeds and units; still 0 uses). Finding 3: calling the launcher without the development settings is how the study is started; left as it is. Finding 4: committed.
+
+## Consultation 67 (2026-12-26, Chicago): design of v5.31 (before it is coded)
+
+### Question
+Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC. Read only: change no file, start no study job, do not open figs/recall/s30 (a study is running). One process at most. Never run seeds 1090-1092, 7000-7999, splits 500-529, or build streams 31100-31599 or redraws 4500-4599.
+Review the DESIGN in docs/notes/v531_spec.md (draft, not coded). Context: v5.24, v5.27, v5.29 and v5.30 specifications in docs/notes, their packages under tools/, docs/notes/astra_consults.md entries 56-66. Prototypes: /private/tmp/claude-501/s/202570774666/scratchpad/v531/.
+Aim: a particle filter with several parameters that beats the paper's BRPC clearly by borrowing history.
+My own decision so far, please judge it: the YES rule was written after development had shown that BRPC-F is about level with us under pure drift, and it compares D with a weaker shared rival. I want to drop the single YES. Instead: one answer for streams with returning levels (C, M, I), and a separate answer for D against D's OWN best rival; the shared rival ONE only as a table row.
+Answer, most important first:
+1. Is the guided move with its ancestor choice and weights correct (including truncation, the mixture bound, two Gauss-Newton steps, the class floors)? Is the forecast coherent (residuals at the theta of their own batch, pi_0 for a store, the kernel chosen on the last four closed regimes, no look-ahead)?
+2. Are the generator, the discrepancy (projection at theta_t, mean square 0.10, additive features against an additive kernel) and cell I fair to the paper's code? What would a sceptical reader call rigged, and which single change removes most of it?
+3. Is the paper's code used at its best (configurations, particles, s_t, clipping, rivals per cell)?
+4. Readings, limits, my change above, power with 12 streams for P; multiplicity.
+5. R at d = 5: single runs are 10 to 40 % of the RMSE away from a 65,536-particle run. Is a check on the mean RMSE enough?
+6. Is the study worth coding now, or does something else serve the aim better? What can be cut without loss?
+Give concrete corrections; separate what must change before coding from what is optional. At most 800 words.
+
+### Answer
+**Drop the single YES. I support your proposed split.** The development-informed rule gives D an easier comparator precisely where the method struggles. Separate conclusions for recurrence and pure drift are scientifically stronger. Keep ONE as the deployment comparison in the table.
+
+**Worth coding after the following revisions, conditional on v5.30’s outcome.**
+
+## Must change before coding
+
+### 1. Particle filter and forecast
+
+**The guided move is correct.** Conditional on the first systematic resampling, the expected sum of weighted contributions is
+\[
+(1-h)\frac{W_q}{N}\sum_i\int K_q(x_i,u)L_t(u)f(u)\,du.
+\]
+The second systematic selection has the required expected offspring counts. Both factors of \(N\) are correct. The bound of 25 holds. Two uphill Gauss–Newton steps are sufficient for validity. The missing truncation adjustment in the Laplace ancestor score affects efficiency only. Keep the Student proposal untruncated, with zero weight outside the box, as in `pf31.py:67–78`.
+
+Class floors, birth replication and the frozen-birth Metropolis target are correct. Specify the covariance regularizer and count distinct **vectors**, rather than first coordinates (`pf31.py:118`).
+
+**The forecast is causal and reasonable as a modular continuation forecast.** Own-path residuals and birth-time store responsibilities are right. Three corrections are needed.
+
+- `pf31.py:148–158`, `fc32.py:63–65` mix the current response with a stored path already averaged over both static and moving particles. If \(\pi_0\) represents static membership, condition the other component on \(q>0\), with consistent conditioning on which particles cover that row. For a moving return, use birth theta for the static-store reconstruction. Alternatively declare the existing interpolation heuristic. Never substitute zero simulator response when no surviving path covers a row.
+- `fc32.py:45–48` detects new history by its length. At the archive cap, replacement can leave that unchanged. Trigger kernel selection by closure identity. Specify the pre-closure refitting schedule. Keep kernel learning identical in `m=0`.
+- `tools/recall_shared/paper.py:47–48` installs \(s_t(Y_t)\) before forecasting \(t\). The current fixed-support forecast mean is unaffected, but variance sees future information. Predict first, then install noise and assimilate. Test future-response perturbations with noise recomputed.
+
+### 2. Generator and fairness
+
+**Delete the assertion that tangent projection makes generating theta the global L2 target.** Orthogonality establishes stationarity on the reference design. Another basin can win. `gen32.py:34–55` searches approximately, checks drift every fifth batch and permits failures. Score generating theta explicitly and independently audit projection disagreement across all batches. Report rejection rates and realized discrepancy energy. The 0.10, 55% and interaction shares are nominal expectations before projection and selection.
+
+A sceptic will see exact returns, screened ambiguity, reduced discrepancy and a kernel added after seeing additive development results. I helps, but retains half the favorable structure.
+
+**My single strongest change would be to replace I’s discrepancy with full-input random Fourier features from the BRPC runner’s RBF construction**, retaining the recurrence design and nominal energy. Freeze it without development tuning. This gives the rival a genuinely favorable discrepancy family.
+
+### 3. Paper comparison
+
+The eight F configurations are credible, but insufficient for an unrestricted best-BRPC response claim. Include expanding-support B-BRPC-E and C-BRPC-E at 16,384 in selection, plus fixed-noise 0.2 sensitivity. F’s requested 128 support points normally become 20. Also correct “isotropic” — BRPC fits ARD lengthscales (`calib/delta_gp.py:369`).
+
+Keep matched adaptive noise, raw and clipped theta, separate frozen T/Y winners per cell, and independent evaluation halves. Select by geometric mean consistently. Report actual computational costs.
+
+### 4. Readings and power
+
+Require P and Y on C/M, Y on I, H on C and B on C/M/I for the recurrence conclusion. Report H on M regardless. Give D independent P/Y conclusions against its own winners. Report actual storage on D — development `out/t4.txt` already shows false closures.
+
+On five development M streams, I calculate `recall/own` **0.62 on REV but 0.97 on PRED**. Show both, alongside ALL and first visits. Attribute only the measured incremental gain to history.
+
+Keep the practical thresholds, but claiming *at least* 15% or 10% requires the upper interval endpoint below 0.85 or 0.90. For separate confirmatory claims use Holm adjustment. A strictly conjunctive claim needs no internal multiplicity adjustment.
+
+At 12 streams, approximate unadjusted power for M superiority at 0.60 is 99% with log-SD 0.36, falling to 61% at 0.72. D noninferiority within 10% has only 10–13% power at equality. Expect inconclusiveness.
+
+### 5. Numerical reliability
+
+**Mean RMSE alone is insufficient.** On development M 31001, two 4,096-particle runs scored 0.246 and 0.273 against BRPC’s 0.256, reversing the winner. Restore v5.24’s two-budget checks for headline contrasts, including `m=0` and forecasts. Report replicate disagreement and basin switches. Withhold unstable conclusions.
+
+## Optional cuts
+
+Cut d=2 rival runs first, retaining the grid checks. Then cut K. Redirect savings to numerical replication and more held-out M streams. Preserve the borrowing ablations.
+
+Read-only review completed without study execution or accessing s30. One file-listing command briefly used a two-process pipeline.
+
+### Action
+The single YES is dropped for two answers (returning levels; drift against its own best rival). All required corrections accepted; cell I gets a full-input discrepancy of the kind the paper's code assumes, frozen without development runs. d = 2 rivals, cell V and reading K cut, more held-out M streams. Coding started.
