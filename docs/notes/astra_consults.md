@@ -4206,3 +4206,39 @@ Read-only review completed without study execution or accessing s30. One file-li
 
 ### Action
 The single YES is dropped for two answers (returning levels; drift against its own best rival). All required corrections accepted; cell I gets a full-input discrepancy of the kind the paper's code assumes, frozen without development runs. d = 2 rivals, cell V and reading K cut, more held-out M streams. Coding started.
+
+## Consultation 68 (2026-12-26, Chicago): code review of v5.31 (before its run)
+
+### Question
+Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC. Read only: change nothing, start no study, build no stream with seeds 31100-31599, never run seeds 1090-1092, 7000-7999 or splits 500-529, build no redraw 4500-4599. One process at most.
+Review v5.31 before its run: docs/notes/v531_spec.md, tools/recall_several/, launcher figs/recall/logs/s31_v531_run.sh (all uncommitted). Your design review was consultation 67 in docs/notes/astra_consults.md. v5.30 has ended with YES (figs/recall/s30/report.md).
+Check: (a) whether your required changes are correctly done in text and code; (b) errors in the guided move, weights, counts, forecast (moving theta, pi_0, rows no particle covers), kernel choice, look-ahead for us and for every rival; (c) generator and cell I (the coder reports a mean square of .05-.08 after projection, 45-55 % of it still additive: is this cell still an honest test?); (d) the paper's code called at its best, E and F variants; (e) selection, held-out halves, readings, Holm, the check at the larger budget, the report's words; (f) whether any test or planted fault can build a study stream.
+Answer with numbered findings, each with file:line, a concrete failure and "must fix before the run" or "can wait", then one line: ready to run or not. Be concise.
+
+### Answer
+1. **Must fix before the run** — `tools/recall_several/report.py:107–126`. R checks mean **theta** RMSE across every stream, even for Y and B. Forecast RMSE could move 20% and still pass. Check each contrast’s actual endpoints on its own scoring streams, including both recall and own for B.
+
+2. **Must fix before the run** — `readings.py:102–119`, `docs/notes/v531_spec.md:70–73`. Holm uses ordinary-budget p-values alone. With DRIFT ineligible, RETURNING can pass at ordinary p = 0.020 despite large-budget p = 0.040. Require the larger p across budgets for each component. The existing Holm step-down itself is correct.
+
+3. **Must fix before the run** — `report.py:141–153`, `readings.py:24–25`. RETURNING can say YES despite theta being WORSE on I and borrowing hurting theta on M. Its headline implies success throughout. Name the required cells and endpoints explicitly. Holm protects the positive answers only; label NO as triggered by an unadjusted adverse contrast.
+
+4. **Must fix before the run** — `docs/notes/v531_spec.md:58–59,97,106`, `streams.py:96–106,228–239`, `report.py:142–143`. **Keep I unchanged.** It is an honest challenge. Even the unprojected RBF here naturally has about 60% of its expected centered variance in additive effects. Projection and screening change its covariance. The reported 45–55% is in-sample centered additive R². Remove the exact-kernel and no-advantage claims.
+
+5. **Must fix before the run** — `streams.py:234–239`, `report.py:193–195`. The largest reported gain includes nearby improvements. The report can show zero better distant basins alongside a positive “largest gain of it.” Restrict that gain to qualifying distant basins.
+
+6. **Must fix before the run** — `docs/notes/v531_spec.md:117`, `arms.py:29–33`, `report.py:47–52,182–184`. The promised six-hour fallback dropping large `learn m=0` on D breaks reporting. Remove that fallback or implement explicit missing-budget handling.
+
+7. **Must fix before the run** — `run_v531.py:138–148`, `.gitignore:10`. The acknowledged uncommitted checkout will refuse launch. Commit the reviewed package and specification, including the force-added launcher.
+
+8. **Can wait** — `forecast.py:103–120`. Particles below the weight cutoff retain their weights but receive zero simulator predictions. Evaluate them or renormalize. Otherwise the guided move, weights, floors, counts, birth target, moving paths, row-conditioned static share, uncovered rows and kernel schedule check out.
+
+9. **Can wait** — `rivals.py:32–54`, `run_v531.py:196–214,241–246`. Detector-free BRPC-E is absent and could improve response despite matching BRPC-F’s theta. Say “best of ten.” The requested B/C E and F variants, adaptive noise timing, geometric selection and held-out allocation are correct. I found no forecast look-ahead.
+
+10. **Can wait** — `report.py:29,174`. The literal `| raw` or `| clipped` in T’s name splits its Markdown table row and shifts every score.
+
+11. **Can wait** — `test_v531.py:39–52,385–391,678–688`, `faults_v531.py:72–76`, `figs/recall/logs/s31_v531_run.sh:32–35`. No supplied test or planted fault can build a study stream. The launcher still deliberately clears the checks interlock in study mode. Static review only, one process, no study execution or changes.
+
+**Not ready to run.**
+
+### Action
+Findings 1 to 6, 8, 9 and 10 are fixed before the launch, 7 by the commit. Finding 11: calling the launcher without the development settings is how the study is started.
