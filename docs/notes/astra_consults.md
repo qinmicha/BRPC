@@ -4078,3 +4078,55 @@ Read-only review. No jobs started, files changed, or s29 results accessed.
 
 ### Action
 All four required changes accepted. WALK dropped, MIX kept without a rival, `memory h` replaced by `learn m=0` with a reading of its own (what borrowing adds). Coding started.
+
+## Consultation 65 (2026-12-26, Chicago): code review of v5.30 (before its run)
+
+### Question
+Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC. Read only: change nothing, start no study, never build or score redraws 4500-4599, never run seeds 1090-1092, 7000-7999 or splits 500-529. One process at most.
+Review v5.30 before its run: docs/notes/v530_spec.md, tools/recall_learn/, launcher figs/recall/logs/s30_v530_run.sh (all uncommitted). Your design review was consultation 64 in docs/notes/astra_consults.md.
+Check: (a) whether your four required changes and the new arm `learn m=0` are correctly done in text and code; (b) errors in weights, hazard, pseudo-counts, look-ahead, streams (SWING, MIX), the rival's input rows and selection, readings and the report's words; (c) whether any test, planted fault or trial can build a study redraw; (d) particles were 0.009 min worse than the grid on synthetic SWING in the mean of 6 runs (one up to 0.028), and reading R withholds a word above 0.02: enough particles, or a flaw?
+Answer with numbered findings, each with file:line, a concrete failure and "must fix before the run" or "can wait", then one line: ready to run or not. Be concise.
+
+### Answer
+1. **Must fix before the run** — `tools/recall_learn/streams.py:64–68,91–107,115–121,136–147`. The redraw guard lives in `make` alone. A direct development call to `own`, `swing` or `mix` can construct a reserved order. Guard the underlying builders too. I found no such escape in the supplied tests, planted faults or launcher trials. The test wrappers intercept the deliberate probes (`test_v530.py:42–53,392–396`).
+
+2. **Must fix before the run** — `docs/notes/v530_spec.md:79,89`, `tools/recall_static/choice.py:23–28`. The specification omits the exclusion of the opening regime from first visits. The code consequently scores five first visits on R4 and three on MIX. State that convention explicitly before freezing.
+
+3. **Must fix before the run** — `docs/notes/v530_spec.md:64–66`, `tools/recall_learn/run_v530.py:115–132,152–161`, `figs/recall/logs/s30_v530_run.sh:45–49`. The promised repeat search for previously used seeds is absent from the launch checks. Digest comparisons cover earlier streams, but cannot establish seed freshness. Repeat the search manually or add it to preflight.
+
+4. **Can wait** — `v530_spec.md:131`, `report.py:125–127,142–144,151–154`. “Both sets” is ambiguous. The headline can say BETTER on the last 12 while all 24 are UNDECIDED or WITHHELD. Specify the two sets, show both outcomes together and print R separately for each.
+
+5. **Can wait** — `report.py:180–187`, `tools/recall_static/choice.py:20–28`. MIX’s `late` combines 96 drifting batches with 80 constant batches. Label it explicitly or separate them. The MODE0 heading can also claim every configuration ran after an optional rival job failed.
+
+6. **Can wait** — `v530_spec.md:35`, `filters.py:39,101`, `test_v530.py:75–81`. Draw-for-draw equivalence requires overriding the generator tag. Qualify the claim. Otherwise the corrected hazard, pseudo-counts, weights, Metropolis target, grid pooling and `learn m=0` are sound. I found no look-ahead, SWING ordering, rival-input or selection error.
+
+7. **Can wait** — `v530_spec.md:111–112`, `readings.py:38–43`, `test_v530.py:202–213`. Keep 1,024 stay particles. R checks mean errors and paired contrasts, so one 0.028 discrepancy does not fail it. The 0.009 mean warrants attention, but six runs under one ensemble cannot establish systematic bias. Replicated synthetic comparisons at twice the particles would strengthen assurance.
+
+**Not ready to run.**
+
+### Action
+Findings 1 to 6 are fixed before the launch; 1,024 particles kept (a second reviewer measured particles minus grid -0.002 min, SD 0.015 per run).
+
+## Consultation 66 (2026-12-26, Chicago): second review of v5.30 (before its run)
+
+### Question
+Second review, before the run, in this repository (BRPC, branch recall-v5.2). Read only: change nothing, start no study, build or score no redraw 4500-4599, never run seeds 1090-1092, 7000-7999 or splits 500-529. One process at most.
+v5.30 (docs/notes/v530_spec.md, tools/recall_learn/, launcher figs/recall/logs/s30_v530_run.sh) was corrected after consultation 65 in docs/notes/astra_consults.md: guards in own/swing/mix, a preflight search for used seeds (unused.py), the opening regime in the specification, P shown on the last 12 and on all 24 with separate R, labels of MIX and MODE0, launcher.
+Check: (a) whether findings 1 to 6 are really fixed; (b) new errors in the changed code, including whether the seed search can stop a resumed run because of the study's own records; (c) the launch path. Do not repeat the rest of the review.
+Answer with numbered findings, each with file:line, a concrete failure and "must fix before the run" or "can wait", then one line: ready to run or not. Be concise.
+
+### Answer
+Consultation 65 findings **2, 4, 5 and 6 are fixed**. Findings 1 and 3 remain incomplete.
+
+1. **Must fix before the run** — `tools/recall_learn/streams.py:49–55,74–77,102–105`. The guard covers only 66 integers. Direct builders accept reserved gaps such as 4524. A string `"4530"` also bypasses the guard before conversion to an integer.
+
+2. **Must fix before the run** — `tools/recall_learn/unused.py:20–22`. The search misses `{"unit":["R4",1080,4500,4500]}` in a generically named record and `{"seeds":[4530]}`. The current scan found zero uses. **Resume is safe** because `run_v530.py:186–196` returns before searching and `unused.py:17,31` excludes `s30`.
+
+3. **Must fix before the run** — `figs/recall/logs/s30_v530_run.sh:34–37`. A check invoking the launcher without both development variables selects study mode and clears `V530_CHECKS`, defeating the safety interlock. The supplied development tests avoid this path.
+
+4. **Must fix before the run** — `tools/recall_learn/run_v530.py:59,177–179`, `.gitignore:10`. The package and specification remain untracked, and the ignored launcher is absent from HEAD. The launch will refuse this checkout. Commit all three, force-adding the launcher.
+
+**Not ready to run.**
+
+### Action
+Findings 1 and 2 fixed (the guard covers the whole block 4500-4599 and numbers given as text; the search reads lists of seeds and units; still 0 uses). Finding 3: calling the launcher without the development settings is how the study is started; left as it is. Finding 4: committed.
