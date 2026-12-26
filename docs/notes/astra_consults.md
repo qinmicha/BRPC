@@ -4024,3 +4024,57 @@ No listed check or planted fault can build a study redraw. The independent build
 
 ### Action
 Points 2 and 3 (two sentences of the report) corrected before the launch; point 1 changes no number.
+
+## Consultation 64 (2026-12-26, Chicago): design of v5.30 (before it is coded)
+
+### Question
+Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC. Read only: change no file, start no study job, do not open figs/recall/s29 (a study is running).
+Review the DESIGN in docs/notes/v530_spec.md (draft, not coded yet) before it is coded. Context: docs/notes/v528_spec.md, tools/recall_static/, figs/recall/s28/report.md, docs/notes/v522_spec.md, docs/notes/astra_consults.md entries 57-63. Development scripts: /private/tmp/claude-501/s/202570774666/scratchpad/v530/.
+Aim: one particle filter for constant, returning and drifting theta with nothing set per data set; the owner's larger goal is to beat the paper's BRPC clearly by borrowing history.
+Answer, most important first:
+1. Is the probability model and its particle version correct (a movement scale per regime, plug-in hazard and scale prior, stratified ancestors with at least 64 per scale, new regimes carried with all seven scales, Metropolis step at q = 0)? Any double use of data in the plug-in counts, any weight error?
+2. Is the drift test SWING fair and informative (sorting the 1,200 rows of mode 0 along sine paths; ties; choice of the rival on 12 redraws)? Does re-ordering rows create anything a filter or a rival profits from wrongly?
+3. Are the readings K, F, G, P and the YES rule sound, are the tolerances 0.02 and 0.05 min defensible? 
+4. WALK and MIX have no rival: keep, change or drop?
+5. Is the study worth about five hours, given that a win over BRPC under drift is unlikely under the new emulators? If something else has clearly more value for the aim with the old data, name the one thing and say why.
+Give concrete corrections to the text and formulas. Separate what must change before coding from what is optional. At most 700 words.
+
+### Answer
+**Revise before coding, then run.** The filter is fundamentally sound as an adaptive, plug-in particle filter. The biggest experimental omission is a comparison that isolates what borrowing history contributes to `learn`.
+
+## Must change before coding
+
+1. **Correct the hazard and define the counts precisely** (`v530_spec.md:16–19`, development `pf.py:19,50–56`). With zero-based batches, force a birth at batch 0. Before batch \(t\ge1\), there have been \(t-1\) possible transitions, so use
+   \[
+   h_t=\frac{1+n_t}{20+t-1}.
+   \]
+   The prototype gives \(1/21\) at the first transition instead of \(1/20\). Count every recorded change, including short regimes. For each eligible closure ending at \(e\), add exactly once
+   \[
+   c_q\leftarrow c_q+\sum_i w_{e,i}\mathbf1(q_i=q).
+   \]
+   Retain counts when clouds are replaced. Apply updates only from the batch after detection. This is the **marginal** scale posterior across all surviving births, whereas the draft implies conditioning on the recorded regime. Earlier observations can influence multiple votes. No likelihood is multiplied twice, but this feedback can reinforce mistakes. Call these empirical pseudo-counts.
+
+2. **Write the complete particle weights** (`:22–25`). For class mass \(W_q\), allocation \(N_q\), and \(C\) clouds, the unnormalized weights are
+   \[
+   w_{\rm stay}=(1-h_t)W_qL_t/N_q,
+   \quad w_U=h_t(1-m)p_t(q)v_j,
+   \quad w_M=h_tm p_t(q)L_t/(256C).
+   \]
+   Here \(v_j\) already includes likelihood and proposal correction. Set \(m=0\) without clouds. The floor of 64 and sevenfold birth expansion are correct. No extra factor of seven. For \(q=0\), target the frozen \(J_b\prod_{s=b}^{t-1}L_s\) before weighting by \(L_t\). The prototype’s component-conditional Metropolis step is also valid **if its extra origin indicator is retained**. Compute the diversity trigger within the zero class. Special-case \(Q=\{0\}\) with prior 1 (`pf.py:15` divides by zero). Remove unnormalized birth pruning from the reference grid (`gf.py:25–26`). Simulator costs can differ through Metropolis and storage.
+
+3. **Make SWING reproducible** (`:45–59`). Permute intact \((x,y,\theta)\) rows. I verified 201 theta levels after rounding to nine decimals, 199 occurring six times. Randomize ties independently on both rankings. Implement the omitted period rejection (`dgen.py:22`). Rank matching produces a distorted sine when cycles are incomplete. Report realized batch steps and within-batch theta SD by period. Faster paths increase model mismatch and can advantage adaptive noise. Neither filter receives improper information from sorting itself. Ensure the rival adapter actually reads mode 0 (`recall_compare/streams.py:130`).
+
+4. **Tighten the verdict** (`:65–72`). K and F are reasonable noninferiority tests. Their margins are defensible historical conventions, without demonstrated operational significance. Use upper bound below margin for PASS, lower bound above margin for EXCESS LOSS, otherwise INCONCLUSIVE. Retain G and the conjunctive YES for R4/SWING only. Require R for `free-q` too and check paired particle/grid contrasts, since opposite 0.02 errors permit 0.04 distortion. Failed R means WITHHELD. Freeze the rival after 12 as proposed. Make the last 12 primary for SWING P and all 24 descriptive. R4’s frozen comparison can use all 24.
+
+## Optional changes and priority
+
+5. **Keep MIX, demote WALK.** MIX uniquely tests switching within one stream. Randomize nearest-row ties and report realized paths and early return losses separately. WALK is expendable. Reflection followed by rank matching neither preserves its stated SD nor reproduces the filter’s truncated transition.
+
+6. **Highest-value change — replace `memory h` with `learn m=0` if budget binds.** Keep hazard and scale learning identical. Measure borrowing on R4 and MIX, including first visits. In v5.28, E’s descriptive BRPC advantage was 0.240 minutes, while memory contributed 0.049. Moreover, all three MODE0 prototype runs stored zero clouds (`p2.txt`). A drift win there cannot demonstrate borrowing.
+
+Five hours are worthwhile for unification and the independently frozen R4 comparison. A YES alone would leave the owner’s larger question unanswered.
+
+Read-only review. No jobs started, files changed, or s29 results accessed.
+
+### Action
+All four required changes accepted. WALK dropped, MIX kept without a rival, `memory h` replaced by `learn m=0` with a reading of its own (what borrowing adds). Coding started.
