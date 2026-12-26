@@ -3955,3 +3955,50 @@ The review was read-only. No study or prohibited redraw was run.
 
 ### Action
 All five points fixed before the launch and the changes reviewed again. Redraw 4100 had been built five times in memory by a planted fault, without a score; the specification says so and the redraw stays in the study.
+
+## Consultation 62 (2026-12-25, Chicago): review of v5.29 (before its run)
+
+### Question
+Code review before a 5-6 hour run, in this repository (BRPC, branch recall-v5.2). Read-only: change nothing, start no study, build or score no redraw 4300-4341, never run seeds 1090-1092, 7000-7999 or splits 500-529. One process at most.
+v5.29: with no method told the change points, does borrowing the learned discrepancy (response minus emulator) from remembered regimes beat the paper's BRPC in predicting the response, without hurting theta, on replayed plant rows (4 rows per batch, main; 20 rows per batch)? Specification docs/notes/v529_spec.md, code tools/recall_borrow/, launcher figs/recall/logs/s29_v529_run.sh. It reuses tools/recall_static/ (v5.28, which you reviewed; report figs/recall/s28/report.md) and follows v5.25 (docs/notes/v525_spec.md).
+Find what would make a record or a conclusion wrong or unfair: the predictive mixture and the kernel fits (algebra, data used, timing); look-ahead or duplicated rows; the paper's forecast scored at another moment or with other information than ours; the 14 configurations not run fairly; the choice on the first half for response and for theta, frozen; readings, intervals, pairing, limits and their qualifications; the runner's resume and frozen-choice logic; a report that says more than the numbers.
+Also answer: (1) from the second batch after a change ours is ahead by 35-40 % in development, over the whole stream by 0-3 %, because the first batch after a change carries over 90 % of the squared error. What is the strongest claim that a hostile referee would accept? (2) Is there a fairer or more useful score than either?
+Answer with numbered findings, each with file:line, a concrete failure and "must fix before the run" or "can wait", then the two answers, then one line: ready to run or not. Be concise.
+
+### Answer
+## Findings
+
+1. **Must fix before the run** — `tools/recall_borrow/run_v529.py:176–180`, `figs/recall/logs/s29_v529_run.sh:12–15`. The package, specification and launcher are absent from HEAD. The study will refuse to start. Commit all three, including the gitignored launcher.
+
+2. **Must fix before the run** — `tools/recall_borrow/discrepancy.py:53–56`, `tools/recall_memory/streams.py:110–114`. Both copies of observation 47/180 survive when they occur together in borrowed history and neither occurs in the current or forecast batch. I reproduced this. The implementation follows v5.25’s narrower exclusion rule, whereas v5.29 promises that a copy is never borrowed. Resolve that discrepancy before freezing.
+
+3. **Must fix before the run** — `tools/recall_borrow/run_v529.py:262–269`, `report.py:40–65`. Selection takes row IDs from one emulator’s record. Reporting overwrites them with the last emulator’s. A damaged row ordering can silently mispair forecasts and truth despite matching stored digests. I reproduced this with synthetic records. Require identical row IDs, segments and truth across emulators before selection and reporting.
+
+4. **Can wait** — `tools/recall_memory/kernel.py:72–78`, `tools/recall_borrow/arms.py:40–47`. The likelihood gradient checks out, but an unsuccessful optimizer termination with a finite objective can win. Record convergence and check all six fits. Mode 0 also shares all 1,200 input vectors with mode 1, although no identical input–theta pair. This is an offline information advantage over BRPC.
+
+5. **Can wait** — `tools/recall_borrow/discrepancy.py:44–68`, `laws.py:94–96`. The specified mixture is implemented correctly. It averages theta and store membership separately, losing their dependence. A two-particle example gives different modular and joint forecasts. Describe it as modular prediction, avoiding claims of an exact Bayesian posterior predictive mean.
+
+6. **Can wait** — `tools/recall_borrow/test_v529.py:335–348`. The look-ahead test reuses the original adaptive noise trajectory after changing future responses and skips the explicitly adaptive configuration. Recompute noise and cover B-E and RRA too. Inspection found the actual forecast timing correct (`calib/run_plantSim_v3_std.py:1374–1389`).
+
+7. **Can wait** — `tools/recall_borrow/readings.py:72–76,121–131`. I reproduced `YES` with history helping REV but harming PRED and FIRST. This follows the frozen rule, yet an unrestricted headline would overclaim. Also, `LOSS NOT EXCLUDED` suppresses a conflicting later-half `LOSS`. Print both readings and retain the explicit tolerances.
+
+8. **Can wait** — `tools/recall_borrow/report.py:95–102`, `calib/recall/dim_real.py:353–373`. The report unconditionally says the whole stream hardly moves and that nothing predicts a change. R4 changes every 12 batches. Both methods actually forecast N1. Describe their failure to anticipate it, and identify the ALL comparator as the PRED-selected rival.
+
+I found no other material defect in the 14-configuration allocation, separate first-half Y/T choices, winner dispatch, ordinary interruption recovery, ensemble averaging, pairing or Student-t calculation. All eight v5.28 grid checks passed. Review and synthetic checks were read-only. No study or reserved redraw was run.
+
+## 1. Strongest defensible claim
+
+Conditional on these replayed rows, exact recurrences and frozen emulators, the **complete procedure** improves one-batch-ahead RMSE from the second batch of a true regime onward. Development suggests 35–40% against BRPC, with borrowing alone contributing approximately 19% on R4 and 12–14% on R20 under E. Whole-stream improvement is small.
+
+Claim theta noninferiority within 0.05 minutes only if the frozen later-half test passes. No claim about new plant data or general forecasting superiority.
+
+## 2. A more useful score
+
+Use **mean per-batch RMSE over every forecast batch** as a prespecified secondary endpoint. It includes changes without requiring boundary labels and reduces their disproportionate influence. It is also the paper runner’s actual `y_rmse` (`calib/run_plantSim_v3_std.py:885–886`).
+
+In v5.25, R4’s whole-stream ratio was 0.814 by this measure versus 0.963 by pooled RMSE (`figs/recall/s25/tables.md:36–39`). Keep both original endpoints and the frozen rival. No additional forecasts are needed.
+
+**Not ready to run.**
+
+### Action
+Not started. Findings 1 to 8 are fixed before the run; the mean per-batch RMSE over every forecast batch is added as a secondary endpoint fixed in advance.
