@@ -4242,3 +4242,55 @@ Answer with numbered findings, each with file:line, a concrete failure and "must
 
 ### Action
 Findings 1 to 6, 8, 9 and 10 are fixed before the launch, 7 by the commit. Finding 11: calling the launcher without the development settings is how the study is started.
+
+## Consultation 69 (2026-12-26, Chicago): code review of v5.32 (before its run)
+
+### Question
+Review of study v5.32 before its launch. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v532_spec.md, all of tools/recall_prior/, figs/recall/logs/s32_v532_run.sh, and what they import from tools/recall_learn, tools/recall_several and tools/recall_multi. Do not open figs/recall/s31 and do not run study streams.
+
+Question of the study: with the particle filter otherwise identical, does a prior after a change made of each stored regime (`ours`) beat one broad prior fitted to all stored regimes (`pooled`), a reset, the last regime only, and sticky iHMM weights?
+
+There is ONE review round, so report only what matters, ordered by severity:
+1. Errors that can change an answer: the law weights and importance weights, the pooled Student law (derivation, truncation constant), the iHMM counts, table counts and evidence weighting of the concentrations, k = j excluded, what the oracle is told and when, the origins of particles after stay/Metropolis moves, RET/FIRST assignment, ratio directions, the words of Q1 to Q4 and W.
+2. Unfairness: is `pooled` a fair and strong version of the critical rival? Is `ihmm` fair? Do the arms really differ in the jump law only? Is cell K a fair decisive cell?
+3. Sentences the spec would allow that the design cannot support.
+For each: file and line, a concrete case, the smallest fix. Say "no finding" for a part you checked and found right. Do not ask for more tests or safeguards unless an answer depends on them. At most 900 words.
+
+### Answer
+**Pre-launch verdict — revise before launching.** The principal concern is whether the comparison isolates the jump law. I also found a discrepancy in how `ihmm` learns its concentrations.
+
+Read-only review completed. No study streams were run, and `figs/recall/s31` was left unopened. Bare Python filenames below refer to `tools/recall_prior/`. Spec references are to `docs/notes/v532_spec.md`.
+
+## Findings, in severity order
+
+1. **High — Unequal sampling budgets confound Q1.** `filters.py:165–172`, `recall_several/filters.py:40–49`, spec 14–16, 31–32. With five clouds, `ours` evaluates 1,792 jump locations against `pooled`’s 512. Even large runs give 3,328 versus 2,048. A narrow returning basin missed by the guided proposal gets 256 dedicated attempts under `ours`. Correct importance weights do not eliminate finite-sample differences. W cannot exclude this explanation. **Fix:** use a common, fixed-budget proposal combining guided and cloud draws, weighting every arm by its own \(J_t/r_t\), where \(r_t\) is the proposal density.
+
+2. **High — Concentration evidence differs from the probabilities actually served.** `laws.py:96–108,155–159,173–175`, `filters.py:126,178–184`, spec 37–38. Consider A→B→A→D, with promptly detected closures, \(a=g=1\), and the returning A recognised confidently. At D’s birth, the A row gives new-state probability \(1/5\). Closing A adds B→A. When D closes, its evidence uses \(1/6\). It also substitutes a hard predecessor for the probability mixture originally used. **Fix:** retain each pair’s predictive probabilities at the inferred birth and score those upon closure. Alternatively, explicitly define this as retrospective evidence on the sequence of closed states.
+
+3. **High — Merging states loses current-state probability.** `laws.py:77–85,155–159,169–176`. Clouds centred at 0.50 and 0.70 merge upon storing 0.59. Counts transfer to the first state, while particle origin mass on the second becomes “none”. Consequently a regime originating entirely from the second can jump back to its merged identity despite \(k=j\) exclusion. **Fix:** maintain state aliases and aggregate `who` through them before computing weights, preserving historical birth laws.
+
+4. **Medium — Self-passages affect table counts despite being impossible under the jump rule.** `laws.py:89–94,103–108`. A→A after a false closure contributes another incoming table, although its evidence is skipped. With START→A and \(g=1\), the probability of A from an unknown state rises from ½ to ⅔. Merges can create the same effect. **Fix:** exclude diagonal passages from jump counts and tables, including after merges.
+
+5. **Medium — W changes replication as well as particle count.** `arms.py:18–19,35–36`, `scores.py:39–43`, `report.py:94–99`. An arm with equally likely RMSEs 1 and 3 has two-run RMS \(\sqrt5\) when one of each occurs, versus single-run geometric mean \(\sqrt3\). A stable rival at 2.1 can reverse the comparison without any particle-count effect. **Fix:** match repetition counts and aggregation for W.
+
+6. **Medium — The four-way Brier score is improper.** `scores.py:71–78`, spec 63. With three equally probable returning levels, truthful probabilities give loss \(8/9\). Assigning 0.30 to each and 0.10 to an impossible stay improves it to 0.86. Grouping wrong states using the realised truth causes this. The bins also omit zero-probability states, hiding `last`’s unsupported returns. **Fix:** score fixed categories by true level, aggregating duplicate clouds, and include every active state in the bins.
+
+## Fairness and permissible conclusions
+
+7. **`pooled` is credible but deliberately diffuse in K.** `laws.py:52–57`, `streams.py:65–84`, spec 28–32, 48–49. With five accurately estimated clouds having sample SD 0.30 and centred at the box centre, its untruncated predictive SD is already 0.465 before within-cloud inflation. K also repeats a finite, separated set exactly. **Fix:** describe K as a fair clustered exact-return challenge against this particular regularised prior. Remove the assertions that pooling is correctly specified there and costs no efficiency.
+
+8. **`ihmm` is a reasonable plug-in rival, with limited interpretation.** `laws.py:87–99`, `report.py:166`, spec 34–40, 98–100. Three identical passages contribute one table, whereas [Yiu et al., equation 31](https://arxiv.org/pdf/2604.14322) allow multiple tables. Random ordering still forbids consecutive repeats and fixes visit totals. **Fix:** call it an HDP-inspired weighting heuristic. Remove the inference that large \(a\) proves order teaches nothing.
+
+9. **Some decision sentences overreach.** `readings.py:29–46`, spec 73–79, 114–115. Q3 can declare harm solely from ALL in N, even with improved FIRST in K. Q4 can say “NO DIFFERENCE SHOWN” with BETTER in C and WORSE in K. **Fix:** name the specific winning windows, report conflicting effects explicitly, and restrict Q1 to the first two batches of exact returns. Q4 alone establishes nothing specifically about return-time performance.
+
+10. **Oracle timing conveys change information.** `laws.py:193–201`, spec 41–42. Receiving NEW identifies a true boundary even though hazard remains unchanged. **Fix:** say the oracle receives boundary-timed information without forcing a jump.
+
+## No finding
+
+- **Law and importance-weight algebra**, including \(T/U\), cloud weights and movement-scale replication (`filters.py:130–172`).
+- **Student derivation and truncation formula** (`laws.py:51–66`). The covariance inflation is a plug-in approximation. The truncation probability uses 40,000 fixed Monte Carlo draws.
+- **Ordinary passage direction, specified table convention, conditional self-exclusion, oracle selection and fallback, stay ancestry and accepted Metropolis origins.**
+- **RET/FIRST assignment, squared-error aggregation, ratio directions, Q1/Q2 conjunction and ordinary-versus-large word comparison.**
+
+### Action
+Finding 1: every arm gets the same number of tries. 2: kept, named retrospective evidence. 3 to 6: fixed. 7 to 10: wording. One review round, as agreed.
