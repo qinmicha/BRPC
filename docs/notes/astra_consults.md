@@ -4403,3 +4403,40 @@ Smallest fix — document both budgets and report realized counts. Avoid claimin
 
 ### Action
 Finding 1: confirmed; power recomputed with both kinds of runs, streams raised to C 48, K 140, N 36. 2: claims narrowed. 3: the report stops on incomplete records. 4: both budgets stated.
+
+## 72. Review of v5.35 before the launch (2026-12-27, effort xhigh)
+
+### Question
+Review of study v5.35 before its launch. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v535_spec.md, all of tools/recall_range/, figs/recall/logs/s35_v535_run.sh, and what they import from tools/recall_apart and tools/recall_prior; for background figs/recall/s33/report.md and figs/recall/s34/report.md. Do not build or run study streams (seeds 35000-35299).
+
+Question: over which range of rows per batch (20, 10, 4, 2), offset of the returning theta (0 to 8 posterior sd) and number of parameters (5, 2, 1) does borrowing help theta, and where does it start to do harm? Two laws, `theta` and `mix`, are asked the same questions separately.
+
+There is ONE review round, so report only what matters, by severity: errors that can change the answer (offset and its covariance, subsetting of rows, projection of the true theta, checks of identification, arm mapping, budgets, score and ratio directions, order of the claims, W, harm); unfairness between arms; the power calculation; sentences the specification allows that the design cannot support. Say also whether large runs at 8 sd are needed for the harm reading there. For each: file and line, a concrete case, the smallest fix. Say "no finding" for a part checked and found right. At most 600 words.
+
+### Answer
+**Verdict — keep the design, tighten the claims before launch.** I found no error in the primary numerical comparisons. The main risks concern interpreting harm, the offset scale and what the comparisons establish.
+
+### High severity
+
+1. **Harm onset is overstated.** `tools/recall_range/readings.py:89–105`, `test_v535.py:277–281`, `docs/notes/v535_spec.md:56–57`. The test itself produces “HARM at returns, offset: from 2” when only 2 and 8 show harm. Four does not. “HARM, not at returns” also appears when a RET comparison is WITHHELD. With 66 unadjusted comparisons per law, the first positive result cannot establish an onset. Replace these headlines with “First tested RET harm signal” and “Harm detected elsewhere, RET unresolved.” List all flagged values and mark ordinary-only findings individually. Describe 10% exclusions as pointwise bounds on geometric mean ratios.
+
+2. **Posterior SD and identification are oversold.** `v535_spec.md:25–34`, `recall_range/streams.py:98–144`, `recall_several/streams.py:97–118`. The implemented covariance is the specified Gauss–Newton approximation. Projection guarantees stationarity on 3,000 reference rows. On development K8 seed 35900, level 1’s first noiseless visit refitted 2.15 nominal SDs away, reducing SSE from 8.000 to 7.650. The finite basin search cannot guarantee global identification either. Call the unit a *local reference posterior SD* and the target the generating theta passing the stated screens. Remove the assertions that 2 SD is indistinguishable and that visit three must be farther from visit one than \(k\). Opposing steps can cancel.
+
+3. **K8 needs a sensitivity check for a substantive harm conclusion.** `recall_range/arms.py:12–14`, `recall_apart/filters.py:163–170`, `recall_multi/filters.py:23`. Ordinary runs suffice for the explicitly qualified exploratory reading. I recommend adding K8 to `MANY` for all four arms before launch and applying W. Earlier studies tested different conditions. Large runs still move only 256 atoms per cloud, so agreement checks particle-budget sensitivity without establishing convergence of tail sampling.
+
+### Medium severity
+
+4. **Unsupported attribution.** `v535_spec.md:22–23,55,60,76`. N4 measures replacing the variance rule at four rows. Separating the loss due to rows requires a corresponding told-variance BASE. Likewise `mix` versus `pooled` changes total borrowed mass from ½ to ¾, so Q2 cannot isolate recognition. An inconclusive P1 cannot establish nothing remains to gain. Restrict each sentence to the observed comparison.
+
+5. **Power interpretation.** `v535_spec.md:63–70`, `recall_range/report.py:206–210`. The single-comparison power table reproduces correctly. At log-SD 0.43, however, power for 20% harm is 0.512, contradicting the blanket below-25% statement. The expected 1.65 false harm calls is an upper bound before W. With correlation 0.9, approximately 1.40 survive. Qualify both statements.
+
+6. **JSON exposes forbidden readings.** `recall_range/report.py:69–84,234`. N4, C4 and LATE can receive BETTER/WORSE labels, as can gains beyond a stopped sequence. Store these as diagnostic statistics and explicitly distinguish eligible claims.
+
+### No finding
+
+Previous-visit covariance calculation and Cholesky direction, row/noise subsetting, reprojection, application of both identification screens, arm mapping, equal try budgets, truth blindness, RMSE aggregation, ratio directions, fixed claim order, W and harm thresholds all checked correctly.
+
+BRPC development checks passed. No study streams were built or run. No files changed.
+
+### Action
+All six findings accepted. 1: harm is listed by tested value, no onset. 2: unit called a local reference posterior sd, two claims removed. 3: large runs added at 8 sd. 4: attribution to the rows and to recognition removed. 5: power sentences corrected. 6: no words stored for diagnostic cells.
