@@ -4294,3 +4294,46 @@ Read-only review completed. No study streams were run, and `figs/recall/s31` was
 
 ### Action
 Finding 1: every arm gets the same number of tries. 2: kept, named retrospective evidence. 3 to 6: fixed. 7 to 10: wording. One review round, as agreed.
+
+## 70. Review of v5.33 before the launch (2026-12-26, effort xhigh)
+
+### Question
+Review of study v5.33 before its launch. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v533_spec.md, all of tools/recall_apart/, figs/recall/logs/s33_v533_run.sh, and what they import from tools/recall_prior, tools/recall_learn, tools/recall_several and tools/recall_multi. Do not run study streams (seeds 33100-33229). Tests and planted faults are being run by someone else.
+
+Question of the study: when theta and the simulator's discrepancy return apart, does the particle filter still recognise the right old theta, how much does borrowing help or harm theta, and which evidence should decide: theta alone (rho = 0), the whole response (rho = 1), or both (rho = 1/2)?
+
+There is ONE review round, so report only what matters, ordered by severity:
+1. Errors that can change an answer: the bracket and its weights, B_k (conditioning, tau^2, same residual theta), the cut c_t, whether any row counts twice, the Metropolis target, moving particles, the importance weights after equalising the tries, the streams (projection of every new error at the same theta, the construction and check of D's masked regimes, who counts as a return), RET / FIRST / MASK assignment, ratio directions, the words of W and Q1 to Q4.
+2. Unfairness: does any arm get an advantage beyond its rule? Is `response` a fair stand-in for recognition by the whole response? Is D a fair worst case, and is theta identifiable enough there for the error against the generating theta to mean harm?
+3. Sentences the specification would allow that the design cannot support.
+For each: file and line, a concrete case, the smallest fix. Say "no finding" for a part you checked and found right. Do not ask for more tests or safeguards unless an answer depends on them. At most 900 words.
+
+### Answer
+**I would fix the mask selection and origin scoring before launch.** The main filter equations check out. The larger concern is what the study can conclude from its scores.
+
+Read-only review, including numerical examination of D’s six development seeds in BRPC. No study streams, filter runs, tests or planted faults were run. File references below are relative to `tools/recall_apart/` unless otherwise indicated.
+
+## Findings, in severity order
+
+1. **D can have nearly indistinguishable competing projection targets.** `streams.py:97–101,203–211`, `tools/recall_shared/streams.py:66–76`, `docs/notes/v533_spec.md:12–16`. Development seed 33002, masked level 8, passes with a 25.1% coordinate-profile gap. Integrating over the uniform input law by quadrature and refitting all five coordinates from both starting points gives losses 0.056523 and 0.057540, only **1.8% apart**, with one coordinate differing by 1.83. The audit only detects a *better* distant fit. D is a fair stress case for generating-theta RMSE. A claim of harm to a clearly identifiable projection is much weaker. **Fix** the interpretation or require the 20% gap against jointly refitted competing basins. Report masked ambiguity separately from base ambiguity.
+
+2. **D ranks and accepts copies using the wrong distance.** `streams.py:85–92,127–137,167–180`. The search uses 800 rows, the projection 3,000. After projection the response difference contains the additional tangent correction, so `(1-c)²m` is no longer its squared distance. Development 33002, level 8, records 0.05428 versus 0.05845 under the input law. Rankings and the 0.08 cutoff can change. Compute the distance from the constructed curves on common reference rows, including in pruning. The 24-candidate restriction also precludes claiming the nearest possible response. Say “closest found among screened candidates.”
+
+3. **Second-batch recognition can relabel an earlier birth.** `scores.py:68–72`, `filters.py:68–73,171–179`, `tools/recall_prior/laws.py:195–197`. Suppose state 2 represented A when a particle was born. That batch closes B, whose mistaken estimate replaces A’s cloud under state 2. At the next batch the particle’s earlier A mass is scored as B. Map `before[t]` using `levels_of(..., t-1)` and `now[t]` using `levels_of(..., t)`, then add by level.
+
+4. **Equal tries are conditional on each arm’s archive size.** `filters.py:150–160`, `arms.py:33–38`, `tools/recall_prior/filters.py:168`. If `reset` distinguishes six levels and `theta` merges a mask into five, their ordinary budgets are 3,584 and 3,072. This can favour `reset` in D. Use a common predetermined total per batch and subtract each arm’s atom count from its guided allocation, or qualify the equal-budget claim. No privileged truth access found.
+
+5. **The bracket has an uncontrolled tail approximation.** `evidence.py:24–25,115–142`. `density` drops the error term before evaluating its gain, while `gain` retains it. For \(a_kS_k=10^{-26}U\) and \(\log B_k=62\), the omitted contribution at rho 1 is approximately \(8.4U\). This can change origins and Metropolis acceptance. Prune using a bound on the product or evaluate it in log space. I have no evidence this case occurs frequently.
+
+6. **Q2(a) overclaims what `response` establishes.** `readings.py:51–60`, specification lines 41–46,77–78,84. It is a fair comparison within this modular family. Its integrated evidence contains the working likelihood divided by the fresh GP density, and the cut suppresses direct change evidence. It cannot establish that whole-response recognition generally fails or that an ordinary iHMM suffices. Also, BETTER in A and an interval of [0.9,1.5] in B produces “enough.” Require a noninferiority bound or say B is undecided.
+
+7. **Q1 and Q4 do not isolate their claimed mechanisms.** `readings.py:43–50,87–92`, `forecast.py:13–23`, specification line 124. Lower RET RMSE can coexist with wrong origin labels. Describe Q1 as borrowing benefit and give right-level probabilities alongside. Q4 changes the fitted filter and pools closures differently. `theta` own/recall errors of 1/1.2 and `both` errors of 2/2 can pass B despite worse absolute forecasts. Restrict the conclusion to the measured within-arm ratios. The proposed hybrid of theta-only recognition and separate discrepancy recognition was never run.
+
+8. **MASK10 cannot establish persistence.** `readings.py:25,71–81`, specification line 108. Doubling error in batches 1–2 alone worsens MASK10. Say “averaged over ten batches” or separately score batches 3–10 before claiming lasting harm.
+
+## No finding
+
+- `evidence.py:41–113`, `filters.py:103–169`. Mixture coefficients, closure averaging, GP conditioning, nugget, common residual theta, cut arithmetic, Metropolis history, moving-particle ancestry and importance corrections check out. No duplicated likelihood factor. The cut guarantee is conditional on current history. \(B/A\) is reciprocal posterior mean precision, incorrectly called the inverse-gamma mean in `test_v533.py:153`.
+- `streams.py:68–77,142–200`, `scores.py:23–51`, `readings.py:16–37`. Reprojection at each returning theta, visit ordering, mask identities, RET/FIRST/MASK assignment, repetition averaging, ratio directions, W and the prescribed Q1–Q4 decision logic check out, subject to the interpretation issues above.
+### Action
+Finding 1: confirmed; every level and copy must beat its jointly refitted rivals by 20 %. 2 to 5: fixed. 6 to 8: wording, and batches 3 to 10 of masked regimes as a score without a word. One review round, as agreed.
