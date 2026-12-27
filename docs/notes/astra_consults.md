@@ -4337,3 +4337,69 @@ Read-only review, including numerical examination of D’s six development seeds
 - `streams.py:68–77,142–200`, `scores.py:23–51`, `readings.py:16–37`. Reprojection at each returning theta, visit ordering, mask identities, RET/FIRST/MASK assignment, repetition averaging, ratio directions, W and the prescribed Q1–Q4 decision logic check out, subject to the interpretation issues above.
 ### Action
 Finding 1: confirmed; every level and copy must beat its jointly refitted rivals by 20 %. 2 to 5: fixed. 6 to 8: wording, and batches 3 to 10 of masked regimes as a score without a word. One review round, as agreed.
+
+## 71. Review of v5.34 before the launch (2026-12-26, effort xhigh)
+
+### Question
+Review of study v5.34 before its launch. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v534_spec.md, all of tools/recall_mix/, figs/recall/logs/s34_v534_run.sh, what they import from tools/recall_prior, and figs/recall/s32/report.md. Do not open figs/recall/s33 and do not run study streams.
+
+Question: does the mixed prior after a change (1/4 uniform, 1/4 pooled Student law, 1/2 over the stored regimes), found promising in v5.32 without a reading fixed for it, keep the gain at returns and reduce the cost where nothing returns, on new synthetic streams? The rule recommends a switch only if (a) `both`/`ours` on ALL in N is BETTER, (b) the upper end on RET in C and K is <= 1.05, (c) the large runs agree.
+
+There is ONE review round, so report only what matters, by severity: errors that can change the answer (arm mapping, weights, budgets, seeds, streams equal in law to v5.32's, score and ratio directions, the decision rule and W); unfairness; the power calculation; sentences the specification allows that the design cannot support. For each: file and line, a concrete case, the smallest fix. Say "no finding" for a part checked and found right. At most 600 words.
+
+### Answer
+**Verdict — The implementation matches the intended decision rule on complete records.** I would correct the power calculation and narrow the claims before launch. No study streams were run, and `s33` remained unopened.
+
+### High severity
+
+**1. Power is overstated for the required agreement.**  
+`docs/notes/v534_spec.md:40–48`
+
+The published numbers reproduce single-budget noncentral-t power almost exactly. The correlation assumed between ordinary and large runs is unspecified. Requiring both to pass reduces power.
+
+I independently simulated one million normal-log experiments per scenario, assuming correlation 0.8 between budgets and independent cells.
+
+| True RET ratio | Stated joint RET power | Recalculated with W |
+|---|---:|---:|
+| 0.970 | 0.94 | 0.901 |
+| 0.985 | 0.75 | 0.657 |
+| 1.000 | 0.42 | 0.305 |
+
+N at 0.96 gives 0.704 versus the stated 0.78. At RET 0.97 and N 0.96, overall switch probability is approximately 0.634.
+
+The historical SDs check out. Smallest fix — specify correlation, simulate all six inequalities jointly, and report sensitivity to correlation. Qualify the 0.025 boundary guarantee by the normal-log assumption.
+
+**2. Retaining the gain over pooled is untested by the decision rule.**  
+`docs/notes/v534_spec.md:8,32–37`, `tools/recall_mix/readings.py:35`
+
+Suppose RET `ours/pooled` is 0.99 and `both/ours` is 1.03 with narrow intervals. The switch can pass even though `both/pooled` is 1.020. Likewise, N improvement need not eliminate the pooled advantage. v5.32 already illustrates this with 1.016 [0.989, 1.045] (`s32/report.md:74`).
+
+Smallest fix — describe success as superiority over `ours` in clustered N and 5% noninferiority to `ours` on early exact returns, specifically for geometric-mean RMSE ratios. Avoid claiming preserved superiority over pooled, zero loss, or per-stream guarantees.
+
+### Medium severity
+
+**3. Incomplete records can reverse the recommendation.**  
+`tools/recall_mix/report.py:20–40`, `tools/recall_several/readings.py:47–54`
+
+With fabricated records, 23 N ratios of 0.95 and one of 1.90 gave KEEP. Removing the adverse large repetition gave SWITCH. A null theta coordinate also gave SWITCH because the resulting NaN pair was silently discarded. The normal writer is atomic, limiting exposure.
+
+Smallest fix — require exactly two repetitions, finite correctly shaped estimates, and the planned paired sample size for every decisive contrast.
+
+**4. Equal budget is conditional on archive size.**  
+`docs/notes/v534_spec.md:23–24`, `tools/recall_prior/filters.py:168–175`, `tools/recall_several/filters.py:40–49`
+
+v5.32 N archive counts imply approximately 2,181 versus 2,114 ordinary jump candidates per batch for `both` and `ours` (`s32/report.md:177,180`). Large runs use 2,048 + 256C.
+
+Smallest fix — document both budgets and report realized counts. Avoid claiming identical computational expenditure.
+
+### No finding
+
+- Arm mapping, mixture weights, empty-memory fallback, shared random numbers and distinct repetitions.
+- Seed allocation, development separation, and generator equivalence to v5.32.
+- RET/FIRST/ALL selection, squared-error averaging, paired ratio direction and t intervals.
+- Strict `<1`, inclusive `≤1.05`, W, WITHHELD, conjunction and multiplicity treatment. All 15,625 fabricated threshold combinations passed.
+
+**Launch prerequisite:** `run_v534.py:103–105` will currently refuse the uncommitted package and specification. Commit both and force-add the ignored launcher before starting.
+
+### Action
+Finding 1: confirmed; power recomputed with both kinds of runs, streams raised to C 48, K 140, N 36. 2: claims narrowed. 3: the report stops on incomplete records. 4: both budgets stated.
