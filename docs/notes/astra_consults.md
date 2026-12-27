@@ -4440,3 +4440,45 @@ BRPC development checks passed. No study streams were built or run. No files cha
 
 ### Action
 All six findings accepted. 1: harm is listed by tested value, no onset. 2: unit called a local reference posterior sd, two claims removed. 3: large runs added at 8 sd. 4: attribution to the rows and to recognition removed. 5: power sentences corrected. 6: no words stored for diagnostic cells.
+
+
+## 73. Review of v5.36 (learned residual variance) before launch
+
+### Question
+Review of study v5.36 before its launch. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v536_spec.md, all of tools/recall_noise/, figs/recall/logs/s36_v536_run.sh, and what they import from tools/recall_range, tools/recall_apart and tools/recall_prior; for background figs/recall/s35/report.md. Do not build or run study streams (seeds 36000-36299, redraws 4800-4839).
+
+Question: does learning the residual variance inside the particle filter (`learned`: variance integrated out per particle; `running`: one plug-in number per stream) recover the loss that the present `rule` has with few rows per batch, without harm at 20 rows, and does borrowing history still help under it?
+
+There is ONE review round, so report only what matters, by severity: errors that can change the answer (the marginal density and its truncation at the noise floor, sufficient-statistic updates, resampling and moves, the variance law at a birth and its cap, whether P(birth) is a true Bayes factor, use of a batch before it is scored, arm mapping, budgets, score and ratio directions, order of the claims, large runs, harm); unfairness between arms; sentences the specification allows that the design cannot support. Say also whether adding the noise floor after a development run on old plant redraw 1080 is disclosed well enough, and whether the fixed rule that recommends `running` or `learned` is sound. For each: file and line, a concrete case, the smallest fix. Say "no finding" for a part checked and found right. At most 600 words.
+
+### Answer
+**Verdict — revise the decision rules before launch.** The filter implementation looks sound. The study can answer the recovery and borrowing questions, subject to the qualifications below. Its results remain unknown.
+
+### High severity — can change the answer
+
+1. **Q2 and recommendation disagree.** `readings.py:74–76,86`, spec:74,79. I reproduced this with fabricated results. An R20 ratio of 1.04 with narrow intervals for every prior passes Q2 but disqualifies the law. With 1.04 for `theta` and 0.97 for the others, it passes and can be recommended despite demonstrated harm. Use one eligibility predicate and explicitly specify whether **any** significant R20 loss vetoes recommendation.
+
+2. **Q2 can withhold an established bound.** `readings.py:38–46,74–76`, spec:72–74. Ordinary [0.81,0.99] and large [0.95,1.04] both exclude 10% loss, yet Q2 returns WITHHELD because superiority differs. Apply W to the 1.10 decision itself. Report superiority separately.
+
+3. **The fixed recommendation is asymmetric.** `readings.py:49–51,86–89`, `report.py:99`. If both qualify, `learned` wins R4 unanimously and loses V4 unanimously, `running` wins automatically. Conversely, a substantial loss for one prior disappears into UNDECIDED. Return NONE for conflicting decisive results and check individual-prior losses explicitly. The simplicity preference is reasonable as a heuristic. Q5’s unadjusted R4-or-V4 selection provides no simultaneous superiority guarantee.
+
+### Fairness and interpretation
+
+4. **Unequal robustness requirements.** `arms.py:24,48–49`, `readings.py:86`. Identical ordinary evidence can qualify `running` while large-run disagreement eliminates `learned`. Add large `running` runs in R4/R20 or qualify both using ordinary runs and report robustness separately.
+
+5. **The recovery benchmark changed.** `recall_range/streams.py:188`, `recall_noise/streams.py:104`, spec:7,14–16,75. v5.35 supplied one stream-wide variance. Here levels with 0.10 and 0.14 receive different values. Q3 measures recovery against a stronger-information reference. Explicitly distinguish the benchmarks or retain the earlier reference alongside it.
+
+6. **Unsupported mathematical assurances.** Spec:25,30,41–42,49–50. Discounting preserves `b/a`. At the floor, `(105,4.2)→(5,0.2)` raises the truncated variance mean from 0.0434 to 0.0657. A concentrated theta prior also invalidates the claimed least-SSE-plus-degrees-of-freedom identity. Describe both as intuitions and leave coverage empirical. Development kurtosis cannot establish posterior calibration.
+
+7. **Misleading report wording.** `report.py:141,163`, spec:77,92. A significant `told` ratio of 0.99 prints “told gains nothing.” Remove the 0.98 cutoff. Two chance harms is an expected count, not a ceiling. Q1 power depends on effect size and joint success across priors.
+
+### Checks passed
+
+**No finding** on truncated marginal density, sufficient statistics, ancestor indexing, resampling, Metropolis targets, birth cap, proposal correction, batch timing, arm mapping, matched birth budgets, RMSE aggregation, ratio directions, Q1/Q4 stopping order, or harm enumeration (`filters.py:119–262`, `report.py:65–99`). The predictive ratio is a model Bayes factor. `P(birth)` combines it with hazard odds.
+
+**Floor disclosure — adequate** (spec:33–34,103–105). Replace “nothing was tuned” at line 94 with the explicit development exception.
+
+BRPC density, running, brute-force, scoring and reading checks passed. No study streams were built or run. `run_v536.py:127–129` currently blocks launch until the untracked package, specification and launcher are committed.
+
+### Action
+All seven findings accepted. 1: one eligibility test (gain in R4, 10 % bound in R20); a smaller loss does not veto but must be named. 2: Q2 uses the bound alone. 3: conflicting results give no recommendation, single priors checked. 4: large runs added for `running`. 5: the two `told` benchmarks told apart. 6, 7: wording corrected.
