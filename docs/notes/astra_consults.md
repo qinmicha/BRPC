@@ -4482,3 +4482,45 @@ BRPC density, running, brute-force, scoring and reading checks passed. No study 
 
 ### Action
 All seven findings accepted. 1: one eligibility test (gain in R4, 10 % bound in R20); a smaller loss does not veto but must be named. 2: Q2 uses the bound alone. 3: conflicting results give no recommendation, single priors checked. 4: large runs added for `running`. 5: the two `told` benchmarks told apart. 6, 7: wording corrected.
+
+
+## 74. Review of v5.37 (direct comparison with BRPC) before the launch (2026-12-27, effort xhigh)
+
+### Question
+Review of study v5.37 before its launch. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v537_spec.md, all of tools/recall_versus/, figs/recall/logs/s37_v537_run.sh, and what they import from tools/recall_noise, tools/recall_several, tools/recall_range and tools/recall_apart; for background docs/notes/v531_spec.md and figs/recall/s36/report.md. Do not build or run study streams (seeds 37000-37299).
+
+Question: does our particle filter with the mixed prior, with the present noise rule and with learned residual variance, beat BRPC (the paper's code) in theta where regimes return, at 20 and 4 rows a batch with 5 parameters; how much of it is due to borrowing; what happens where nothing returns; and is learned variance harmful when the simulator's error is shared inside a batch?
+
+There is ONE review round, so report only what matters, by severity: errors that can change the answer; fairness to BRPC in both directions (configurations, noise variance, hazard, clipping, particle budget, choice on separate streams, handling of a breakdown, what each side is told, whether BRPC's own code is used correctly at 4 rows); streams and cells (N as a control for R, the shared error); arm mapping, score and ratio directions, order of claims, large runs, the 15 % margin, harm, the fixed rule; sentences the specification allows that the design cannot support. For each: file and line, a concrete case, the smallest fix. Say "no finding" for a part checked and found right. At most 600 words.
+
+### Answer
+**Hold launch for one reproducible blocker.** Read-only review completed. I used mock records in BRPC and checked seed usage. No study stream was built or run. File names below are relative to `tools/recall_versus/` unless indicated.
+
+## Blocker
+
+- **Large-run collision** — `run_v537.py:233`, `arms.py:37`, `report.py:41`. I reproduced RET choosing C-BRPC-F 1,024 σ=.5 and ALL choosing 16,384 σ=.5. Both become the same 65,536 dictionary key. `zip` loses the second winner and the report rejects the completed study. Key each large result by its original configuration, reusing identical evaluations. Add this regression case before freezing.
+
+## High
+
+- **Shared-error interpretation** — `streams.py:105–113`, `v537_spec.md:33,47,79`. Clustering all eight inputs also makes the four simulator Jacobian rows similar, reducing information about five parameters. Even with zero discrepancy, this intervention changes inference. The paired interaction measures the effect of clustered inputs. Rename the claim accordingly or vary error dependence at fixed inputs. Remove the asserted causal explanations in line 79.
+
+- **The 5% guarantee is overstated** — `readings.py:35–53`, `report.py:132–134,174`, spec lines 41–47. Four genuine 10% gains can pass the superiority sequence while offering four opportunities to falsely claim 15%. Q4 also searches two scores in two cells. Restrict the guarantee to each ordered superiority sequence. Label margins, subsequent table words and other individual tests nominal, or adjust them separately.
+
+- **Breakdowns can manufacture a win** — `rivals.py:66–83`, `../recall_several/rivals.py:35`, `report.py:64,165`. A Torch allocation RuntimeError or wrapper ValueError can freeze BRPC for 149 batches or eliminate a choice configuration. Propagate infrastructure and adapter failures. Report genuine numerical failures by budget, repetition and batch, with the complete-stream sensitivity comparison alongside the prescribed primary result.
+
+## Material qualifications
+
+- **BRPC choice** — `run_v537.py:172,228–233`, `../recall_several/readings.py:94–106`. Selection uses one repetition while testing pools two. Variable RMSEs .1 and .9 have geometric mean .30 but pooled RMSE .64, reversing comparison with stable .40. Match repetitions. Prefer clipped on ties since clipping cannot increase squared error inside the box.
+
+- **Fairness** — `rivals.py:39–42`, `../recall_apart/filters.py:68–71`, spec lines 21–27. The former winning .02 hazard gets only `rule`, and .05 lacks σ=.7. Document the exact grid or complete those crossings. Our ordinary filter eventually tries 12,800 births plus 4,096 stays, with derivatives and additive profiles. BRPC gets particles per expert and cell-specific supervised tuning. Disclose both advantages and avoid equal-compute claims.
+
+- **Attribution and coverage** — spec lines 44,47,51, `report.py:113–115`. Failed Q2(b) leaves borrowing unresolved. `mix` combines pooling and stored regimes, so their contributions remain inseparable. Coverage of 82% can earn NOT TOO SURE despite nominal 90%, using ordinary runs alone. Report the 80% threshold literally and specify that exception.
+
+## No finding
+
+`arms.py:13–30`, `streams.py:34–37,90–113`, `report.py:60–119`, `readings.py:23–29,67–82` — arm mapping, R/N pairing, nested rows, separate frozen choice, score and interaction directions, superiority order, large-run agreement, numerical margins, harm counts and fixed-rule eligibility.
+
+`rivals.py:46–79`, `../recall_multi/paper_arms.py:117–165`, `calib/configs.py:208` — BRPC’s own four-row update, noise units, running estimate and hazard wiring are correct. Four rows clear its three-point minimum.
+
+### Action
+All findings accepted: the collision of the large runs, breakdowns limited to numerical failures, repetitions of the choice matched, the grid completed, Q4 renamed to clustered inputs, error guarantee limited to the ordered sequences, compute and tuning disclosed.
