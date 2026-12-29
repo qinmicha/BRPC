@@ -4562,3 +4562,43 @@ Read-only review in BRPC. No filter run.
 
 ### Action
 Question 1: all findings accepted; the slope at 30 min is corrected, the bound of the box is named as the cause at 30 min, the exclusion of the uncertainty is withdrawn. Question 2: used in docs/notes/plantsim_plan_v2.md; which law is the main one stays with Michael.
+
+
+## 76. Review of v5.39 before the launch, and the levels for the new plant data (2026-12-29, effort xhigh)
+
+### Question
+Review of study v5.39 before its launch. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v539_spec.md, all of tools/recall_floor/, figs/recall/logs/s39_v539_run.sh, and what they import from tools/recall_noise and tools/recall_versus; for background docs/notes/v538_diagnosis.md. Do not build or run study streams (seeds 39000-39299).
+
+Question: with one parameter and 4 rows a batch, does the filter with learned residual variance lose to the present rule when the true residual lies below the assumed floor; is the loss at an end level due to the bound of the box or to a flat response; does a noisy regime slow recognition; does the gain of borrowing depend on the bound?
+
+There is ONE review round, so report only what matters, by severity: errors that can change the answer (the simulator and its crossing of bound and slope, whether bound and interior cells differ in anything else, noise and floor units, arms, scores, ratio directions, order of claims, agreement of large runs, harm); whether v5.38's reading can really be refuted; decision lines that the design cannot carry, given that most residuals lie below the floor by design; choices made after development data and their disclosure. Then one design question outside the study: docs/notes/plantsim_plan_v2.md replaces 30 min by 27 but keeps 25, two levels 2 min apart on the flat part of the response. Which six levels inside a box of 1 to 30 min would you ask for, and why? For each finding: file and line, a concrete case, the smallest fix. Say "no finding" for a part checked and found right. At most 600 words.
+
+### Answer
+**Hold launch until Q2 and the attribution claims are corrected.** I verified the decision logic with fabricated intervals in BRPC. No study streams were built or run.
+
+Paths below are relative to `tools/recall_floor/` and `docs/notes/` unless otherwise indicated.
+
+### High severity
+
+1. **Q2 can support 27 after failing its third test.** `readings.py:49–57,92–97`, `test_v539.py:145–146`, `v539_spec.md:21,29`. With WORSE at the bound and on the contrast, but inside [0.90,1.10], the result still starts `THE BOUND` and triggers `SUPPORTED`. Bound [1.01,1.04] can also produce `THE BOUND` despite excluding a loss above 5%. An inconclusive bound hides a demonstrated interior loss. Make refutations explicit, resolve overlapping criteria, require all three passes for support, and replace prefix matching with exact outcomes. Correct the tests too.
+
+2. **Bound and jump size are confounded.** `streams.py:24–28,40–54,116–120`, `report.py:106–118`. From 20 minutes, the flat RMS response jump is 0.40 at 30 versus 0.28 at 27, steep 2.01 versus 1.20. Recognition difficulty and memory distances both change. Even 27 is only 2.4 floor SDs from the flat bound. Call this endpoint sensitivity. To isolate truncation, replay identical observations with only upper support changed, keeping physical motion scales fixed.
+
+3. **The claimed refutation exceeds the experiment.** `v538_diagnosis.md:10,80`, `v539_spec.md:21–23`. A 2% interior loss alongside 20% at the bound remains consistent with the bound explaining most loss. Interior loss under both slopes would undermine the flatness explanation. Add paired flat/steep contrasts and their interaction with location. Restrict refutation to the synthetic predictions. Q4’s relative gains also cannot establish where most aggregate squared-error savings arose.
+
+4. **Q4 bypasses its ordering.** `readings.py:66–73`, `v539_spec.md:23–25`. Tight mix/reset ratios of 1.20 bound and 1.10 inside yield `MORE GAIN INSIDE` despite two losses. Inside [0.96,0.99] permits `ONLY AT THE BOUND` despite demonstrated gain. Gate ordered claims, label reverse contrasts nominal, require actual gain and state the 5% margin.
+
+### Medium severity
+
+5. **Decision and harm summaries overstate certainty.** `readings.py:76–97`, `report.py:109–122`, `v539_spec.md:28–34`. A withheld END loss and one ALL win can yield `SPEAKS FOR`. HARM counts withheld comparisons as assessed when none flag. Report withheld counts separately and show both contrast intervals. Mixed cells have 14/17 quiet visits. Treat nominal findings as evidence of conditional costs, insufficient to select the plant noise law or validate 27.
+
+6. **Q3 measures relative recognition.** `report.py:91–113`. Learned improving 0.05 while rule improves 0.15 yields `SLOWER`. Add learned’s own paired change. The 10→11 step also lies within the archive’s 1.45-minute merger radius (`tools/recall_static/filters.py:14`). Show reset alongside.
+
+**No finding** on local slopes, shared draws, noise and floor units, arms, score windows, ratio directions, individual large-run agreement or the 96 harm comparisons. `v539_spec.md:13,37` discloses the development-driven 15→11 change and mixed Q2 addition. Repeat both disclosures in the report.
+
+### PlantSimulation
+
+**Request 5, 10, 12, 15, 20, 25 minutes** (`plantsim_plan_v2.md:24,57`). Preserve five original settings and place the short gap on the steep response. Across all five frozen E ensembles evaluated on the old 1,200 mode-1 inputs, minimum pairwise RMS response separation rises from **0.080 to 0.244** standardized units. Every proposed level clears the two-SD boundary criterion.
+
+### Action
+All findings accepted: the bound is isolated by changing only the box, outcomes are made exclusive, Q4 is gated, the decision lines are dropped, withheld harm is counted, disclosures added. The proposed levels are checked on the old inputs before they enter the plan.
