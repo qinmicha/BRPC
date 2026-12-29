@@ -4524,3 +4524,41 @@ There is ONE review round, so report only what matters, by severity: errors that
 
 ### Action
 All findings accepted: the collision of the large runs, breakdowns limited to numerical failures, repetitions of the choice matched, the grid completed, Q4 renamed to clustered inputs, error guarantee limited to the ordered sequences, compute and tuning disclosed.
+
+
+## 75. The v5.38 diagnosis and the noise floor for new plant data (2026-12-29, effort xhigh)
+
+### Question
+Review of an exploratory diagnosis, v5.38. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v538_diagnosis.md, tools/recall_noise_plant/, figs/recall/s38/report.md, and the parts of tools/recall_noise and docs/notes/v536_spec.md they rest on. Do not run the filter.
+
+Question 1: on the old plant rows, learned residual variance gains nothing. The diagnosis says the assumed noise floor (0.10^2) is above the real residual at most levels, so there is little to learn, and that the small loss at returns comes from too large a variance in the first batch of a regime. Do the code and the numbers support this? Look for errors in the measurement (standardisation, true theta, emulator, the `told` and `told low` arms, attribution by previous level) and for another simple explanation that was not ruled out.
+
+Question 2: new PlantSim data will come later; part of it is locked and tested once. Which choice about the noise floor and the learned variance should be fixed before the data arrive, and what should be measured on the unlocked part, so that nothing is tuned on the locked part?
+
+ONE round. By severity, with file and line, concrete case, smallest fix; "no finding" where right. At most 500 words.
+
+### Answer
+**Verdict.** The floor diagnosis and the location of the loss hold. The explanation of its cause is plausible but incomplete. One measurement error materially exaggerates the evidence.
+
+### Question 1 — Findings by severity
+
+**High — The slope at 30 minutes is halved.** `tools/recall_noise_plant/run_v538.py:50–53`, `tools/recall_static/filters.py:70–72`. The emulator clips 30.1 to 30, but the difference is divided by 0.2. Correct slopes are **0.0380 (A) and 0.0341 (E)**. Both reported theta SDs and the linearised shifts should halve. A’s shift becomes −1.05 minutes, agreeing with its actual least-squares optimum of 28.95. E’s optimum at 5 is 3.939, so −0.65 is only a local approximation (`v538_diagnosis.md:47`). Use one-sided differences and report constrained grid minima for actual shifts.
+
+**High — Boundary bias remains untested.** `v538_diagnosis.md:10,78`, `figs/recall/s38/report.md:280–287`. At the upper bound, a broader posterior pulls its mean inward even with perfect change recognition. For E, a locally linear, unbiased response and uniform reset prior predict a first-batch inward shift of approximately \(0.798(0.10)/(2\times0.0341)=1.17\) minutes. Observed `reset rule` bias is −1.19. Cross flatness with boundary versus interior truth in the proposed synthetic test.
+
+**Medium — Carry-over and uncertainty are insufficiently isolated.** `run_v538.py:67–81`, `tools/recall_noise/filters.py:164–175,199–205,252`. `plug` reuses the **post-batch** median, which already reflects recognition failure. In A redraw 4853, batch index 168, 10→15 alone contributes +19.45 min². Birth probability is 0.152 versus 0.974. Compare against independent variance initialization at each birth, holding the floor fixed, and record pre-batch birth and continuation variances. Withdraw the exclusion at `v538_diagnosis.md:58`.
+
+**Low — Detection label.** `tools/recall_noise_plant/report.py:40,139`. Batch two includes births one batch late. Exact A learned recognition is 0.964 versus the displayed 0.990. Use `before` alone or relabel.
+
+**No finding** on standardisation, true theta, emulator selection, either `told` arm or previous-level attribution (`run_v538.py:46–70`, `report.py:34–35,101–113`). Independent reconstruction confirms 4/6 and 5/6 below floor. Batch one accounts for 79.59/82.40 and 6.93/7.23 min² respectively. The oracle gains are descriptive, not bounds.
+
+### Question 2 — Freeze before delivery
+
+I recommend retaining `mix rule` at 0.01 as primary and `mix learned` as a prespecified secondary comparison. Freeze both laws, initialization, KEEP, emulators, scores and decision thresholds. Preserve the existing reserved evaluations unchanged (`v521_companion_spec.md:6–16`).
+
+On separate unlocked rows, measure independent fixed-input replicate variance, residual mean and mean square by level and emulator, constrained theta bias, tails, dependence and floor activation. Compare both laws at matched floors, including a lower floor, on ALL, RET, FIRST and false changes. The historical 0.10 came from emulator error (`dim_real.py:100–103`). Reserve any resulting redesign for independent confirmation.
+
+Read-only review in BRPC. No filter run.
+
+### Action
+Question 1: all findings accepted; the slope at 30 min is corrected, the bound of the box is named as the cause at 30 min, the exclusion of the uncertainty is withdrawn. Question 2: used in docs/notes/plantsim_plan_v2.md; which law is the main one stays with Michael.
