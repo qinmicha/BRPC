@@ -4602,3 +4602,96 @@ Paths below are relative to `tools/recall_floor/` and `docs/notes/` unless other
 
 ### Action
 All findings accepted: the bound is isolated by changing only the box, outcomes are made exclusive, Q4 is gated, the decision lines are dropped, withheld harm is counted, disclosures added. The proposed levels are checked on the old inputs before they enter the plan.
+
+
+## 77. Which experiment next, before new plant data (2026-12-29, effort xhigh)
+
+### Question
+A question about direction. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read figs/recall/s36, s37 and s39/report.md (the answers), docs/notes/v538_diagnosis.md, docs/notes/plantsim_plan_v2.md, and skim figs/recall/s29, s31, s33 and s35/report.md. Do not run anything.
+
+Setting: a particle filter for the calibration parameter theta that, at a change, borrows stored regimes (mixed prior: 1/4 uniform, 1/4 pooled law, 1/2 stored regimes). Goal of the paper: borrowed history clearly beats BRPC; theta is the main line, discrepancy a supplement; the method stays a particle filter; the questions are when to borrow (same, new, returning regime). Learned residual variance is supported on synthetic streams and awaits the owner's decision. New plant data will not come for some time. Rules: old plant rows are exploratory only; at most two rounds of changes per idea.
+
+Known weak places: at 4 rows a batch and 5 parameters the filter is 5-12 % worse than BRPC in the first batches of new regimes and only level with it where nothing returns; a new theta whose response resembles a stored one costs 1.5 times the error of not borrowing (v5.33); no comparison with BRPC under drift or in the response's forecast with the present method; everything is synthetic from one generator family.
+
+Question: which ONE experiment is worth most now, before new data, for the paper's claim, and which two come after it? For each: the question, why it could change what we claim or do, arms and cells in two lines, what result would go against us, rough cost on six workers. Say also what is NOT worth doing. At most 500 words.
+
+### Answer
+**I would spend the next run on finding how often regimes must return before borrowing beats BRPC, on a second simulator family.** That would give the paper a positive claim with an explicit domain of usefulness.
+
+### 1. Where does borrowing pay? — 6–9 hours
+
+v5.37 gives us the endpoints. At four rows, `mix learned` / BRPC is 0.752 overall with returns and 1.004 without them. We do not know what happens between them, or whether the advantage survives a genuinely different simulator.
+
+- **Arms** — BRPC tuned on separate streams, `reset`, `mix`, and a pooled-only prior with the same ¾ borrowed mass. Run both noise laws, keeping the owner's choice open.
+- **Cells** — Independent nonlinear simulator with interacting inputs, five parameters, four rows, interior levels, 0, 3, 7 or 10 returns among 14 changes. 30 streams each. Repeat the middle case at 20 rows.
+
+Primary score is whole-stream θ RMSE. Report first visits, early returns and continuation separately. Require a clear lead over BRPC and a gain over matched `reset`.
+
+**Against us:** only very frequent returns pay, the advantage disappears on the second family, or pooling explains the entire gain. Each changes the paper's central claim.
+
+### 2. Can the filter recognise when borrowing is dangerous? — 4–6 hours
+
+The 1.499 loss in v5.33 was for the older `theta` prior under deliberately constructed masking. Establish how much survives in `mix` before designing a repair.
+
+- **Arms** — BRPC, matched `reset`, current `mix`. Record posterior probabilities of change and stored-regime membership after batches one and two.
+- **Cells** — Fork identical histories into continuation, genuine return, ordinary novelty and masked novelty at several response distances. Four and twenty rows, five parameters, 24 paired streams.
+
+**Against us:** substantial masking harm persists and the filter assigns equally confident return probabilities to genuine and false returns. That would argue for an explicit limitation. If they separate, try one conservative borrowing rule, with at most two development rounds.
+
+### 3. Does memory become a liability under drift? — 4–6 hours
+
+v5.31 left θ against BRPC undecided under drift. This determines whether the paper can speak about gradual evolution.
+
+- **Arms** — Tuned BRPC, `reset`, `mix`, both noise laws.
+- **Cells** — Slow and fast continuous drift, plus returns to drifting levels. Four and twenty rows, 24 streams each.
+
+**Against us:** memory systematically increases tracking lag or RMSE against `reset`, even where the complete filter beats BRPC.
+
+### What I would skip
+
+Further floor tuning, old-plant redraws, wider offset grids, and another discrepancy-recognition mechanism. v5.35–39 already give diminishing returns there. I would schedule the current one-step response comparison afterward as a supplement.
+
+Costs are approximate six-worker wall times extrapolated from the reports, including BRPC selection and particle-count checks, excluding implementation. No experiments were run.
+
+### Action
+Accepted in this order: v5.40 share of returns on a second simulator family; then masked returns under the mixed prior; then drift against BRPC.
+
+
+## 78. Review of v5.40 (share of returns, second simulator family) before the launch (2026-12-29, effort xhigh)
+
+### Question
+Review of study v5.40 before its launch. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v540_spec.md, all of tools/recall_share/, figs/recall/logs/s40_v540_run.sh, and what they import from tools/recall_versus, tools/recall_noise and the v5.24 proposal; for background figs/recall/s37/report.md. Do not build or run study streams (seeds 40000-40399).
+
+Question: on a second simulator family with interacting parameters, 5 parameters and 4 rows a batch, how often must regimes return (0, 4, 7, 10 of 14 changes) before our filter beats BRPC in theta on all batches, before borrowing beats the same filter without it, and before stored regimes beat a pooled prior of equal mass?
+
+There is ONE review round, so report only what matters, by severity: errors that can change the answer (simulator, simulator error and projection, the true theta, nesting of the returns, number of levels against share, the changed proposal for new regimes and its importance weights, the pooled arm's mass, arm mapping, budgets, BRPC's choice per cell, scores, ratio directions, order of claims, large runs, harm); fairness to BRPC, also given that our proposal was changed for this simulator and BRPC was not; whether the family is really different in kind and was fixed without looking at our method's errors; the power; sentences the design cannot support. For each: file and line, a concrete case, the smallest fix. Say "no finding" for a part checked and found right. At most 600 words.
+
+### Answer
+**Hold launch for one numerical fix.** The design otherwise supports the three intended comparisons at the tested shares, subject to the interpretation and power limits below. No study streams were built or run.
+
+### High severity
+
+- **Rejected proposals can destroy an entire run.** `tools/recall_share/arms.py:36–39`, `tools/recall_multi/jump.py:123–129`, `tools/recall_noise/filters.py:197–206,243–250`, `simulator.py:35–42`. Student draws outside the box receive zero weight but still reach the simulator. I reproduced NaN posterior means under **both** noise laws with a manufactured draw having θ₃ = −65, x₃ = x₄ = .99 and negative v. The float32 exponential overflows. With billions of proposal slots, this deserves fixing before launch. Replace rejected coordinates with an interior point **after** computing weights, retaining −∞ log weight. Add this regression case. I verified that replacement restores finite means.
+
+- **Q3 overclaims recognition.** `readings.py:20,38–42`, `report.py:116,223–224`. Even S0 can print “RECOGNITION PAYS,” although no regime returns. Different prior shapes, subsequent archives and particle allocations can explain a win. Replace this with “MIX BEATS POOL.” Correct identification requires separate evidence.
+
+### Medium severity
+
+- **Power is weak for the main question.** `docs/notes/v540_spec.md:59–67,79`. The single-comparison power table checks out. But with log SD .20 and true ratio .95, 48 streams give only **41% power** before large-run agreement or sequential stopping. Approximately 122 streams give 80%. Remove “a little lower,” give this example and explicitly acknowledge unknown Q3 power. A failed S10 gate cannot establish a minimum required return share.
+
+- **BRPC fairness needs narrower wording.** `v540_spec.md:36–40`, `tools/recall_versus/rivals.py:39–41`, `calib/run_synthetic_highdim_projected_diag.py:614–615`. Separate per-cell tuning is substantial and defensible. However, our proposal was adapted while BRPC retains its .08 motion scale and original proposal. Its grid was screened on the first family. Twelve selection streams do not guarantee the stronger rival. Describe the result as against this tuned implementation. Ideally add a prespecified BRPC motion-scale sensitivity. `report.py:74–75` also averages RET and ALL configurations’ times. Report them separately.
+
+- **Share does not isolate recurrence.** `streams.py:78–104`, `report.py:214`. S10/S7/S4/S0 necessarily contain 5/8/11/15 distinct levels. Actual archive sizes depend on detections and mergers. Report those counts and say “potentially more stored regimes.” The endpoint trend cannot establish monotonicity.
+
+- **Q4 wording.** `readings.py:45–51`, `figs/recall/s37/report.md:80`. RET BETTER plus ALL WITHHELD produces “A LEAD AT RETURNS ONLY.” Say “RET benefit shown, ALL unresolved.” The main method’s previous ALL lead was itself withheld.
+
+### Other checks
+
+- **Family and provenance.** `v540_spec.md:14–20,81`, `simulator.py:82–106`. Genuine structural difference confirmed, approximately 48% nonadditive variance over the box. Selection before inspecting θ errors is documented but independently unverifiable. Specify finite-feature GP approximation, stationarity on 3,000 reference rows, and generating θ sampled inside [.2,2.8]⁵.
+
+- **No finding** on simulator formula/Jacobian, projection implementation, generating targets, nested returns, importance-weight algebra, pooled mass, arm mapping, budgets, BRPC selection, primary scores, ratio directions, sequential gates, large-run agreement or harm enumeration. FIRST excludes the opening regime (`tools/recall_prior/scores.py:26–36`). Clarify its caption.
+
+- **Launch prerequisite.** `run_v540.py:122–132`. Current files are untracked and launcher ignored. Commit all three paths, force-adding the launcher.
+
+### Action
+All findings accepted; draws outside the box are replaced after weighting, the motion scale of BRPC enters its choice if it can be set from outside.
