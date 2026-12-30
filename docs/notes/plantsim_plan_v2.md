@@ -2,7 +2,7 @@
 
 DRAFT, 2026-12-29, levels corrected the same day (section 6). A plan only: no code, nothing frozen, no new row seen. It replaces v5.12 (docs/notes/v512_spec.md) as the main evaluation. v5.12's files, seeds 1090-1092 and splits 500-529 stay untouched.
 
-**Main method (the one line that changes with the owner's decision): MAIN = `mix rule`, SECOND = `mix learned`.** Everything below says MAIN and SECOND.
+**Main method (decided by the owner, 2026-12-30): MAIN = `mix learned`, SECOND = `mix rule`.** Whether a switching filter takes its place is decided after v5.42. Everything below says MAIN and SECOND.
 
 ## 1. Data and lock
 - **As asked now** (plantsim_data_request.md): 3 panels of 1,200 rows, 200 at each of 5, 10, .. 30 min, random inputs, one run per input. No repeated runs. **Proposed instead: the levels 5, 10, 12, 15, 20, 25 min** (section 6); the rest of this plan is written for them.
@@ -74,7 +74,7 @@ Recommended: a, b, c. The order if runs are dear: b, then c, then a.
 - **12 min is new to every tuned part.** BRPC's configurations and our settings were never tried there; the emulators were trained over 1 to 30 min. 10 and 12 lie 2 min apart, just outside the 1.45 min within which our archive takes two regimes for one. v5.39 tests that step on synthetic streams.
 
 ## 7. The owner decides
-1. MAIN: `mix rule` or `mix learned`. Before the freeze.
+1. MAIN: decided 2026-12-30, `mix learned` (against a switching filter: after v5.42).
 2. Which additions to ask for, after asking what a run costs and what is already done.
 3. Whether to open the locked part at all if only two panels are locked, or wait for more.
 4. v5.12 and its companion were promised one run each on the 3 panels, reported whatever they say. Proposed: run both unchanged after the locked test. **With the new levels they cannot run:** the frozen loader (calib/recall/panels_v512.py) refuses a file with any level but 5, 10, .. 30, and wants exactly 3 panels with 200 rows at each. Changing it would break the freeze. Either the sender also runs 30 min for three panels (600 more runs) and we give v5.12 its own file without the rows at 12 min, or both are withdrawn openly, unrun.

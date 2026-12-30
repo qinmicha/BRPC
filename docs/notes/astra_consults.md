@@ -5069,3 +5069,37 @@ The contribution remains online calibration with reusable posterior information 
 
 ### Action
 All findings accepted.
+
+
+## 84. Review of tools/recall_fast (faster filters, same numbers) (2026-12-30, effort xhigh)
+
+### Question
+Short review of a speed-up package. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only), tools/recall_fast/ (489 lines). It gives faster versions of finished functions (cloud_density in tools/recall_several/filters.py:79, proposal densities in tools/recall_multi and tools/recall_share, SW in tools/recall_switch/switch.py, stream screening) and reuses finished loops through private copies of functions with other names bound. Claim: with exact=True whole runs equal the old ones to 1e-12. Do not run studies; static reading is enough.
+
+Look only for what can make a new study wrong without anyone noticing: the proof of the neglected part of cloud_density (truncation at the box, small or no uniform part, log of a zero density, d = 1, large runs), caching by identity, private function copies that still see old names, the finite sum for log P(a, x), screened answers kept from another version or setting, float32 in exact=False. By severity, with file, line, concrete case, smallest fix; "no finding" for a part found right. At most 350 words.
+
+### Answer
+Static review only. No studies run. **The `exact=True` whole-run guarantee is unsupported.**
+
+### High
+
+- **Stale screening** — `recall_fast/screened.py:15–29`. Changing `GAP` or the truth generator while retaining TAG and seed silently reuses previous decisions. Moreover, the copied `world` inherits `KNOWN`, bypassing screening altogether (`recall_switch/streams.py:102`). Include a version and configuration fingerprint in the cache key and bind `KNOWN={}` privately.
+
+- **Incorrect importance weights with `exact=False`** — `recall_fast/filters.py:47–51`, `recall_multi/jump.py:128`, `recall_noise/filters.py:245`, `recall_switch/switch.py:198`. The proposal includes the original simulator’s log likelihood, but both loops subtract the Torch simulator’s version. Their difference survives in the weights, particularly at small variance. Override `Additive.log` to return `self.like.log(t, x)` so cancellation uses identical arithmetic.
+
+### Medium
+
+- **Whole-run equivalence** — `recall_fast/kernels.py:142–147`, `recall_static/filters.py:110`. For two equal log weights of −20, original normalization gives approximately 0.5000000000000009 each, versus exactly 0.5. One newer particle can therefore trigger a different closure. Large runs offer more opportunities for divergence. `test_fast.py:100–105,124` checks only 40 batches, ordinary sizes, mean and evidence at `1e-8`. Retain original arithmetic for strict replay or narrow the claim.
+
+- **Zero-uniform prior** — `recall_prior/laws.py:141–142`. With all atoms at zero and \(x=3,d=1\), even unpruned exponentials underflow. The floor prevents `log(0)` but silently returns all-zero origin probabilities. Use log-space normalization before supporting such priors. Existing arms are unaffected.
+
+### Low
+
+- **Identity cache** — `recall_fast/kernels.py:59–67`. Strong references prevent ID reuse, but modifying a cached cloud in place returns stale densities. Freeze stored arrays or bypass caching writable inputs.
+
+### No finding
+
+The omitted-mass proof correctly handles box truncation, small uniform shares, \(d=1\), and fixed-size clouds in large runs. Zero uniform disables pruning. The finite gamma sum is sound for finite positive inputs. The remaining private bindings correctly reach their intended implementations.
+
+### Action
+Weights with exact=False, kept answers and the claim corrected; stored clouds read-only.
