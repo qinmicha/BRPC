@@ -4954,3 +4954,118 @@ Static review only. No experiments run.
 
 ### Action
 Partial change stopped as the main method. Next: standing input rows (idea c, docs/notes/idea3_repeated_inputs.md), second round, with inexact returns.
+
+
+## 82. The main line of the paper after v5.40, and the next study (2026-12-30, effort xhigh)
+
+### Question
+A question about direction. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read figs/recall/s40/report.md (new result), figs/recall/s37/report.md (answers), docs/notes/borrow_method.md with its addition, borrow_method2.md, borrow_method3.md, consults 79 to 81 in docs/notes/astra_consults.md, and docs/notes/plantsim_plan_v2.md. Do not run anything.
+
+Where we stand. The filter with learned noise and the mixed prior (`mix learned`) beats a tuned BRPC in theta at every share of returns at 4 rows (0.63, 0.75, 0.84, 0.94) and at 20 rows (0.66) on a second simulator family; borrowing itself gives 0.71, 0.83, 0.94 and costs 1.05 where nothing returns. Three new ideas (discrepancy as fingerprint, partial change, standing rows) did not beat the present filter in toys. In several cells BRPC's chosen setting lies at an end of its list (sigma 0.35, motion scale 0.16 at 20 rows, hazard 0.40). New plant data are delayed without a date. The owner wants a paper at top-conference standard whose core is borrowing history, theta first, a particle filter.
+
+1. What should the paper's main line be now, in one sentence, and what is its technical core (method, theorem, or both)? Is there a theorem about THIS filter that is true, not trivial, and explains the curve over the share of returns (a break-even share: gain per return against cost per new regime)? State it with assumptions and a proof idea, or say that there is none.
+2. What does a hostile reviewer attack first, and which ONE study answers it best: BRPC with a wider list of settings, other rivals (which: online iHMM or switching filters, BOCPD with a simulator, multi-task or mixture priors), public simulators (name them, with parameters that jump and return, and why they are credible), drift, or something else? Give arms, cells, kill rule, rough cost on six workers.
+3. Is any fresh idea for the method worth another round, given what the three failures show? At most one, with the reason it would not fail the same way.
+At most 600 words.
+
+### Answer
+## 1. The paper
+
+**Main line:** A particle filter that remembers past calibration posteriors can substantially reduce parameter error when regimes recur, even with fewer observations per batch than parameters, and the price of borrowing determines how often recurrence must occur.
+
+I would promote `mix learned` to the main method. The contribution is **method plus a conditional risk theorem**. Learned noise makes the memory usable. S40's `reset learned` already beats BRPC everywhere, so the scientific comparison is `mix` against `reset` and `pool`.
+
+**A theorem worth pursuing.** Take a uniformly sampled batch of a post-change visit. Let \(M,Z\) be the actual finite-particle estimates from `mix learned` and `reset learned`. Write \(M=wA+(1-w)F\), splitting particles by archived versus fresh origin using their posterior responsibilities.
+
+Under a balanced population \(B\) of returning and new visits, define
+
+\[
+d^2=E_B\|M-Z\|^2,\qquad
+e^2=E_B\|M-E_B[\theta\mid w,A,F,Z]\|^2.
+\]
+
+Let \(C>0\) be borrowing's excess MSE on new visits and \(G\) its MSE saving on returns. Then
+
+\[
+\boxed{|G-C-2d^2|\le4de.}
+\]
+
+Consequently, if \(e<d/2\) and the two conditional populations remain stable as the return share \(p\) changes, borrowing wins whenever
+
+\[
+p>\frac{C}{2(C+d^2-2de)}.
+\]
+
+With perfect conditional calibration the threshold is exactly \(C/[2(C+d^2)]\), below one half.
+
+*Proof.* Expand the balanced excess risk as
+
+\[
+(C-G)/2=-d^2+2E_B[(M-Z)^\top(M-\theta)].
+\]
+
+Condition on the filter outputs and apply Cauchy–Schwarz.
+
+The interesting result is that sufficiently calibrated borrowing must save more on returns than it costs on new visits. The proof is elementary. Its value depends on demonstrating that the bound is informative. Measure the signed cross-term directly and predict held-out shares.
+
+There is **no unconditional threshold theorem** here. S40 changes archive size and regime diversity with recurrence. Its geometric-mean RMSE ratios also differ from this theorem's arithmetic MSE. Do not interpolate a threshold from S40.
+
+## 2. The one study
+
+**The first attack:** “You beat a method that cannot remember. Would an ordinary recurrent switching model do equally well?”
+
+I would answer that before widening BRPC's grid. Grid boundaries threaten the BRPC headline, but leave the borrowing comparison intact.
+
+- **Arms:** `mix learned`, `reset learned`, `pool learned`, and an online sticky switching PF with particle-specific regime histories, reusable parameter posteriors, and learned transition counts and new-state probability. Give it the same simulator, learned-noise likelihood and guided proposals. S32's plug-in transition rule is insufficient.
+- **Cells:** both families, four rows, 10/14, 4/14 and zero returns. Thirty-two fresh paired streams per cell. Tune eight switching configurations on twelve separate streams per cell. Match processor budgets. Two ordinary repetitions and one large run.
+- **Kill rule:** abandon the claim of methodological superiority unless `mix` beats the switching rival by at least 5% on ALL at 10/14 in both families, with paired 95% intervals supporting that margin at both budgets. Require zero-return harm against reset bounded below 10%. Publish FIRST and RET separately.
+- **Cost:** approximately 45–52 processor hours, **8–9 hours on six workers**, assuming comparable optimized runtimes, excluding implementation.
+
+## 3. Another method round?
+
+**No.** Fingerprints needed kernel knowledge, partial changes bought flexibility with excessive alarms, and standing rows sacrificed information for estimating theta. The present filter has earned a serious adversarial comparison. Spend the next round establishing what is distinctive about its borrowing.
+
+### Action
+No further idea for the method now. v5.42: an online sticky switching filter as rival with a memory, BRPC with a wider list on the streams of v5.40, and the quantities of the break-even identity.
+
+
+## 83. Review of v5.42 (a switching filter as rival) before the launch (2026-12-30, effort xhigh)
+
+### Question
+Review of study v5.42 before its launch. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v542_spec.md, all of tools/recall_switch/, figs/recall/logs/s42_v542_run.sh and what they import; your advice that led to it: consult 82 in docs/notes/astra_consults.md; development report (not evidence): /private/tmp/claude-501/s/202570774666/scratchpad/v542/dev/report.md. Do not build or run study streams (seeds 44000-44399).
+
+Question of the study: is our filter's borrowing (`mix learned`) better in theta than an ordinary online sticky switching particle filter (SW) with reusable regimes, learned transitions and a learned chance of a new one? Development streams suggest that SW is as good or slightly better. Part B: BRPC with wider lists on v5.40's streams. Part C: quantities of the break-even identity.
+
+There is ONE review round, so report only what matters, by severity: errors that can change the answer (SW's marginal likelihoods, integration of theta over all visits, transition counts and concentrations, birth weights, resampling of histories, shared clouds; information one arm has and the other lacks; choice of settings per cell; budgets; scores, ratio directions, the fixed rule and its first line; large runs); whether SW is the strongest honest version and whether anything still handicaps it or favours it unfairly; part B's reuse of seen streams and its search; part C's bounds; the power; sentences the design cannot support. For each: file and line, a concrete case, the smallest fix. Say "no finding" for a part checked and found right.
+Last, in three sentences: if SW equals or beats our filter, what remains as the paper's contribution?
+At most 600 words.
+
+### Answer
+**Recommendation: fix two Part A issues before launch.** SW is a serious, honest rival. I found no reason to weaken it. This was a read-only review. No study stream was built or run.
+
+### High severity
+
+1. **SW silently loses its opening-batch budget.** `tools/recall_switch/arms.py:43`, `switch.py:185`, `tools/recall_prior/filters.py:69–70`, `tools/recall_share/arms.py:38–41`. Both proposals ignore `more` at batch zero. SW always draws 4,096 points, including large B where 16,384 were specified. Large `mix` actually gets 16,384. A poor initial cloud can affect every subsequent return. Pass `Settings(start=size.start)` and assert the actual draw count in both families.
+
+2. **The selected rival need not answer the stated question.** `switch.py:125–145`, `run_v542.py:257–266`. Only `hdp` learns source-specific destinations and novelty together. `half` learns neither, and won development A10. Keep the eight-way competition, but also test the choice-stream winner of the two `hdp` settings at A10/B10 when displaced. Require superiority against both before claiming superiority over learned switching.
+
+### Medium severity
+
+3. **Compute matching is approximate and favours SW at the primary cells.** `arms.py:24`, development `report.md:146–161`. Large A10 takes 63 versus 45 seconds, large B10 74 versus 55. B's cloud remains 2,048 points at both budgets. Report processor ratios explicitly, call this approximate matching, and avoid claiming numerical convergence. Per-cell tuning also favours SW, appropriately for this adversarial comparison.
+
+4. **Clarify the probabilistic interpretation.** `switch.py:127–130,163,230–236`. `share` counts the compulsory first departure as evidence for novelty, making its next probability 2/3 despite no previous choice. Exclude compulsory events from those counts. Birth variance is pooled across histories, so histories with different predecessor variances receive the same birth evidence. This matches the intended empirical transfer, but document it explicitly. The enumeration test (`test_v542.py:109–115,183`) disables that transfer.
+
+5. **Part B can overstate robustness.** `readings.py:49–55`, `report.py:167–170`. An old BETTER BY AT LEAST 15% becoming merely BETTER still prints STANDS. Compare the 0.85 margin separately using v5.40's `said`. The walk establishes local coverage only. No finding on seen-stream disclosure, search mechanics, stored records, repetitions or seeds.
+
+6. **Part C estimates bounds.** `breakeven.py:75–109`, `report.py:122–133`. The population inequality and recalibration gain are correct. Sampling variation can give positive estimated gain even when \(e=0\). Label YES/NO descriptive, replace “true” with “observed”, and suppress crossover estimates unless \(C,G>0\).
+
+7. **Power is limited for the likely result.** `v542_spec.md:30,48`. At SD 0.11, 32 streams give 77% power for ratio 0.90 against 0.95, but only 17% for detecting SW superiority at 1.02, per budget. Joint power is lower. Preserve the rule and explicitly disallow equivalence conclusions.
+
+**No finding** on marginal-likelihood arithmetic, all-visit integration, HDP counts and concentrations, importance weights, history resampling, cloud sharing, future-information leakage, score definitions, ratio directions, large-run separation, fixed-rule logic or first-line priority.
+
+### If SW matches or wins
+
+The contribution remains online calibration with reusable posterior information under severe data scarcity. The controlled reset and pool comparisons establish what memory buys and what it costs on these synthetic families. SW can become the principal estimator if it wins, with the risk identity explaining the trade-off conditionally and no claim of uniquely superior borrowing.
+
+### Action
+All findings accepted.
