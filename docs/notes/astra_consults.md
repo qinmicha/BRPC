@@ -4695,3 +4695,262 @@ There is ONE review round, so report only what matters, by severity: errors that
 
 ### Action
 All findings accepted; draws outside the box are replaced after weighting, the motion scale of BRPC enters its choice if it can be set from outside.
+
+
+## 79. A better way to borrow history: independent proposals (2026-12-30, effort xhigh)
+
+### Question
+A question about method. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v534_spec.md, v536_spec.md, v537_spec.md, v540_spec.md, the answers in figs/recall/s31, s32, s33, s35, s37 and s39/report.md, and the filter code they use. Do not run anything or read figs/recall/s40.
+
+Setting: online Bayesian calibration of a biased simulator, y = f(x, theta_t) + delta(x) + noise, in small batches; theta changes abruptly and may return to an earlier value. Our particle filter carries change, new and return hypotheses; at a change it proposes from a mixed prior (1/4 uniform, 1/4 pooled law of past thetas, 1/2 stored regime posteriors). BRPC, the published method, does not store regimes. Weak places: 4 rows a batch; first two batches of new regimes 5-12 % worse than BRPC; a new theta whose biased response resembles a stored one costs 1.5 times the error of not borrowing; mixture weights fixed by hand; stored posteriors are frozen after a regime ends.
+
+New plant data are delayed. The owner now wants a better way of borrowing history, at the standard of a main-track paper at a top machine learning conference. It must stay a particle filter, work for several parameters and be judged first on the error of theta.
+
+Question: propose at most THREE candidate methods, the best first. For each: the model or algorithm in formulas exact enough to implement; the one idea that is new and the closest published work you know (name it, and say if unsure); a theorem that is plausible and worth having, with its assumptions and a proof idea; why it should help at the weak places above; computing cost; the cheapest decisive experiment and the result that would kill it. Then say which you would back and why, and which obvious ideas a reviewer would call incremental. At most 900 words.
+
+### Answer
+**I would back the first of two methods.** The opportunity is to make borrowing a decision about parameter error under ambiguity.
+
+The strongest evidence is s37. At four rows, `mix learned` / `reset learned` is **0.701 on RET, 1.064 on FIRST**. In s33 D, `mix` falsely recognises 62% of masked regimes, and its RMSE ratio against reset is still 1.510 over batches 3–10. The problem extends beyond early detection.
+
+## 1. Minimax borrowing against competing inverse solutions
+
+**Idea.** Remember how a stored regime could be mistaken for another parameter value. Use those alternatives to determine how much borrowing the current experimental design can support.
+
+At closure \(k\), retain the existing cloud \(S_k\). Additionally, run multistart least squares on its archived observations. Keep the best distinct competing basin
+
+\[
+u_k=\arg\min_{\text{other local minima }u}
+\|Y_k-f(X_k,u)\|^2,
+\quad \|u-\bar\theta_k\|_\infty>0.15.
+\]
+
+Construct \(A_k\) around it using the existing truncated Gaussian memory kernel. These represent possible **new** regimes.
+
+Before observing \(Y_t\), given \(X_t\), form normalized branch laws \(P_j(\theta,Y)\) for continuation, uniform, pooled, each return and each competing basin. Split continuation by recent birth origin to protect second batches. Use v5.36's integrated noise likelihood. Write \(p_j(y)\) and \(m_j(y)\) for each branch's predictive density and posterior mean.
+
+Define \(R_j(a)=E_j\|a(Y)-\theta\|^2\). Set benchmark \(b_j\) to the risk of the existing `mix` estimator on returns and established continuations, and `reset` on fresh and competing regimes. Solve
+
+\[
+\min_a\max_j\{R_j(a)-b_j\}.
+\]
+
+The solution is a PF with a least-favourable prior,
+
+\[
+a_\pi(y)=
+\frac{\sum_j\pi_jp_j(y)m_j(y)}
+{\sum_j\pi_jp_j(y)}.
+\]
+
+Find \(\pi\) by simplex ascent using simulated batches and gradient \(R_j(a_\pi)-b_j\). Keep separate particle populations per branch, with proposal corrections, then propagate their posterior masses. This changes the statistical prior, including continuation odds.
+
+**Theorem to pursue.** For finite branches, bounded parameters and positive predictive densities, the optimal excess risk equals
+
+\[
+\max_{\pi\in\Delta}\left[
+\sum_j\pi_j(R_j(m_j)-b_j)
++\sum_{i<j}\pi_i\pi_j
+\int\frac{p_ip_j}{p_\pi}\|m_i-m_j\|^2dy
+\right].
+\]
+
+Prove by minimax duality and conditional variance decomposition. Develop finite-particle bounds and matching impossibility results. The second term quantifies exactly when observational overlap makes simultaneous protection impossible. If two indistinguishable point regimes are distance \(D\) apart, worst-case MSE is at least \(D^2/4\). Guarantees depend on the candidate laws covering actual discrepancies.
+
+**Novelty.** Closest are [No and Weissman's minimax filtering](https://doi.org/10.1109/TIT.2014.2323069) and [Vermaak et al.'s mixture tracking](https://lear.inrialpes.fr/people/triggs/events/iccv03/cdrom/iccv03/1110_vermaak.pdf). The proposed contribution is constructing the adversary from historical inverse ambiguities and deriving a design-dependent frontier for safe transfer.
+
+**Cost.** With \(N\) total particles, \(M\) simulated batches, \(G\) branches and \(L\) optimization iterations, roughly \(O(MN(n+d)+LMGd)\) after caching simulator outputs. Basin searches happen at closure.
+
+**Kill test.** Eight paired streams each of R4, N4, s33 B and D, including D subsampled to four rows. Add masks generated independently of the basin-search recipe. Kill if MASK/reset remains above 1.15 or RET/mix exceeds 1.05. Ablate competing basins and minimax weighting separately.
+
+## 2. Recalibrate the archive through shared discrepancy geometry
+
+**Idea.** A genuinely new regime can improve estimates of previous regimes by identifying simulator bias that was previously confounded with their parameters.
+
+Use particles carrying regime assignments \(z\), distinct parameters \(\theta_k\), and a shared bias
+
+\[
+y_t=f(X_t,\theta_{z_t})+B_t\beta+\epsilon_t,\qquad
+\beta\sim N(0,\tau^2I_r).
+\]
+
+Use fixed Fourier features \(B\). At changes, learn return probability with a Beta-Bernoulli model per lineage, choose uniformly among eligible old identities, otherwise draw a fresh parameter. Retain the existing hazard mechanism.
+
+Integrate \(\beta\) analytically. With stacked residuals \(e=y-f_z\),
+
+\[
+H=\tau^{-2}I+B^\top B/\sigma^2,\quad c=B^\top e/\sigma^2,
+\]
+\[
+\log L=-\tfrac12(e^\top e/\sigma^2-c^\top H^{-1}c+\log|H|).
+\]
+
+Weight by incremental likelihood ratios. After resampling, rejuvenate archived parameters against this joint target using their original rows. This explicitly changes PF weighting.
+
+**Theorem to pursue.** Under correct assignments and locally linear Gaussian models, information about shared bias after eliminating unrestricted regime parameters is
+
+\[
+I_\beta=\sigma^{-2}\sum_k B_k^\top(I-P_{J_k})B_k,
+\]
+
+where \(P_{J_k}\) projects onto the simulator Jacobian. Prove by Schur complements. If its smallest eigenvalue grows proportionally to historical rows, excess parameter MSE from unknown bias decays inversely with those rows for well-conditioned target regimes. Diverse regimes can therefore outperform repeated identical ones.
+
+**Novelty and cost.** Closest are [Bugallo et al.'s biased-sensor PF](https://www.eurasip.org/Proceedings/Eusipco/Eusipco2007/Papers/b2l-b04.pdf) and [Plumlee's orthogonal calibration](https://www.tandfonline.com/doi/abs/10.1080/01621459.2016.1211016). The contribution would be cross-regime identifiability and retrospective correction. Incremental cost is \(O(Nnr^2)\), plus historical likelihood evaluations during rejuvenation.
+
+**Kill test.** Cross shared versus independently redrawn discrepancy with diverse versus repeated regimes. Kill if shared-bias diversity fails to improve FIRST, or changing discrepancy destroys RET. The repository generators' theta-dependent discrepancies make this a substantial risk.
+
+## Recommendation
+
+Back **1**, with the impossibility frontier as the paper's central result. Validate on both simulator families against tuned BRPC, reset and equal-mass pooling, reporting ALL, FIRST, RET and MASK separately.
+
+Reviewers would likely call learned transition counts (already weak in s32), Dirichlet mixture weights, cloud inflation, exponential forgetting, ordinary posterior merging, improved proposals and residual Bayes-factor gates incremental. Neither proposed novelty claim is established priority.
+
+I used read-only inspection, ran no experiments and did not access s40 results.
+
+### Action
+Compared with docs/notes/borrow_method.md in consult 80.
+
+
+## 80. Referee of the candidate methods in docs/notes/borrow_method.md (2026-12-30, effort xhigh)
+
+### Question
+Referee question. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/borrow_method.md (three candidate methods for borrowing history, by another author, with toy calculations; scripts in /private/tmp/claude-501/s/202570774666/scratchpad/borrow/), docs/notes/v533_spec.md with figs/recall/s33/report.md, tools/recall_apart/evidence.py and filters.py, tools/recall_noise/filters.py. Earlier you proposed, without seeing this, (1) minimax borrowing against competing inverse solutions and (2) a shared discrepancy that recalibrates the archive: /private/tmp/claude-501/s/202570774666/scratchpad/astra79.out. Do not run anything or read figs/recall/s40.
+
+The owner's rules: a particle filter; theta is the main line and the discrepancy must not explain what theta should explain; top conference standard; one careful study decides.
+
+1. Is candidate 1 (fingerprint memory) right as written? Check the birth weights, the group factors F_s, the update of rho, double counting of rows between the working likelihood and the ratio B_s, stored rows at the particle's own theta rather than the stored one, Theorem 1 and Propositions 2 and 3. Give the smallest correction for each error.
+2. Is its gain real or an artefact: does the toy's advantage need an additive error, an exact return, the same inputs or the known kernel? Which cell would expose that at once?
+3. Which is the better paper: candidate 1, your minimax method, or candidate 1 with your frontier as its limit theorem? Decide, with the reason in three sentences.
+4. For the chosen one: the arms and cells you would insist on in the first and only study, at most five arms and five cells, and the kill rule.
+At most 700 words.
+
+### Answer
+## 1. Candidate 1 needs revision
+
+**Birth weights.** The memory formula is correct for one jittered draw per equally weighted atom, apart from the existing motion-scale probability \(p(q)\). Fresh draws from proposal \(g\) need \(hp(q)(\pi_U U+\pi_PT)L/(Ng)\). Keep the learned-noise ancestor and proposal corrections. Track U/P responsibilities separately for counting.
+
+**Group evidence and double counting.** Let \(a_i\) be predictive particle weights including proposal corrections, \(L_i\) the working likelihood increment, and \(p_{Di}\) the conditional GP density. The proposed factor is
+\[
+F_D=\frac{\sum a_i L_i B_i}{\sum a_iL_i}.
+\]
+This is valid as a modular score. Archived rows merely condition predictions. But \(L_iB_i\) retains an extra current-data tilt \(L_i/p_{\emptyset i}\), because the learned inverse-gamma likelihood differs from the GP denominator. For proper group forecasts use
+\[
+F_D=\frac{\sum a_i p_{Di}}{\sum a_iL_i},
+\]
+including empty histories. Apply \(L_i\) once. Average \(p_D/L\) over working-posterior draws without weighting them again. Avoid the 0.001 cutoff for evidence claims.
+
+**Rho.** The recursion is right under the cut. Start with odds \(\pi_R/\pi_\Theta\), multiply once per batch by \(F_{\mathrm{own}+k}/F_{\mathrm{own}}\), including birth. The birth bracket becomes \(\pi_\Theta F_\emptyset+\pi_RF_k\). Merge using joint mass \(P(R_k)\), not conditional rho.
+
+**Stored residuals and Proposition 2.** Same-theta residuals are correct under an exactly shared latent theta. With genuine movement they let the GP absorb simulator differences. Anchor archived residuals at archived projection draws, use own historical paths, and remove the simulator tangent under the reference input law. Proposition 2 holds conditional on fixed group and archive only. Metropolis must target that component’s prior, replacing `served[b].density` in `recall_noise/filters.py`. Discrepancy still changes marginal PF weights.
+
+**Theorem 1.** Both Gaussian expectations check out for known fixed theta and correctly specified covariances. The growth claims overreach. Linear information requires sustained per-row conditional variance reduction. A fixed noisy archive bounds total mutual information. The \(d\log n/2\) rate requires growing information in all directions and a point return. Wrong fingerprints lose *in expectation*, without guaranteed rejection.
+
+**Proposition 3.** Add \(\log C_t\) per named return. Path domination requires an unpruned mixture with common available histories. The Dirichlet regret bound requires actual origin counts or exact integration over histories. Fractional filter counts do not inherit it. The 4.3 nats are a simulation average.
+
+## 2. Real signal, overstated gain
+
+`toyA3.py` uses fresh random inputs. The wrong kernel still improves 0.431 to 0.369, versus 0.271 with generator features. Toy B shows changed errors can help through better rejection of staying. Near returns remain untested.
+
+Crucially, the toy uses truth-initialized stores, known variances, fixed fitted residuals **and fingerprint-weighted theta means**. Its importance sampler also draws approximately equal component shares while evaluating a 30/70 proposal. Correct that mismatch. These numbers are neither exact nor ceilings for FM.
+
+The decisive cell is four-row near returns with independently sampled inputs, persistent interaction-dominated error, audited projection targets and a kernel learned solely from past closures.
+
+## 3. Paper choice
+
+Choose **corrected FM with the minimax frontier as its limit theorem**. FM attacks the demonstrated recognition bottleneck, whereas operational minimax weighting depends on finding credible adversaries. The frontier connects predictive overlap to unavoidable theta risk, provided it is quantitatively informative on actual masked prefixes.
+
+## 4. One study
+
+- **Arms:** tuned BRPC, `reset`, `mix`, FM with own-regime GP only, full FM.
+- **Cells:** R4, B4, N4, the decisive near-return cell above on a second public simulator, and screened D4 masks.
+- **Design:** paired streams, equal proposal budgets, learned noise, ordinary and large PF runs, preregistered stream-level log-RMSE intervals.
+
+**Kill** unless FM improves R4 RET by at least 15% over `mix`, significantly beats both `mix` and own-only on both return cells, and passes both particle budgets. Require 95% upper ratios against `mix` ≤1.10 on B4 RET, ≤1.05 on N4 ALL and D4 MASK/MASK3, and recorded changes ≤1.25×. Report masked harm against `reset` alongside the frontier. A vacuous frontier cannot excuse persistent harm.
+
+### Action
+The corrected fingerprint memory is chosen for one study (v5.41); its toy is repeated with the corrections first. The frontier is kept as the limit theorem.
+
+
+## 81. Referee of partial change, docs/notes/borrow_method2.md (2026-12-30, effort xhigh)
+
+### Question
+Referee question. Read /private/tmp/claude-501/s/202570774666/scratchpad/borrow/method2.md, /private/tmp/claude-501/s/202570774666/scratchpad/borrow/method2_gate_record.md and the scripts they name in /private/tmp/claude-501/s/202570774666/scratchpad/borrow/ (pc_*.py and others). Repository for the filter they build on: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only; tools/recall_noise/filters.py, tools/recall_multi). Your report on the first candidate, which found that its toy was wrong: /private/tmp/claude-501/s/202570774666/scratchpad/astra80.out. Do not run anything or read figs/recall/s40.
+
+The method "partial change" (PC): at a change only some coordinates of theta move, the others are kept from the current regime, and the filter proposes such births beside whole-regime births.
+Owner's rules: a particle filter; theta error first; top conference standard; at most two rounds per idea.
+
+1. Is the algorithm right: prior mass, proposal densities and weights of partial births, no double counting of the current regime's rows, the hazard, the estimate? Smallest correction for each error.
+2. Is the toy's gain (0.76 where one coordinate moves, 0.89 where two move, at 4 rows) real or an artefact: does the filter get anything from the truth, does the comparison give both arms the same budget, are 6 streams enough, does the gain come only from more frequent re-estimation (it records 19-28 changes where 14 are true)?
+3. Is the theorem right as stated and worth having?
+4. The nearest published work you know and what stays new. Be blunt.
+5. Which guard for false partial births would you use, and is it principled inside a particle filter? Are the two rules proposed for stage 0 right?
+6. Go, change, or stop? If go: the arms, cells and kill rule of the one decisive study, with the strongest rival arm you can think of.
+At most 700 words.
+
+### Answer
+**Verdict — STOP as the paper’s main method.** The theta improvement is credible. The algorithm is substantially sound. The novelty is thin, the explanation of the gain remains untested, and the two permitted versions have already failed their gates.
+
+### 1. Algorithm
+
+For the tested five-dimensional configuration, the birth weights are correct. Given ancestor \(i\), support \(S\), and proposal \(q_i(S,u)\), the weight is
+
+\[
+\frac{h_t\pi_s p(Q)}{n_s}
+\frac{P_s(S)\prod_{k\in S}g_k(u_k)}{q_i(S,u)}
+L_t^{\rm learned}(\theta').
+\]
+
+Systematic ancestor selection already accounts for \(w_i\). The single and joint-pair cancellations check out, including coarse-to-fine sampling. Both full-birth components receive \(\pi_{\rm full}\).
+
+No explicit double counting. The inherited posterior carries earlier information, the discounted noise law initializes the new regime, and its likelihood accumulation starts afresh. Masked Metropolis correctly conditions on inherited coordinates. The weighted mean is appropriate for squared theta loss.
+
+Three qualifications:
+
+- `pairs=False` loses prior mass. Renormalize over enabled kinds. Likewise, proposed top-B screening needs a full-support proposal component.
+- The hazard \((1+n)/(19+t)\) is the repository’s empirical rule. Recorded boundaries feed back into future births. Hazard, kind and coordinate counts are heuristic learning, without a hierarchical posterior guarantee.
+- Add a defensive prior component to the partial proposals. The Gaussian guide can severely undersample the learned likelihood’s heavier tails. The quadrature check tests only the Gaussian likelihood.
+
+### 2. Toy
+
+**Real preliminary gain, mechanism unresolved.** I found no truth leakage through the filter computations. Both arms know the noise floor. Truth determines stream screening and scoring. X uses a truth-initialized local projection whose global optimality needs auditing.
+
+Equal proposed points, unequal computation. The pair tables alone evaluate up to 327,680 additional parameter vectors per batch. F cannot establish that extra computation is harmless elsewhere.
+
+Six unanimous paired wins give a two-sided sign-test \(p=0.03125\) per cell. Encouraging, insufficient for robust effect sizes, multiple claims or safety certification. One PF realization per stream compounds uncertainty.
+
+The strongest evidence against a pure frequency explanation is `pc_20.log`. Seeds 43060 and 43061 record **15 changes in both arms**, with RMSE ratios 0.711 and 0.719. Still, equal recorded counts need not imply equal effective rejuvenation.
+
+More troubling, P1 books approximately eight pairs and eight singles per stream despite exclusively single-coordinate truth. PC learns useful flexibility without reliably identifying sparsity.
+
+### 3. Theory
+
+Theorem 1 is a standard Gaussian affinity union bound. Correct under **actual** independent Gaussian errors of variance \(v\). A working Gaussian likelihood alone is insufficient. With discrepancy \(b(x)\), Gaussian measurement variance \(\sigma^2\), and competitor-minus-truth response \(\Delta\), replace the affinity by
+
+\[
+E_x\exp\{(4b\Delta-\Delta^2)/(8\sigma^2)\}.
+\]
+
+That extension is more interesting for calibration. The Fano rate requires an explicit packing and divergence control. Discretization needs approximation error.
+
+Proposition 2 overclaims. Include support odds and joint curvature. Remembered kernels have continuous resolution costs. Mean-one Bayes factors under a correct null do not establish the claimed multiclass posterior bound or false-alarm rate. Delete those claims.
+
+Proposition 3 needs twice the displayed derivative with the stated Hessian, plus interior uniqueness and nonsingularity. Keep the projection analysis.
+
+### 4. Novelty
+
+The major missed precedent is [Nemeth, Fearnhead and Mihaylova (2014), equation 10](https://arxiv.org/pdf/1510.02604), already retaining fixed components and redrawing others inside a particle filter. [Giordani and Kohn](https://ideas.repec.org/a/bes/jnlbes/v26y2008p66-77.html) cover parameter-specific breaks. [Kolter and Jaakkola](https://proceedings.mlr.press/v22/zico12.html) exploit one-at-a-time latent changes.
+
+The plausible contribution is unknown changing supports combined with coordinate and regime memory under simulator discrepancy. Its distinctive benefit remains unproved.
+
+### 5. Guard and decision
+
+Prefer particle-specific change and kind counts, with posterior averaging as in [Bayesian hazard learning](https://pmc.ncbi.nlm.nih.gov/articles/PMC2966286/). Use fixed-lag ancestry smoothing for reporting.
+
+A is a legitimate duration prior if forbidden mass returns to stay and ancestor weights reflect eligibility. B is biased bookkeeping. Majority survival discards short changes and leaves false births affecting theta immediately.
+
+**Stop.** Stage 0 would be round three. The strongest missing rival is compute-matched `mix learned` with aggressive coordinate-wise posterior-preserving rejuvenation and a development-tuned hazard. Without beating that rival, PC cannot claim its structural mechanism explains the improvement.
+
+Static review only. No experiments run.
+
+### Action
+Partial change stopped as the main method. Next: standing input rows (idea c, docs/notes/idea3_repeated_inputs.md), second round, with inexact returns.
