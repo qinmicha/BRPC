@@ -5302,3 +5302,49 @@ Freeze either literal Whitt or the table-matching variant, identify it precisely
 
 ### Action
 Table-matching QNA to be used and named, BRPC checked outside the box, wording corrected; the explanation (a broad law for new thetas) is tested on development streams.
+
+
+## 89. Review of v5.46 (POP) before its launch, and of the proposition on borrowing (2026-12-31, effort xhigh)
+
+### Question
+Review of study v5.46 before its launch. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v546_spec.md, tools/recall_pop/, figs/recall/logs/s46_v546_run.sh and what they import (tools/recall_switch, tools/recall_fast, tools/recall_direct, tools/recall_queue); background docs/notes/borrow_method6.md, sections 2 to 4. Do not build or run study streams (seeds 49000-49399, 48000-48399). Being changed right now: claims 2 to 4 are judged on the mean over the claim's cells with families weighted equally, and fail also if one cell's whole interval lies above 1.03; that difference is no finding.
+
+The filter POP: the online switching particle filter SW with reusable regime labels, where a new label's theta comes from the uniform law on the box or from a population law (Student t of a normal-inverse-Wishart fitted to the clouds of the existing labels), the origin being a flag of the label and the share learned.
+
+There is ONE review round. (A) By severity, only what can change the answer: is POP a valid sequential Bayesian filter as coded (no look ahead, same density in evidence, weights and cloud moves, normalisation on the box, learned share by history, resampling of flags, one population law for all histories, fit including labels born from it); streams (clustered, uniform, two clusters, returns); BRPC-pool as a fair rival; transferred BRPC choices; two runs a stream; scores, ratios, claims, kill rules, power; launcher; sentences the design cannot support. File and line, concrete case, smallest fix; "no finding" for a part found right. (B) The proposition of borrow_method6.md section 3: right as stated and proved? Does it hold for POP as coded? (C) Is there prior work that already does this online for calibration or change-point problems (name it), and is "new but similar" worth a claim of its own in a paper? At most 600 words.
+
+### Answer
+## A. Pre-launch review — hold
+
+Paths below are relative to `tools/recall_pop/` unless qualified.
+
+**1. Blocker — K1 is unenforced.** `v546_spec.md:3`, `s46_v546_run.sh:37–49`, `run_v546.py:48–71`. The launcher proceeds without v5.45’s verdict. Its report was absent at review time. Require both Dnew and Enew projection comparisons to show **SW / SW pop WORSE** before creating the study manifest, and record the report hash. The package, specification and launcher also still need committing. The four-hour limit has no enforcement.
+
+**2. High — BRPC-pool receives incorrect variances.** `rival.py:87`, `calib/online_calibrator.py:347–354`. The inherited covariance centres each expert on a partially accumulated mean. I reproduced variance 0.5 with two equally weighted point masses both at 2, whose variance is zero. This artificially broadens the rival’s population. Compute its covariance separately from normalized particle and expert weights around the final mean. The half-population sampler and restart bookkeeping have no finding.
+
+**3. High — the stream laws change the scientific question.** `streams.py:88–110,137–147`, `recall_several/streams.py:42`. Uniform means screened, separated draws from [0.2,2.8]⁽ᵈ⁾, excluding 51% of SW’s five-dimensional prior volume. This favors central borrowing. Separation also inflated clustered D’s mean coordinate SD from nominal 0.15 to 0.183 in 2,000 independent generator-only trials with 15 products. D’s projection changes it further. Two-cluster rejection can suppress one group. Document realized spreads and group counts, and use unrestricted uniform draws for a genuine prior-matched control. Return construction has no finding.
+
+**4. Medium — normalization is approximate.** `recall_prior/laws.py:59–66`. With one five-dimensional central label and covariance \(0.25I\), numerical integration gives total density 0.99296. This affects birth odds and evidence, although the constant cancels in moves. Use tolerance-controlled box integration or quantify sensitivity.
+
+**5. Medium — interpretation and power.** `readings.py:32–36,99–100`, `v546_spec.md:36–44`. A significant 2% loss can pass claim 2. K2 cannot establish queue-only benefit, and K3 cannot establish failed evidence insurance. State the margins and decisions literally. Five pilot streams give fragile power estimates. Using the printed uniform ratios and independent Gaussian log-ratios with SD 0.10, I obtained 62% claim-2 power in 30,000 simulations. Publish sensitivity to scatter and within-family correlation.
+
+**No finding** on look-ahead, birth/continuation weights, Metropolis targets, history-specific eligible-birth counts, flag resampling, or the shared past-only fit including T-born labels (`pop.py:108–242`, `recall_switch/switch.py:112–114`). POP is a coherent approximate sequential filter. No finding on transferred configuration lookup, two-run squared-error aggregation, paired ratios, revised pooling, claim order or kill-rule arithmetic. Transfer remains descriptive. Separate clouds invalidate a zero-extra-simulator-cost claim.
+
+## B. Proposition
+
+`borrow_method6.md:38–49`. **(a)–(c) correct** conditional on common component likelihoods and fixed birth laws. With \(B\le K\) eligible births, the all-uniform probability is \(1/(B+1)\), preserving the bound.
+
+**(d) needs qualification.** Require continuity at the concentrated parameter and appropriate convergence for expectations. The KL gain is asymptotic. With uninformative observations, \(G=1\) regardless of KL.
+
+**No production guarantee.** `pop.py:180–186` inherits variance from POP’s own weighted clouds, which diverge from SW’s. Even exact integration would leave this difference. Particle pruning adds another failure route. Label `report.py:101–105` diagnostic only.
+
+## C. Novelty
+
+[Yıldırım, Singh and Doucet](https://www.stats.ox.ac.uk/~doucet/yildirim_singh_doucet_OnlineEMforChangepointModels.pdf) learn new-segment normal-inverse-gamma parameters online. [Xu et al.](https://arxiv.org/pdf/2006.11441) combine recurring experts with online-learned initialization. I found no exact calibration counterpart.
+
+**Worth a distinct empirical contribution** for recurrent projected calibration. Add a fixed-half-share, correctly moved POP ablation before attributing gains to share learning or claiming methodological novelty.
+
+Read-only BRPC toy enumeration and revised decision tests passed with plotting imports stubbed. No study streams were built or run.
+
+### Action
+K1 enforced, covariance of the pooled rival corrected, fixed-share ablation added, wording of claims and limits corrected.
