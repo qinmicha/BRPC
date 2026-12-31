@@ -5181,3 +5181,69 @@ Read-only review. BRPC development checks only. Neither study range was built or
 
 ### Action
 Screen, kill rule, cap and wording changed; cells with unequal error sizes added; the theorem is called a heuristic until it is restated and proved.
+
+
+## 87. Proof check of the restated theorem (docs/notes/borrow_theorem5.md) (2026-12-31, effort xhigh)
+
+### Question
+Check the proofs in /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC/docs/notes/borrow_theorem5.md line by line (read only; no filter runs, small numerical checks of an inequality are fine). It replaces a theorem you found wrong in docs/notes/astra_consults.md, consult 86, part B. Setting: a switching particle filter with reusable regime labels for online calibration of a biased simulator; the working variance s^2 is held at the noise or learned.
+
+1. For each of Theorems 1, 2, 3a, 3b and Corollary 2: right, right after a named repair, or wrong; with the exact line and a counterexample where wrong. Look at conditioning on data, prior on labels, priors of new labels, recurrent histories in the union bound, the power alpha, n < d.
+2. Is Theorem 3b (a constant price per change gives false one-batch labels in proportion to the length of the stream, whatever the variance) known, e.g. for product partition or Bayesian change-point models, hidden Markov models or Dirichlet processes? Name the closest results and what remains new.
+3. A practical consequence: should the filter's prior price of a change grow with log T, or should a minimum visit length be required? Which one is better founded for regimes of unknown length, and what does it cost in delay at 4 rows per batch? One recommendation, exact enough to code as a small change of the filter's prior (tools/recall_switch/switch.py).
+4. Is this worth a place in a paper at all: main text, appendix or not?
+At most 700 words.
+
+### Answer
+**Verdict: appendix, after repairs.** The replacement fixes most of consult 86B. The biggest remaining problem is the interpretation of Theorem 3b. A constant change hazard is insufficient.
+
+### 1. Proof audit
+
+Line numbers refer to `docs/notes/borrow_theorem5.md`.
+
+**Common repair (7–18).** Fix \(s^2>0\) independently of the observations, use a data-independent prior on partitions and identical independent parameter priors for every label. Completing the square (18–20) is correct. The deterministic inequalities survive common plug-in variance substitution. Conditioning on a variance learned from these data does not preserve independence or A5. The inherited priors in SW (77) need separate analysis.
+
+**Theorem 1 — right after centering and zero-rank repairs.** Lines 30–34 establish both inequalities, including \(n<d\). Define the rank-zero case separately, with \(\log BF=0\). Lines 28 and 34 incorrectly infer \(E[rr'|X]=vI\) from independence. Take \(n=2,d=1,\phi=x,\ y=1\), with \(x=-1,2\) having probabilities \(2/3,1/3\). Then \(\theta^*=0,r=1\), yet \(ED=6/5>v=1\). Require \(Er=0\).
+
+**Theorem 2 — right.** Lines 47–51 correctly bound integrated evidence, and the strong-law argument works for fixed \(k,d\) and supported histories. Line 14’s simplified price requires isolated interior batches and unchanged destination factors. The last batch costs only one transition. Line 53 correctly limits the conclusion.
+
+**Theorem 3a — right.** Lines 59–63 correctly handle determinants, fractional powers and recurrent histories. At change \(j\), at most \(j\) destinations exist, counting one fresh label. Their powered probabilities contribute at most \((k!)^{1-\alpha}\). Marginalize auxiliary urn choices first. Line 66’s Gaussian moment requires centered independent Gaussian residuals and \(\alpha v<s^2\). Matching variance alone does not establish A5.
+
+**Theorem 3b — right under A6, wrong as advertised (3, 66).** Lines 57–64 correctly establish linear posterior *expected singleton count*. A6 must cover zero-mass singleton refinements too. It already requires conditional prior singleton probability at least \(1/(1+e^\rho)\) given every remaining partition. Counterexample to the headline: a symmetric two-state Markov chain with constant hazard has at most two singleton labels. Future destination probabilities can also change when inserting a label. Line 66’s necessary price concerns aggregate reassignment odds, not directly each switch.
+
+**Corollary 2 — right after replacing the uniform eigenvalue condition.** Lines 69–71 have the correct noncentral law and means. But with i.i.d. rows and \(n\ge2\), two feature vectors can be arbitrarily close with positive probability, precluding uniform \(\omega>1\). For example, use Gaussian features in five dimensions with four rows. Replace line 70’s sufficient threshold by
+
+\[
+E[(1-2/(1+\omega_t))(n+\lambda_t)]
+>2(\bar\rho+EO_t+\|a\|^2/\tau^2),
+\]
+
+where \(\lambda_t\) is line 69’s noncentrality. The probability \(p\) measures oracle BF exceedance, not actual openings.
+
+### 2. Novelty
+
+[Lau and Green, §3.1](https://www.asc.ohio-state.edu/xu.214/stat882/Papers/LauGreen.pdf) give essentially the reassignment identity. [Miller and Harrison, Lemma 13](https://jmlr.csail.mit.edu/papers/volume15/miller14a/miller14a.pdf) use singleton splitting for inconsistency. [Camerlenghi et al., Proposition 4](https://arxiv.org/pdf/2108.11997) establish linear singleton growth under contaminated priors. [Fox et al.](https://arxiv.org/abs/0905.2592) document redundant HMM switching. [Barry–Hartigan](https://www.tandfonline.com/doi/abs/10.1080/01621459.1993.10594323) require contiguous blocks, excluding the interior reassignment.
+
+I found no exact equivalent of 3b’s datawise posterior bound. Its novelty is modest.
+
+### 3. Recommendation
+
+**Add a soft \(\log T\) surcharge on new labels only.** Unknown visit lengths make a hard minimum unjustified. Preserve recall of established regimes. In `switch.py`, after line 265, behind an opt-in flag:
+
+```python
+p[:, :, MOST] /= T
+p /= p.sum(axis=(1, 2), keepdims=True)
+```
+
+This preserves return-versus-stay odds. It is a practical heuristic outside 3a’s guarantee.
+
+With RMS mean separation \(\Delta\), four Gaussian rows supply approximately \(2\Delta^2/s^2\) nats. At \(T=150\), the extra evidence costs approximately **2.5 batches** for \(\Delta=s\), **10 batches** for \(\Delta=s/2\), before parameter uncertainty.
+
+### 4. Paper
+
+Keep Theorem 2 and repaired Corollary 2 as the calibration explanation. Put proofs and 3a–3b in the appendix. Avoid claiming a consistency theorem for SW.
+
+Read-only review. No filter runs.
+
+### Action
+Repairs listed at the head of the note; material for an appendix. The surcharge on new labels is not tried: v5.42 and v5.43 show about the right number of labels without drift, and it would delay new regimes.
