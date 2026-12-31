@@ -5247,3 +5247,58 @@ Read-only review. No filter runs.
 
 ### Action
 Repairs listed at the head of the note; material for an appendix. The surcharge on new labels is not tried: v5.42 and v5.43 show about the right number of labels without drift, and it would delay new regimes.
+
+
+## 88. Review of v5.45 before its launch (public queueing network) (2026-12-31, effort xhigh)
+
+### Question
+Review of study v5.45 before its launch. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v545_spec.md, tools/recall_queue/ (with queue.c), figs/recall/logs/s45_v545_run.sh and what they import (tools/recall_direct, tools/recall_switch, tools/recall_fast, tools/recall_noise); background docs/notes/public_simulators.md section 2B and figs/recall/s43/report.md. Do not build or run study streams (seeds 48000-48399, 47000-47399).
+
+Question of the study: on a public three-station queueing network (f = Whitt's QNA formula, truth = event simulation, theta = 3 mean service times, returning products), does the switching filter SW, unchanged, have a smaller error of theta than tuned BRPC and than the filter without a memory? In development our older filter `mix learned` is ahead of SW by up to 15 % where nothing returns.
+
+There is ONE review round: only what can change the answer, by severity:
+1. QNA as coded against Whitt 1983 (systems B, D, E come out 0.1 to 0.8 % too high where arrival streams have a squared coefficient of variation above 1: which formula or correction is missing?); the event simulator (warm-up, the start of a row, dependence between outputs of one row).
+2. The response's scale rule (y = log(time)/UNIT, UNIT from 40 development products), what each method is told, fairness to BRPC, its choice on 5 streams; the continuation of f outside the box.
+3. Physical and projected truth; streams, returns, near products; scores, ratio directions, claims, harm, power, launcher.
+4. Why could `mix learned` beat SW here: name the most likely cause visible in the code or the design (merging of labels, constant theta, hazard, inherited variance, Student or Gaussian noise, 8 batches a visit), and one cheap check for it.
+File and line, concrete case, smallest fix; "no finding" for a part found right. At most 550 words.
+
+### Answer
+**Hold launch until the QNA version is settled.** I found the correction that reproduces the published tables numerically.
+
+### 1. High — QNA is a hybrid of two versions
+
+`tools/recall_queue/network.py:37,46` — [Whitt 1983, equations 27, 42 and 45](https://www.columbia.edu/~ww2040/QNA_1983.pdf#page=19) floors service SCV at 0.2 **in departures only**, and sets \(g=1\) for arrival SCV \(a\ge1\). The code omits that floor, affecting D.
+
+[Dai et al., Tables II–III](https://people.orie.cornell.edu/jdai/publications/daiNguyenReiman94.pdf#page=10) are reproduced by retaining unfloored departures and replacing the upper branch with
+
+\[
+g=\exp\!\left[-\frac{(1-r)(a-1)}{(1+r)(a+10c^2)}\right],
+\]
+
+where \(c\) is already service SCV. This is my inferred correction. I independently verified **20/20 totals to five significant digits and 12/12 D station times to three decimals**. At E1, rate 0.215, station 3 changes from 2.593 to 2.231, a **0.273** response shift.
+
+Freeze either literal Whitt or the table-matching variant, identify it precisely, regenerate UNIT and projections, and replace `test_v545.py:42–43` accordingly.
+
+### 2. High — BRPC sensitivity
+
+`simulator.py:61–69`, `tools/recall_versus/rivals.py:75–105` — The tangent is continuous, but BRPC alone extrapolates. At D, rate 0.215, means (4/3, 0.75, 2.28), stepping 0.08 beyond coordinate 3 adds **5.01 response units**. Post-resampling moves can consequently inflate running sigma. Record outside posterior mass and check a clipped-input continuation on development.
+
+`simulator.py:153–158` — UNIT algebra is sound, but its exact development seed and unrounded quantile are missing. Freeze both. The 0.2 is a learned-variance floor or running initialization. Fixed BRPC configurations use their selected sigma. No truth leakage found.
+
+`recall_direct/arms.py:19,53–55` — Five streams, one repetition and adaptive search risk an unstable winner. Check leave-one-stream-out winner stability and repeat finalists before freezing.
+
+### 3. Medium — interpretation and inference
+
+- `simulator.py:119–131`, `streams.py:86–89` — Near distances use physical coordinates and a sandwich approximation. Report realized projected distances too. `report.py:81` incorrectly guarantees physical ratios approach one. The error cross-term can reverse rankings. Remove that guarantee.
+- `readings.py:11–14`, `report.py:64–72` — No finding on pairing, direction, claim order or harm coverage. Label the 60 projected comparisons individually unadjusted. With 20 streams, assumed log-ratio SD 0.10 and true ratio 0.95, single-test power is only 59%.
+- `queue.c:33–58`, `simulator.py:103–105` — No finding on routing, empty starts, completion windows or row independence. Verify warm-up sensitivity by doubling it for heavy E products. Returns and seed separation look correct.
+
+### 4. Most likely explanation for `mix learned`
+
+`recall_prior/laws.py:47–65,165–166`, `recall_switch/switch.py:3–8` — New physical products occupy only 3.3% of the box. Mix learns a broad Student prior there, while SW must choose between diffuse births and constant old labels. Eight batches magnify recognition mistakes. Both integrate learned noise. **Cheap check:** compare `mix` against `theta` on development, removing only the broad prior contribution.
+
+**Launch blocker:** `run_v545.py:35` requires committed files. The package, spec and ignored launcher are absent from HEAD. Commit all three. Shell syntax passed. Matplotlib’s writable-cache requirement blocked full precheck here. No streams built or run.
+
+### Action
+Table-matching QNA to be used and named, BRPC checked outside the box, wording corrected; the explanation (a broad law for new thetas) is tested on development streams.
