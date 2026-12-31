@@ -5103,3 +5103,41 @@ The omitted-mass proof correctly handles box truncation, small uniform shares, \
 
 ### Action
 Weights with exact=False, kept answers and the claim corrected; stored clouds read-only.
+
+
+## 85. Review of v5.43 before its launch (2026-12-30, effort xhigh)
+
+### Question
+Review of study v5.43 before its launch. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v543_spec.md, tools/recall_direct/, figs/recall/logs/s43_v543_run.sh and what they import (tools/recall_switch, tools/recall_fast, tools/recall_versus); background figs/recall/s42/report.md. Do not build or run study streams (seeds 46000-46399).
+
+Question of the study: does the switching filter SW, with ONE setting for all cells, have a smaller error of theta than tuned BRPC and than the same kind of filter without a memory, at 10, 4 and 0 returns of 14 changes in two simulator families; and does it break under drift inside a regime or near returns?
+
+There is ONE review round: only what can change the answer, by severity: streams (drift, near returns, pairing), SW's fixed setting and its source, the fast code's use, BRPC's reuse and choice on 8 streams, score and ratio directions, order of claims, ordinary and large runs, the harm line, power, launcher, sentences the design cannot support. File and line, concrete case, smallest fix; "no finding" for a part found right. At most 400 words.
+
+### Answer
+## Launch blocker
+
+- `tools/recall_direct/run_v543.py:139–141`, `tools/recall_nine/runner.py:90–98`. The new package and specification are untracked, and the launcher is gitignored. The study will refuse to start. Commit all three, force-adding the launcher.
+
+## High severity
+
+- `tools/recall_direct/arms.py:37–45`, `tools/recall_noise/filters.py:192–220`. **The comparison cannot isolate memory.** `reset learned` also learns within-regime motion, handles hazard differently and uses different particle budgets. Even an A0 win could reflect SW’s constant-theta assumption. Describe this as a comparison against `reset learned`, or add SW forced to open a fresh label at every change.
+
+- `tools/recall_direct/report.py:65–67,86–89`. **“Does SW break?” remains undefined.** SW could deteriorate substantially while still beating BRPC. Furthermore, drift diagnostics compare 16 attacked streams against 24 controls. Define failure beforehand and report paired attack/control SW RMSE ratios and label-split differences on the same 16 seeds. Near-return conclusions cover B alone here.
+
+## Medium severity
+
+- `docs/notes/v543_spec.md:21–23`, `tools/recall_direct/run_v543.py:51,201–209`. Memorylessness does not imply identical optimal BRPC settings. Near returns change observations and restart evidence. Tune Bn1/Bn3 separately or explicitly call these transferred configurations. The eight-stream search also supports conclusions conditional on the selected configuration. Applying its initial grid to historical v5.37 N4 records produced four different winners across the 495 eight-stream subsets. Report selection stability.
+
+- `docs/notes/v543_spec.md:45`, `figs/recall/s42/report.md:74,125`. Using historical log-ratio effects and SDs, estimated large-run power at 24 streams is 60% in A0 and 61% in B0. Joint power is at most approximately 37%, before ordinary-run agreement. B0 previously used another setting. Consider 50 streams per zero-return cell or explicitly accept low power.
+
+- `tools/recall_direct/streams.py:144`, `report.py:89`. Near-return movement includes five zero first visits and measures third visits from the original level. Record the ten successive return displacements instead.
+
+## No finding
+
+Drift construction, near-return generation, pairing, fast-filter wiring, BRPC search arithmetic, score and ratio directions, claim order, ordinary/large agreement and specified harm rule. Keep harm explicitly nominal. Recomputed `hdp shared` choice gaps were 0.512% average and 1.291% maximum.
+
+Shell syntax and independent seed search passed. Cache permissions prevented full precheck. No study streams were built or run.
+
+### Action
+Break defined beforehand, paired ratio against the cell without the attack, claims ordered by returns, wording limited, displacements recorded; more streams at 0 returns declined for time, low power stated.
