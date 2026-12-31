@@ -5141,3 +5141,43 @@ Shell syntax and independent seed search passed. Cache permissions prevented ful
 
 ### Action
 Break defined beforehand, paired ratio against the cell without the attack, claims ordered by returns, wording limited, displacements recorded; more streams at 0 returns declined for time, low power stated.
+
+
+## 86. Review of v5.44 before its launch, and of the theorem on the learned variance (2026-12-30, effort xhigh)
+
+### Question
+Review of study v5.44 before its launch. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only). Read docs/notes/v544_spec.md, tools/recall_variance/, figs/recall/logs/s44_v544_run.sh and what they import (tools/recall_direct, tools/recall_switch, tools/recall_fast); background docs/notes/borrow_method4.md, sections 3, 4 and 6. Do not build or run study streams (seeds 47000-47399, 46000-46399). The order of the claims is being changed right now: four times the error first, then the usual error; files may differ by that.
+
+Question of the study: in online calibration with a memory of regimes and a biased simulator, does the residual variance decide how many regimes the filter sees and how good theta is: variance learned by label, one learned for the stream, or held at the noise?
+
+There is ONE review round. (A) Only what can change the answer, by severity: truth and projection at four times the error, the screen, the arm with one variance (nine whole runs averaged by evidence: is that Bayes' rule here?), the arm at the noise (is it a fair opponent?), BRPC with sigma held, label counts and the cap of 48, score and ratio directions, claims, kill rule, launcher, sentences the design cannot support. File and line, concrete case, smallest fix; "no finding" for a part found right. (B) Is the theorem in borrow_method4.md section 3 right as stated? Name any wrong step or missing assumption (inputs i.i.d. from one law inside a regime, max over split points and over many labels, evidence rather than maximised likelihood, n smaller than d). At most 500 words.
+
+### Answer
+## A. Pre-launch review
+
+**Hold for two interpretation fixes and one reporting bug.** Paths below are relative to `tools/` unless indicated.
+
+1. **High — Projection and screen.** `recall_variance/streams.py:75–86,104`, `recall_range/streams.py:98–121`, `recall_shared/shared.py:95–115`. Doubling the discrepancy correctly quadruples its mean square. But descent from an exactly stationary point also stays at a saddle. The screen ignores nearby rivals within 0.15. Development example B, seed 47945, all coordinates 1.5, passes both screens. Refitting on the common rows moves coordinate five to 1.483 and 1.451 respectively, improving SSE. Score against **generating theta** and remove the guarantee of an unchanged population projection. Check positive curvature if claiming a local minimum. Screening alone cannot establish easier discrimination.
+
+2. **High — Kill rule.** `recall_variance/readings.py:39–48`. All means below 1.03 can coexist with substantial plausible losses and incorrect label counts. Call this a decision about observed theta RMSE. Require every upper bound ≤1.03 for statistical noninferiority. The failure message also checks only cells above 1.03. I reproduced “NO interval excludes 1” with A10x4 1.050 [0.946,1.165] and B10x4 1.020 [1.012,1.028]. Check all cells, distinguishing directions.
+
+3. **High — Saturation.** `recall_switch/switch.py:129,147–150,294`. At 48, new labels become impossible and transitions renormalize, potentially changing theta itself. All four development x4 means saturate. Report cap-hit frequency and timing, and run a higher-cap sensitivity before generalizing. Mean counts can conceal offsetting errors.
+
+4. **Medium — SW one.** `recall_variance/arms.py:27–36,51–71`, `recall_switch/switch.py:186–209,267–271`. **No finding** on sequential Bayes weighting. Normalizers are included. The held law approximates a point; the grid omits 9.6% of the continuous prior above 16× noise. The development example reaches 17.66×. Check endpoint mass and grid sensitivity. `recall_range/streams.py:125–127` reports residual mean square, not centered variance.
+
+5. **No finding** on matched SW-noise ablation, held BRPC sigma and renewed tuning, ALL RMSE, paired ratio directions, distinct-level counts, or revised claim order. BRPC’s usual-error tuning population differs as disclosed. Beating noise alone cannot establish that variance must be learned.
+
+**Launcher:** `recall_direct/run_v543.py:139–143`. Commit the currently untracked package, specification and ignored launcher before starting. The prerequisite pick exists.
+
+## B. Theorem
+
+**Incorrect as stated** (`docs/notes/borrow_method4.md:33–43`).
+
+- **(a)** Linearization is approximate. Conditional Gaussian noise with systematic discrepancy gives a noncentral quadratic form. Central chi-square requires spherical centered residuals independent of the projector. With \(n<d\), full row rank permits linearized interpolation, while bounded nonlinear fitting and integrated evidence differ. The cost depends on data, priors, history and competing labels.
+- **(b)** A fixed growing split admits the proposed Laplace penalty under regularity, interior identification and suitable priors. The sandwich matrix needs the full Hessian and variance score. Pointwise convergence cannot establish consistency over searched splits, short segments, recurrent allocations or proliferating labels.
+- **(c)** The stated threshold requires balanced groups, common local curvature and variance, and a quadratic approximation.
+
+Read-only review. BRPC development checks only. Neither study range was built or run.
+
+### Action
+Screen, kill rule, cap and wording changed; cells with unequal error sizes added; the theorem is called a heuristic until it is restated and proved.
