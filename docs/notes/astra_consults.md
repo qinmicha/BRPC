@@ -5470,3 +5470,64 @@ Restore both θ-target RMSE tables requested in `astra_consults.md:5404`. Record
 
 ### Action
 All points taken: wording on the young expert, independent draws in the CRPS, all particles in the log score, theta errors reported beside the forecasts.
+
+
+## 92. Review of v5.48, published transition models, before the run (2026-12-31, effort xhigh)
+
+### Question
+Review of a study before it runs (read only; small computations in memory allowed, no study streams: seeds 51000-51399 forbidden, 51900-51949 allowed; the cores are busy, so stay small). Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC.
+Specification docs/notes/v548_spec.md, code tools/recall_rivals/ (models.py, arms.py, streams.py, readings.py, report.py, run_v548.py, test_v548.py). It is your experiment A of consult 90 (docs/notes/astra_consults.md): three transition models (learned-hazard change-point detection after Wilson, Nassar and Gold 2010; reusable CRP states after Stimberg, Ruttor and Opper 2012; our SW/POP), each with uniform births and with births from the learned population law. This is the only review round.
+
+Answer each with evidence (file and line, equation, or computation):
+1. Are arms (a) and (b) fair versions of the published models? Check against the papers' equations, above all the hazard learning in (a) and the change law in (b). Is the spec right that SW is Stimberg's model except for the exclusion of the present label and the memory of passages between labels? Is any arm handicapped?
+2. Do claims, limits and kill rules follow from the question, and do the report's sentences follow from the readings? 20 streams a cell take about 2 h; is 40 (4 h) needed for claim 3 (loss above 3 % excluded) and for the equivalence reading 0.97 to 1.03?
+3. What may the paper still call its own if POP and (b) with the population law tie? One exact sentence.
+4. Anything that would make the result wrong. Separate "must" from "better".
+At most 500 words.
+
+### Answer
+**Verdict. Keep all six arms. Fix the interpretation and report before launch. I would choose 40 streams if equivalence matters to the paper.**
+
+## 1. Fairness
+
+**(a) Fair.** [Wilson et al., equations 3.4–3.10](https://citeseerx.ist.psu.edu/document?doi=2a3432758e603d75500e206839df2d4218a9fb80&repid=rep1&type=pdf#page=8) require a posterior over change counts, with hazard conditional on each count. With Beta(1,19), after \(c\) changes among \(n\) opportunities, this gives \((1+c)/(20+n)\), exactly `switch.py:116–119,162–169`. The opening batch correctly contributes no opportunity. Variance inheritance is a disclosed adaptation.
+
+**(b) Fair, with one attribution correction.** [Stimberg et al., equations 5–8 and §§4–5](https://proceedings.mlr.press/v22/stimberg12/stimberg12.pdf) draw Poisson events, then select among **all previous segments**, including the current one. `models.py:35–42` implements this correctly. Self-jumps increment both segment and hazard counts. Their experimental base distributions were Gaussian. Uniform is your adaptation (`v548_spec.md:23`).
+
+The SW comparison holds for `popular`. Full SW also counts only franchise draws in its global urn, whereas CRP counts every segment (`switch.py:137–169`). For history ABAB with the last passage locally reused, I obtain counts (2,1) versus (2,2).
+
+No obvious budget handicap. CRP’s initial effective label-change probability is 3.85% versus 5% for SW, owing to legitimate self-jumps. The schedule forbids adjacent repeats.
+
+## 2. Claims and sample size
+
+The ordered claims, equal-family pooling and veto implement the question and consult 90 (`astra_consults.md:5394–5397`, `readings.py:29–51`). Claim 3 establishes pooled noninferiority only.
+
+**Power calculation.** Assuming normal paired log-ratios, true equality and family SDs borrowed from v5.46 POP/`mix learned` (`s46/report.md:15–20`), I integrated the Welch intervals. Approximate probabilities of passing both groups, allowing unknown dependence and ignoring vetoes and earlier gates, are
+
+| Streams/cell | Claim 3 | Equivalence |
+|---|---:|---:|
+| 20 | 72–81% | 48–65% |
+| 40 | 98% | 96–97% |
+
+These are sensitivity calculations. The actual rival SD is unknown. At SD 0.046 throughout, twenty already gives over 99% for both. One development stream cannot settle this. Fix sample size before launch.
+
+## 3. Contribution if tied
+
+“We develop an online particle filter for nonconjugate simulator calibration that learns how strongly to borrow from previously inferred regimes when initializing a new one, and experimentally separate population borrowing from regime reuse.”
+
+## 4. Corrections
+
+**Must**
+
+- `readings.py:31` supports an **estimated** gain of at least 5%. Establishing that magnitude requires upper bound ≤0.95.
+- Lines 62–67 suppress equivalence whenever superiority holds. Report both independently. My synthetic example produced pooled intervals [0.996,1.002] and [0.997,1.003] despite one cell [1.044,1.056]. K3 fired while the report declared transitions immaterial.
+- Failed K1/K2 tests mean insufficient evidence. Resolve K1 dropping T while K3 selects CRP+T. Never transfer POP’s claim 2 to its replacement.
+
+**Better**
+
+Monitor the 48-label cap. Renewal silently loses probability mass there (`models.py:27–28`). Document screened theta draws and D’s projected target (`recall_pop/streams.py:89–114,150`).
+
+Read-only review completed in BRPC. No streams generated.
+
+### Action
+All "must" points taken; 40 streams a cell.
