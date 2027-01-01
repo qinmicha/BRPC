@@ -5348,3 +5348,125 @@ Read-only BRPC toy enumeration and revised decision tests passed with plotting i
 
 ### Action
 K1 enforced, covariance of the pooled rival corrected, fixed-share ablation added, wording of claims and limits corrected.
+
+
+## 90. The evidence after v5.46 judged as a reviewer would (2026-12-31, effort xhigh)
+
+### Question
+You are the most demanding but fair reviewer of a paper we could write now (UAI, AISTATS, or a statistics journal such as Technometrics). Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only, no runs). Read figs/recall/s42/report.md to s46/report.md (first lines, main tables, "What may not be said"), docs/notes/borrow_method6.md, borrow_theorem5.md and public_simulators.md.
+
+The paper: online Bayesian calibration of a biased simulator whose parameter theta jumps between regimes. Method POP: a particle filter over regime histories with reusable labels; residual variance learned by regime; a new regime's theta from a uniform law or from a population law learned from earlier regimes, share learned. It borrows from the same regime, a returning one, and a new but similar one. Rival: BRPC (NeurIPS 2026), no memory; also no-memory, pooled and older mixture filters. Evidence: two synthetic simulator families and one public queueing network. No real data yet; a public wind tunnel data set is waiting for permission to download, real plant simulation data are delayed.
+
+Answer, ranked by weight:
+1. The three objections most likely to sink it, each with what in our reports supports or answers it.
+2. Which ONE or TWO experiments, possible now without new data, would remove most doubt? Candidates: published change-point or multi-task rivals adapted to calibration (name which, exactly), BRPC tuned in every cell, forecast of the response beside theta, drift inside regimes with POP, sensitivity to particles, d, batch size, longer streams, wall time against accuracy. For each chosen: cells, arms, claim, kill rule, at most 4 h on six cores.
+3. The exact statement of contributions you would accept, in three sentences, and a title.
+4. Which venue, honestly, and what real data would change.
+At most 700 words.
+
+### Answer
+**Verdict: weak reject at UAI/AISTATS today, but a credible paper is emerging.** The strongest result is that borrowing helps even when nothing returns. I would build the paper around that finding.
+
+## 1. Three objections, ranked
+
+**1. What is actually new? (40%)**
+
+A [sticky HDP-HMM](https://arxiv.org/abs/0905.2592) with a [robust historical prior](https://pubmed.ncbi.nlm.nih.gov/25355546/) is an established combination of ideas. Most of the impressive gains over BRPC already belong to SW. In s42 the ordinary switching model defeated your earlier method. In s43 SW/BRPC was 0.687 and 0.551 at ten returns.
+
+The compelling answer is s46. With similar products and **zero returns**, POP/SW was 0.882, 0.888 and 0.729, all intervals below one. All five prespecified claims passed. However, the corresponding pooled advantage over `mix learned` was only 3.3%, at 2–5 times its computational cost. The incremental value of learning the share remains modest.
+
+**2. Are you solving a practically important calibration problem? (35%)**
+
+A and B construct the desired calibration target. The queue is genuinely valuable independent evidence, but its regime schedule is yours. In s45 Dret, SW/BRPC rises from 0.561 against projected θ to 0.854 against physical θ. In Eret it rises from 0.715 to 0.933. SW actually loses Enear by 11% against the projection.
+
+No report establishes better response forecasting. A practitioner can reasonably ask what the improved parameter estimate buys.
+
+**3. The robustness story outruns the evidence and theory. (25%)**
+
+S44 is excellent evidence that residual variance matters. In B10x4, fixing it at measurement noise creates 77 labels for five regimes, versus 5.11 when learned. Yet `borrow_theorem5` covers a restricted linear model and still requires repairs.
+
+The population insurance proposition concerns exact predictive log scores. In s46 Au10, seven of twenty particle runs exceed its diagnostic loss threshold. Bu0 shows significant 1.2% RMSE harm. S43's severe drift destroys SW's advantage in A. Report these boundaries prominently.
+
+## 2. The two experiments I would fund
+
+### A. Published rivals and a factorial ablation — highest priority
+
+- **Cells:** Ac0, Bc0, Dc0, Ac10, Bc10, Dc10. Twenty fresh paired streams each.
+- **Arms:** Three transition models, each with uniform and POP birth priors. Use [Wilson, Nassar & Gold (2010)](https://pmc.ncbi.nlm.nih.gov/articles/PMC2966286/) learned-hazard BOCPD, [Stimberg, Ruttor & Opper (AISTATS 2012)](https://proceedings.mlr.press/v22/stimberg12.html) reusable-state CRP adapted to online particles, and SW. Match likelihood, variance learning and particle budgets. Identify adaptations explicitly.
+- **Claim:** Population borrowing helps without recurrence, and recurrence adds value beyond population borrowing.
+- **Kill:** Require POP/population-BOCPD ≤0.95 with upper 95% interval below one at ten returns, pooled equally across families. Require upper bound ≤1.03 without returns. If the population CRP matches POP, drop any claim that sophisticated transition modeling is essential.
+- **Budget:** Approximately 8 processor-hours at 40 seconds per fit, allowing substantial overhead within four hours.
+
+### B. Genuine prospective response prediction
+
+- **Cells:** Dret, Eret, Dnew, Enew, Enear, twenty fresh streams each.
+- **Arms:** POP, SW, `mix learned`, per-cell tuned BRPC.
+- **Scores:** Before observing each batch, forecast its responses conditional on its inputs. Report CRPS, RMSE, interval coverage and both θ targets.
+- **Claim:** Better calibration delivers predictive utility.
+- **Kill:** Require pooled CRPS superiority over BRPC on returns and exclude a loss exceeding 3% against SW on new products. Otherwise withdraw the predictive-benefit claim.
+- **Budget:** Approximately 4–5 processor-hours before forecasting overhead, using s45 timings.
+
+I would prioritize these over further dimensional sweeps or exhaustive BRPC retuning.
+
+## 3. Title and contributions
+
+**Online Bayesian Calibration with Returning and Related Regimes**
+
+We develop a sequential calibration filter that reuses previously inferred regimes and learns a population prior for newly encountered regimes under simulator misspecification. We derive a cumulative predictive log-loss bound for the corresponding exact-filter construction with learned borrowing weights. Across two synthetic simulator families and a published queueing network, we identify when regime reuse, population borrowing and residual-variance learning improve calibration accuracy.
+
+## 4. Venue
+
+**Technometrics is my first choice**, especially with real data. UAI is the better conference gamble if experiment A succeeds. AISTATS needs a stronger methodological or theoretical contribution.
+
+The wind tunnel would materially improve credibility through independently imposed, recorded returns. Preserve chronological order, tune on `_single`, test once on `_multi`, and emphasize hatch recovery. Plant data containing genuinely new, related products would address the more distinctive POP claim and could change my recommendation to accept.
+
+### Action
+Both proposed experiments are built: v5.47 forecasts of the response on the queue, v5.48 published rivals times birth laws. Title, venue and main method are decisions of the owner.
+
+
+## 91. Review of v5.47, one-step forecasts, before the run (2026-12-31, effort xhigh)
+
+### Question
+Review of a study before it runs (read only; you may run small computations in memory, no study streams: seeds 50000-50399 are forbidden, 50900-50949 allowed). Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC.
+Specification docs/notes/v547_spec.md, code tools/recall_forecast/ (arms.py, readings.py, streams.py, run_v547.py, report.py, test_v547.py). It answers your experiment B of consult 90 (docs/notes/astra_consults.md): one-step forecasts of the response by POP, SW, `mix learned` and BRPC tuned for the forecast. Numbers in the spec still marked DEVTABLE and RUNTIME are being filled in; ignore them. This is the only review round of yours.
+
+Questions, answer each with the evidence (file and line, or a computation):
+1. Is each arm's forecast the law that the method itself implies for the next batch, given only the past and the inputs: label chances, new labels, theta's walk, variance laws, BRPC's experts, discrepancy and young expert? Does anything from the batch itself leak in? Is any arm handicapped, above all BRPC?
+2. Are CRPS, log score, coverage and the split into FIRST, NEXT, LATE computed correctly, with the same rows for all arms? Is the Monte Carlo size enough for the differences that matter, and is the CRPS estimator unbiased across different numbers of draws?
+3. Do the claims, order and kill rule answer the question fairly, and is the oracle described correctly?
+4. Anything that would make the result wrong or unusable. Separate what must be changed before launch from what is only better.
+At most 500 words.
+
+### Answer
+**Verdict: hold launch for two scoring fixes and a correction to BRPC’s interpretation.** The prospective comparison itself is sound. I reviewed read-only and ran small in-memory checks in BRPC using development seeds only.
+
+### 1. Forecast laws and leakage
+
+POP and SW correctly marginalize histories, stay/return probabilities and label clouds. POP splits births between uniform and truncated Student laws. Both carry forward the appropriate truncated inverse-gamma variance laws. `mix learned` correctly applies the motion-class walk, hazard, uniform, population and archived-cloud jumps (`filters.py:46–55,82–116`; `recall_pop/pop.py:180–216`; `recall_noise/filters.py:172–251`).
+
+**No leakage found.** Although POP’s hook executes after some current-batch calculations, it reads preceding state and transition probabilities. Changing all four final responses and the batch-derived variance from 0.04 to 3 on a synthetic example (50922) changed every arm’s forecast means, SDs and weights by exactly zero.
+
+BRPC’s mixture correctly includes normalized expert and particle weights, discrepancy and observation variance. Its Gaussian alternative faithfully reproduces the code’s omission of between-expert variance. Motion already occurs after resampling (`rival.py:22–39`; `calib/online_calibrator.py:216–245`; `calib/pf.py:157–164`). Per-cell tuning of both forms is fair.
+
+**Correct the young-expert description** (`v547_spec.md:14–17`; `report.py:104`). B-BRPC’s newborn has already assimilated the preceding batch. Pruning and restarts alter its normalized mass. At hazard 0.05 on Dret 50940 I observed 0.05127 and 1.0. C-BRPC has one expert and no prospective hazard mixture (`calib/restart_bocpd_hybrid_260319_gpytorch.py:183–205,305–380`; `single_segment_controller.py:314–369`). Keep the native forecasts.
+
+### 2. Scores and Monte Carlo
+
+Coverage, negative log-density arithmetic, Gaussian CRPS and common masks are correct. FIRST/NEXT/LATE contain 15/32/80 queue batches and 14/30/75 synthetic batches (`scores.py:25–68`; `report.py:44–52`).
+
+**Fix CRPS bias.** The distinct-pair correction assumes independent draws; antithetic pairs and systematic sampling violate this (`scores.py:19–36`). For identical standard normals at zero, relative bias is exactly −1/(2N−1). Use independently generated ensembles for the cross-distance term.
+
+Sixteen redraws over 39 scored Dret batches (50940) gave POP/BRPC and POP/SW log-ratio SDs of 0.135% and 0.194%. Encouraging for 3%, insufficient assurance for marginal superiority.
+
+**Fix mixture log scoring.** Against full-particle B-BRPC (hazard 0.05, noise 0.35), subsampling inflated negative log scores by 0.131 nats/row overall and 1.279 on FIRST. Use full BRPC particles and check convergence for other arms.
+
+### 3. Claims and oracle
+
+Order, equal-family pooling, cell veto and kill rule faithfully implement consult 90 (`readings.py:11–40`; `recall_pop/readings.py:41–68`). They establish predictive utility, without establishing causation through θ. The oracle correctly uses projected θ and input-averaged residual mean square; it is beatable (`arms.py:35–37`; `recall_queue/simulator.py:123–135`).
+
+### 4. Further improvements
+
+Restore both θ-target RMSE tables requested in `astra_consults.md:5404`. Records already contain both (`arms.py:44`). Report sensitivity to BRPC breakdowns and disclose that archived-cloud components receive 150 draws (`filters.py:115`).
+
+### Action
+All points taken: wording on the young expert, independent draws in the CRPS, all particles in the log score, theta errors reported beside the forecasts.
