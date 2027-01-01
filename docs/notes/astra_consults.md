@@ -5694,3 +5694,54 @@ Read-only review in BRPC. No streams generated.
 
 ### Action
 All points taken: a random order beside the fixed one, a third arm that separates the memory of passages, SW in the new-product forecast cells.
+
+
+## 96. Review of v5.51, the forecast supplement, before the run (2027-01-01, effort xhigh)
+
+### Question
+Review of a small study before it runs (read only; small computations allowed; study seeds 56000-56399 forbidden, 56900-56949 allowed). Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC.
+Specification docs/notes/v551_spec.md, code tools/recall_supplement/. Background: in v5.47 (figs/recall/s47/report.md) BRPC forecast 9 % better than POP where products are close together. A diagnosis on development streams showed that this lead comes from BRPC's discrepancy. The supplement adds the ridge mean of past residuals to POP's forecast; theta and the filter stay untouched.
+
+Answer each with evidence:
+1. Is the supplement computed from the past only and correctly (residuals, features, penalty by marginal likelihood, variance kept)? Is it a fair, simple form, and is its standing beside BRPC described honestly?
+2. Are the harm cells (products that share no simulator error) a real test, and are claims, limits and kill rule right? Is 20 streams enough for claim 1 (upper end of CRPS ratio to BRPC at most 1.03 in Enear); the run takes about 1.5 h, up to 3 h is allowed: 40 streams in Enear?
+3. Anything that would make the result wrong. "Must" apart from "better".
+At most 400 words.
+
+### Answer
+**Verdict — run it, with 40 streams in Enear and 20 elsewhere.** I found no leakage or scoring error affecting the three primary claims.
+
+### 1. Supplement and fairness
+
+**Correct.** `supplement.py:21–47` implements the specified 12/17 features, four-batch wait, and marginal likelihood including the zero model. I independently reproduced the selected penalties using the multivariate Student-t density and the coefficients by direct ridge solves.
+
+`arms.py:31–47` uses each batch’s filtered posterior mean, fits only preceding residuals, and shifts every component while preserving weights, variances and scoring randomness. On development seed 56940, perturbing responses from batch 8 onward left forecasts through batch 8 identical in both harm cells. POP’s theta, evidence and original scores matched v5.47 exactly.
+
+This is a fair, simple, forecast-only discrepancy correction. The novelty and theta disclaimers are appropriate. BRPC retains its independently selected configuration, although Enear’s winning hazard and motion were at unexplored grid boundaries (`s47/report.md`). Claim 1 establishes noninferiority against that configuration only.
+
+### 2. Harm and power
+
+Both harm cells are meaningful. On 56940, cross-product error similarity dropped from 0.703 to −0.086 in Eown, and was −0.053 in Bown. Returning products still permit learning their realized average error. Neither cell tests systematically opposing errors or continual replacement.
+
+The paired log intervals, equal-family means, individual-cell safeguard and kill rule match the specification (`readings.py:25–60`). The separate-claim interpretation is appropriate. The harm headline counts only intervals wholly above one.
+
+Using the five-stream development interval, estimated log-ratio SD is 0.050. Noncentral-t power for claim 1 is approximately:
+
+| True ratio | 20 streams | 40 streams |
+|---|---:|---:|
+| 0.988 | 94% | >99% |
+| 1.000 | 71% | 95% |
+| 1.010 | 38% | 68% |
+
+**Better:** Freeze 40 now. The pilot SD is uncertain, and the extra Enear jobs should comfortably fit three hours.
+
+### 3. Must fix or qualify
+
+- **Eown oracle:** `streams.py:147–155` retains Eret’s `told` variance despite replacing its discrepancy. Recompute or label it approximate. The subtraction itself uses an interpolated Monte Carlo estimate, so zero shared error is approximate.
+- Describe 0.04 as the queue’s assumed variance floor, not known physical noise.
+- Commit the currently untracked specification and package, including the ignored launcher, before launch.
+
+Read-only checks used BRPC with plotting disabled. No study streams were accessed.
+
+### Action
+All points taken; 40 streams in Enear.
