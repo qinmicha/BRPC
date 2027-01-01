@@ -20,7 +20,7 @@ Main score: theta MAE in the early revisit, the first two batches after a return
 
 No new method is added before the result, and the criteria are not moved.
 
-## How the interval enters (proposed to the owner, who has not answered; the owner's word replaces it if it comes before the run)
+## How the interval enters (proposed to the owner and accepted 2027-01-01 13:08 Pacific time, before any test stream was run)
 
 - R is paired by stream; geometric mean over streams; 95 % interval.
 - Dynamic holds: estimate <= 0.95 and upper end < 1.
