@@ -5811,3 +5811,46 @@ There is also a records limitation. The [saved match diagnostics](tools/recall_m
 No files changed.
 
 Taken: all repairs go into the note; the records of v5.52 keep the distances of every search.
+
+## Consultation 98 (2027-01-01): review of v5.52 before the run
+
+Question:
+
+Review, before the run, study v5.52 in this repository: docs/notes/v552_criteria.md (the owner's limits, fixed, not to be changed), docs/notes/v552_spec.md, tools/recall_matched/ (all files), figs/recall/logs/s52_v552_run.sh; calib/recall where the entrance arms come from; tools/recall_pop for POP. Development report: /private/tmp/claude-501/s/202570774666/scratchpad/v552/dev1/report.md. Question of the study: does the paper's proposed method, entrance recall, beat POP (a strong baseline) in theta MAE in the first two batches after a return, in dynamic and static regimes? Development says no (R about 1.3 in both classes), while entrance beats BRPC.
+1. Errors in code that change a number: truth, scenes, seeds, which batches are EARLY, pairing, the verdict, the detector's restarts, leakage of the truth into a non-oracle arm, given against detected.
+2. Fairness in BOTH directions: is entrance recall run in its faithful, best documented form (smoothing, window, softmax, mixed form, discrepancy), or handicapped by a choice here; is POP given an advantage (it learns its variance, finds changes by itself, uses changes the other arms cannot)? How much of the gap is the detector, the estimator, the retrieval, and can the records separate them as planned? 12 streams carry the told changes: enough?
+3. Is the specification's meaning of "fails" and the primary combination a fair reading of the criteria?
+4. Sizes: 60 streams, 552 jobs, about 4 h on six workers.
+No new methods and no change of limits. Errors first with file and line, then what should change before the run, then what may wait. Short. Change no file.
+
+Answer:
+
+## Errors first
+
+1. **POP without memory breaks down on moving regimes.** `tools/recall_rivals/models.py:26–29`, `tools/recall_matched/filters.py:35–45`. At 48 labels, histories cannot change again. All four full dynamic 20-row development runs reach this cap. In 78 of 192 EARLY batches the control was effectively stuck. Its MAE there was 0.235 versus 0.049 elsewhere. Renormalizing forecasts does not repair theta. This compromises the explanatory decomposition, though the primary POP comparison survives.
+2. **Different particle draws from tuning.** `tools/recall_matched/arms.py:20–28`, `calib/recall/driver.py:759–762`, development `tune2.py:5`. Tuning puts hard first, the study mixed first. They share the first learner's random stream. I reproduced the difference and recovered the tuning estimates exactly by reversing the order.
+3. **Extra restarts.** `entrance.py:73,84`, `report.py:47`. Seven development records count a restart on the extra, unscored batch. Filter to `t < batches`.
+4. **Unequal advance information for `given` forecasts.** `calib/recall/driver.py:812–835`, `tools/recall_forecast/filters.py:90–104`. POP knows the change before forecasting, Entrance restarts afterward. Theta scoring is aligned.
+
+I independently reproduced the primary development results, **1.321 [1.114, 1.567] dynamic and 1.278 [1.055, 1.549] static**. EARLY, pairing, seeds, class intervals and verdict check out. Masking truth in a development replay changed only Oracle.
+
+## Before the run
+
+- Fix the control's capacity problem, restore tuning order and remove extra restarts. Commit the currently untracked study files and ignored launcher, otherwise the launch guard refuses them.
+- Keep Entrance's chosen setting. It genuinely won tuning (0.072799). Smoothing, W0, softmax, mixed form and borrowed discrepancy are faithful. Its fused likelihood also adapts variance (`theta_fuse_pf.py:223`). POP's learned variance and independent changes are legitimate advantages in an end-to-end comparison.
+- Report retrieval during EARLY. `scores.py:70` currently takes the last search. Only 181 of 1,630 dynamic return summaries fall inside EARLY. Development dynamic R is **1.42 on batch one, 0.99 on batch two**.
+- Compare detected and given on identical seeds. Twelve are adequate for exploration only. Given also prevents POP from subdividing moving regimes. The product is descriptive, not a causal separation. Oracle/POP remains about 1.20 in both classes, so retrieval alone looks insufficient.
+
+## Decision and size
+
+The specification's failure rule and equal-weight, detected primary combination are fair readings of the fixed criteria. Preserve both. Explicitly flag conflicting cells beside the verdict.
+
+**60 seeds, 552 jobs, 24.3 worker-hours** check out. Allow slightly over four hours on six workers. Expected primary precision is roughly ±5–6%.
+
+## May wait
+
+Finer projection checks for `alike`, zero-mass forecast warnings, and deeper mechanism analysis.
+
+Read-only review using BRPC, with plotting disabled for selected checks. No files changed or study streams run.
+
+Taken: all four errors corrected before the run; setting, limits and verdict unchanged.
