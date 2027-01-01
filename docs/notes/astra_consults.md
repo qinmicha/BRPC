@@ -5643,3 +5643,54 @@ No fatal scoring or pairing bug found. Preserve the cell-harm veto and report in
 
 ### Action
 All points taken: 32 streams, controls with change points and with true boundaries, a fixed reading for the largest gain.
+
+
+## 95. Review of v5.50, the published transitions in place of ours, before the run (2027-01-01, effort xhigh)
+
+### Question
+Review of a study before it runs (read only; small computations allowed, cores are busy until 09:00; no study streams: seeds 55000-55399 forbidden, 55900-55949 allowed). Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC.
+Specification docs/notes/v550_spec.md, code tools/recall_final/. It carries out your checks of consult 93, part 3: may the method take the published CRP transitions (CRP + T) in place of SW's (POP)? Development report (not evidence): /private/tmp/claude-501/s/202570774666/scratchpad/v550/dev2/report.md. There CRP + T ties POP in nine of ten groups but is about 11 % worse where products return in a fixed order over 30 regimes, so the kill rule will probably fire there.
+
+Answer each with evidence:
+1. Is the comparison fair and correct (arms, forecasts, BRPC with v5.47's configurations, the fixed-order cells, pairing)? Is the proposition's half page for the CRP right, the jump to the same label included?
+2. Given what development shows, is the study asked the right way? Should an arm be added in the 30-regime cells that separates SW's memory of passages from leaving the present label out (v5.42's `popular` with T), and a cell where the order is random with the same products and rounds as the fixed one? What may then be dropped to stay within 4 h?
+3. What should the paper's method be if the loss in the fixed order is confirmed: POP always, or CRP + T with passages as an option? One recommendation.
+4. Anything that would make the result wrong. "Must" apart from "better".
+At most 500 words.
+
+### Answer
+**Verdict. Keep the replacement test, but add both controls before launch. If the fixed-order loss is confirmed, retain POP as the paper’s method.**
+
+## 1. Fairness and proposition
+
+The comparison is fair. `recall_rivals/models.py:32–67` gives both arms the same filter, particle budget, hazard prior, likelihood and learned births. The forecast uses pre-update probabilities, including both ways of retaining the current label (`recall_forecast/filters.py:90–104`). CRPS scores marginal responses, excluding the opening batch.
+
+I independently recomputed RMSE, CRPS and all 28 pooled intervals from the 50 development records. All matched. All seven BRPC configurations and forecast forms matched `s47/pick.json`. The fixed orders and repeated θ values checked out. Pairing correctly averages shared-seed cells within families before combining independent families with Welch intervals.
+
+**The proposition is sound with qualifications.** [Stimberg et al., equation 8](https://proceedings.mlr.press/v22/stimberg12/stimberg12.pdf) includes every previous segment. Self-jumps increment \(c,m_j\), without another birth (`switch.py:162–169`). The hazard formula uses zero-based batch indexing. At 48 labels the code renormalizes over existing labels.
+
+The all-uniform contribution \(1/(B+1)\ge1/K\) gives the stated Jensen bound. Qualify label independence by conditioning on the share or origins and fixing the past-dependent birth laws. Integrating out the shared weight couples labels.
+
+## 2. Better design
+
+**Yes to both additions.** Development’s r30 ratio is 1.113 [0.910, 1.362], with all six paired ratios above one. That motivates a mechanism test.
+
+- Replace r15 with randomized r30 in A, B and D. Keep the same five products, first round, inputs and noise. Independently permute subsequent rounds, rejecting adjacent repeats across boundaries.
+- Run `CRP + T`, `popular + T` and POP in both orders. The first contrast isolates self-exclusion. The second measures passage reinforcement together with its changed franchise counts (`switch.py:137–169`).
+- Prespecify the paired fixed-minus-random difference in log RMSE ratios, especially `popular + T` / POP. Require its lower confidence bound above zero to claim order dependence.
+
+Keep 16 streams and two repetitions in c0/c10. Use one repetition elsewhere. Development timings imply approximately **3.2 hours on six workers**, including levels, assuming `popular` costs as much as POP. Allow for launch overhead.
+
+## 3. Paper method
+
+**POP throughout.** It already matches CRP on v5.48’s random schedules and would protect against predictable returns without requiring advance knowledge of the schedule. Present CRP + T as the cheaper ablation.
+
+## 4. Must correct
+
+- v5.47’s all-new forecast safeguard compared against SW. Restore that arm in Dnew/Enew or withdraw any claim of repeating that gate. Restrict BRPC superiority to the standard queue schedules. Enear also has returns.
+- Keep the bound explicitly theoretical. Development `Au10_55901`, repetition zero, violates its particle analogue by **6.10 nats**.
+
+Read-only review in BRPC. No streams generated.
+
+### Action
+All points taken: a random order beside the fixed one, a third arm that separates the memory of passages, SW in the new-product forecast cells.
