@@ -5745,3 +5745,69 @@ Read-only checks used BRPC with plotting disabled. No study streams were accesse
 
 ### Action
 All points taken; 40 streams in Enear.
+
+## Consultation 97 (2027-01-01): review of the recall theory (docs/notes/recall_theory.md)
+
+Question:
+
+Review, as a careful theory referee, the draft theory section docs/notes/recall_theory.md in this repository (read it in full; read calib/recall code only where a claim is about "the code"). Context: the paper's one method is entrance recall for online Bayesian calibration: after a change, compare the fitted response curve over a window of batches with archived batches ("entrances", any batch of an old segment with a full window), weight them by a softmax, borrow their smoothed theta posterior (and discrepancy) as prior with a small flat part, then go on with the usual updates. The theory should explain when borrowing lowers the calibration error, when it does not, and when it harms. No new mechanism is wanted.
+1. Check every theorem and lemma: is the statement correct under the stated assumptions, is the proof complete, is a condition missing (uniqueness of the projection, boundary of the box, curvature, batches of unequal information)? Give the exact line and the repair.
+2. Which statements are standard, which would a referee accept as a contribution, and is the chain "response similarity => parameter similarity => lower calibration error" now closed? What is the weakest link?
+3. Which one or two statements should be the theorems of the paper, in one sentence each?
+4. Which predictions should be tested on the coming study's records, and which would be unfair tests?
+Be concrete and short, errors first. Do not change files.
+
+Answer:
+
+**Referee verdict — major revision of the theory, no change to the method.** The draft has a useful explanation of borrowing, but two mathematical errors and a gap between the idealized estimator and entrance recall itself.
+
+## 1. Errors and repairs
+
+| Lines | Finding and repair |
+|---|---|
+| **38–44, Lemma 2** | **The curvature cancellation is false in general.** Theorem 1 uses uniform \(B,\lambda\), whereas the variance uses pointwise \(B_r,\lambda_r\). Multiply the RHS of line 40 by \(B\lambda_r/(\lambda B_r)\), or claim cancellation only to first order. The sandwich variance is asymptotic and requires independent rows, a consistent interior solution, finite score variance and positive curvature. |
+| **113–120, Theorem 6** | **The finite-box formula is incorrect.** For local estimate \(X\), the flat evidence is \(wZ/R\), where \(Z=\Pr\{N(X,v_j)\in\mathrm{box}\}\), and its posterior mean is the truncated-normal mean. Replace \(\Lambda_j\) by \(\Lambda_j-\log Z\) and account for the mean shift. The proof of (b) is otherwise sound in the untruncated approximation. A wide box alone cannot justify “every outcome.” |
+| **16, 48–50, 74–80, Theorems 3–4** | A normal sampling distribution does not imply a Gaussian likelihood with matching precision. Explicitly assume that likelihood, an unbiased checkpoint centre, independence and a fixed, preselected checkpoint. State **expected squared error**, averaged over both visits. The algebra is correct under these additions. |
+| **78, 88–90** | Part (iii) inherits Lemma 2's error. A valid sufficient condition is \(\|\zeta_a-\zeta_t\|<(\lambda/B)\kappa\sqrt{v_1}\). Equality guarantees only non-increase. The table itself spans 0.42–1.03, so 0.5–0.8 is illustrative. |
+| **94–108, Theorem 5** | Correct moments for independent, fixed pairs with common covariance. Complete the proof using \(\operatorname{Var}\|d+Z\|^2=2\operatorname{tr}\Sigma^2+4d^\top\Sigma d\). The floor is an expectation. Retention requires a quantile. The increase \(B^2\Delta^2\) requires extra assumptions about fitted-curve bias and linearity. Neither the harmful band nor its width follows from these moments. |
+| **14–15, 24–35, Theorem 1** | Correct proof for stationary points. Specify a unique projection or consistently chosen isolated branch for each regime. At box boundaries the stability inequality survives by constrained optimality inequalities, but the quadratic remainder need not. Line 35's automatic missed return is unjustified. |
+
+A concrete counterexample to Lemma 2 is \(f(\theta)=\theta^2\) on a positive box, with exact responses 9 and 4 and parameters 3 and 2. A3 holds between them. At the first regime line 40 requires \(6\le5\), after cancelling \(\sqrt N/\sigma\).
+
+**Unequal information, lines 53–64 and 172.** Let \(v_j\) be the actual cumulative local variance and \(a_j=v_j/(v_j+v_a)\). The corrected excess MSE is
+
+\[
+R_{\rm borrow}-R_{\rm local}
+=a_j^2(\Delta^2-v_j-v_a).
+\]
+
+Sum this expression over the horizon, conditioning on design where the calibration assumptions hold. I recomputed both numerical tables and they agree with the equal-information formulas. The drift formulas on line 54 require steady-state linear Gaussian filtering and interior two-sided smoothing.
+
+**Lines 135–140.** Keep the summed cost and basin duration as heuristics. The latter assumes fixed Gaussian working variance and simple competing hypotheses. Small curvature alone implies neither a narrow basin nor nearby alternative minima.
+
+## 2. Is the chain closed?
+
+**No. The weakest link is selection on the same noisy rows used for calibration.** Even independently generated checkpoint and local errors become dependent after admission. Theorem 5 describes marginal distances, while Theorem 4 needs the joint errors after selection. Moreover, fitted mean curves need not equal true responses.
+
+A5, line 17, also idealizes the implementation. The [driver](calib/recall/driver.py#L1165) repeats selection and [truncates the candidate set](calib/recall/driver.py#L429). The [particle estimator](calib/recall/theta_fuse_pf.py#L6) uses batch-dependent likelihood scales and state transitions. Label the Gaussian analysis a benchmark.
+
+Theorem 1, the sandwich variance, conjugacy, shrinkage and quadratic-form moments are standard. See [Tuo and Wu, §4](https://arxiv.org/pdf/1507.07280) and [Viele et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC3951812/). The segment threshold is a useful corollary. A repaired mixture bound and the quantitative connection between retrieval resolution and borrowing risk are the strongest contribution candidates. Avoid priority claims.
+
+## 3. The two paper theorems
+
+1. **Benefit and harm.** Within one identified basin, calibrated Gaussian borrowing lowers cumulative calibration MSE exactly when the squared parameter mismatch is below the information-weighted threshold above, with a sufficient condition in true response distance.
+2. **Protection against erroneous recall.** Under a common likelihood and fixed flat weight, any selected entrance mixture shifts the posterior mean from the flat posterior by at most the largest corresponding single-entrance shift, because its posterior mean is an evidence-weighted average of those single-entrance posterior means.
+
+The second statement accommodates data-dependent mixture weights and a proper box without changing the method.
+
+## 4. What v5.52 can fairly test
+
+**Test** paired theta-MSE gains at early versus later exact returns, deterioration on near returns, harm on look-alikes, and differences between 4 and 20 rows. Separate given from detected changes. Use `Flat, delta` to isolate theta borrowing and `Flat` for the broader comparison.
+
+**Unfair as theorem refutations** are the exact numerical ratios, universal crossover or worst-loss distance, monotonicity with raw segment length, dynamic-regime performance, and POP-relative MAE.
+
+There is also a records limitation. The [saved match diagnostics](tools/recall_matched/scores.py#L47) aggregate only the last search. They cannot establish early entrance-specific distances or the distance floor by window length. The [study arms](tools/recall_matched/entrance.py#L32) also lack smoothing-off, `top1` and alternative flat-weight comparisons. Remove those proposed refutations from lines 146–151.
+
+No files changed.
+
+Taken: all repairs go into the note; the records of v5.52 keep the distances of every search.
