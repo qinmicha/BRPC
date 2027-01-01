@@ -5531,3 +5531,115 @@ Read-only review completed in BRPC. No streams generated.
 
 ### Action
 All "must" points taken; 40 streams a cell.
+
+
+## 93. After v5.47 and v5.48: what next (2027-01-01, effort xhigh)
+
+### Question
+Your two experiments of consult 90 are done. Repository /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC (read only, no runs). Read figs/recall/s47/report.md, figs/recall/s48/report.md, and docs/notes/astra_consults.md, consults 89 to 92. Also docs/notes/public_simulators.md; figs/recall/ reports of v5.25 (borrowing the discrepancy) if useful.
+
+Short summary. v5.47: one-step CRPS POP / BRPC 0.866 with returns, 0.934 with all new products, but 1.089 (BRPC better) where products are close together. v5.48: births from the population law help in all three transition models (0.77 to 0.84 without returns); reuse adds 10 % on returns; POP equals the published reusable CRP with the same births within 3 %, and that CRP takes half the processor time.
+
+No real data yet (a public wind tunnel file waits for the owner's permission; plant data delayed). Answer, ranked:
+1. Did any statement in the two headline paragraphs go beyond the evidence?
+2. The next ONE study that adds most to the paper, and why: (a) POP with a discrepancy shared across regimes, aimed at the loss where products are close, and its risk for theta (confounding); (b) a second public simulator of another field (wind farm wakes); (c) where the gain of the population law ends: spread of products, number of earlier regimes, dimension of theta, as a map; (d) something else. Cells, arms, claim, kill rule, at most 4 h on six cores.
+3. Should the paper's method use the published CRP transitions (simpler, half the time, no claim lost), with the population births as the one new part? Which checks would that change need?
+4. Does your venue verdict change?
+At most 600 words.
+
+### Answer
+## 1. Do the headlines overreach?
+
+**Both studies pass their prespecified tests. I would change three statements, in order of importance.**
+
+1. **v5.47.** “Where products return” is too broad. Enear also has returns and POP loses by 8.9% [6.9%, 11.0%]. Say “on the two standard queue return schedules.” The result concerns one-step marginal response CRPS. It establishes neither joint predictive accuracy nor recovery of physical θ.
+2. **v5.48.** “The choice among reusable transition models does not matter” is defensible for pooled θ RMSE on these schedules. Individual equivalence is unproved (Ac0 upper bound 1.034). The schedules also give SW little opportunity to exploit transition order.
+3. **Attribution.** The 13.4% forecast improvement over BRPC on returns is largely already present in SW. POP improves upon SW by 0.4% there and 4.3% without returns. Conversely, the v5.48 population effect is substantial, but that experiment does not isolate the value of *learning the share*.
+
+The estimated 10.4% reuse gain is sound, and even a 5% gain is established.
+
+## 2. Next study — (c), then (b), then (a)
+
+**I would fund the map, with a stronger control than v5.46.** The remaining scientific question is whether learning the relationship between products helps when their individual marginal distribution already matches the baseline prior.
+
+**Design.** No returns. Fifteen regimes, eight batches of four rows. Generate each coordinate independently across dimensions by
+
+\[
+\theta_k=3\Phi(\sqrt{\rho}\,Z+\sqrt{1-\rho}\,\epsilon_k),
+\]
+
+with independent standard normals and \(Z\) shared across products. Every product is marginally uniform on the entire box. Vary \(\rho=0,.5,.85,.97\).
+
+- **Cells.** AddSin at dimensions 3 and 5, queue D at dimension 3. For AddSin use a centered interaction discrepancy orthogonal to additive functions, avoiding identification screening. For D generate physical products and report realized projected spreads.
+- **Arms.** CRP with uniform births, fixed-half population births, learned population births. Twenty-four fresh paired streams per cell, two runs each.
+- **Scores.** Projected θ RMSE overall and after 1–3, 4–7 and 8–14 previous regimes. Report inferred label counts, false mergers, learned share and physical queue RMSE.
+- **Kill.** Require pooled upper 95% bounds below 0.95 at .97 and below 1.03 at zero, plus a significant paired interaction between these extremes. Otherwise withdraw the corresponding benefit or robustness claim. Intermediate cells describe the boundary.
+
+Budget about 10 processor-hours at 20 seconds per fit, leaving substantial overhead within 24.
+
+Wakes add external credibility. Shared discrepancy addresses a secondary weakness. v5.25’s exploratory gains concerned remembered discrepancies on revisits. Sharing across different products introduces a further confounding problem for θ.
+
+## 3. Adopt CRP + T?
+
+**Yes, provisionally.** It consumes approximately 53% of POP’s processor time. Its own ratios against change-point + T are already encouraging, 0.898 [0.883, 0.914] and 1.003 [0.996, 1.011].
+
+Before switching:
+
+- Confirm those two comparisons prospectively under K2.
+- Repeat v5.47’s forecast gates, including Enear, and v5.46’s spread and two-cluster safeguards.
+- Check structured, predictable returns where SW’s transition memory could matter.
+- Verify self-jump accounting, predictive probabilities and the exact-filter proposition under CRP.
+
+Credit Stimberg et al. explicitly. Claim the online calibration construction, population borrowing and empirical separation of its effects. Retain SW as an ablation.
+
+## 4. Venue
+
+**UAI moves from weak reject to borderline.** Both requested experiments succeeded. AISTATS remains a weak reject on methodological novelty. Technometrics remains my first choice. Wind-tunnel hatch recovery would strengthen practical credibility. Genuine new-but-related plant products would address the paper’s most distinctive remaining uncertainty.
+
+### Action
+v5.49 = the map of the gain over the similarity of products and the dimension, with CRP transitions. The switch of the method to CRP + T waits for the owner and for the checks named above.
+
+
+## 94. Review of v5.49, the map, before the run (2027-01-01, effort xhigh)
+
+### Question
+Review of a study before it runs (read only; small computations in memory allowed; no study streams: the seed ranges in the specification are forbidden, 52900-52949 allowed). Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC.
+Specification docs/notes/v549_spec.md, code tools/recall_map/. It is your map of consult 93 (end of docs/notes/astra_consults.md): gain of population births over the similarity rho of products, dimensions 3 and 5 and the queue. Development report (not evidence): /private/tmp/claude-501/s/202570774666/scratchpad/v549/dev/report.md. There the gain was largest at rho .85, not .97; at .97 plain CRP gives most new products an old label. This is the only review round.
+
+Answer each with evidence (file and line, or computation):
+1. Are the thetas, the simulators, the orthogonal discrepancy and the projections right, and is every product uniform on the box at every rho? Is theta in dimension 5 identified well enough for the comparison to mean something?
+2. Do claims at the extremes and their kill rules still ask the right question, given the development numbers? What exactly may be said if the gain peaks in between, and can the study tell the two explanations apart (borrowing by merging labels against borrowing by the law)?
+3. Is 24 streams enough; the run takes only about 1.5 h of the allowed 4 h: what is the best use of the rest, if any?
+4. Anything that would make the result wrong. Separate "must" from "better".
+At most 500 words.
+
+### Answer
+**Verdict: run it, with two changes to the interpretation and one additional control.** I used BRPC for read-only computations on development seeds 52900–52903 only. All development numbers below are diagnostics, not evidence.
+
+### 1. Generation and identification
+
+- **Correct.** Each latent coordinate is standard normal, independently across coordinates. Applying \(3\Phi\) gives the uniform box marginal at every ρ, without screening. Pairing across ρ is correct (`streams.py:100–129`). I reproduced all 720 development product draws.
+- AddSin is genuinely additive, including its θ-dependent intercept (`calib/recall/dim_screen.py:215–247`). Every interaction has zero conditional mean given any single input (`streams.py:77–97`). Consequently the population projection is exactly θ, uniquely, since equality of the sine functions on an interval identifies their frequencies. The 0.10 mean square and 0.55 constant share hold **in expectation**.
+- **Five dimensions are adequate but difficult.** My independent 64-start least-squares check on 60 development regimes gave RMSE 0.251 after 32 rows, versus 0.835 predicting the box centre. Nine regimes missed by over 0.5 in some coordinate. This supports the comparison and warrants reporting ambiguity.
+- D correctly uses event simulation and a bounded numerical projection using 16 rates × 100 runs (`recall_queue/simulator.py:107–135`). All 240 saved projections matched. **Only physical D products are uniform.** At zero, three of 60 projections hit a boundary.
+
+### 2. Claims and kill rules
+
+**Must.** Retain all three endpoint tests and thresholds (`v549_spec.md:49–62`). Restrict K1 to .97, K2 to pooled noninferiority, and K3 to the endpoint interaction. Failure establishes no absence. Report the matched-prior AddSin result separately because D's projected marginal differs. At zero the θ draws are independent, although discrepancy remains shared.
+
+Under the current plan say “the largest estimated gain among four tested similarities occurred at .85.” No established optimum, monotonicity or causal explanation follows. If stronger language matters, prespecify paired .85 contrasts against all three alternatives now. My development .85/.97 contrast is 0.928 [0.821, 1.050].
+
+**Mechanism remains unresolved.** Merger counts use one final history (`recall_pop/arms.py:71–85`). At true .97 boundaries, plain CRP's mean posterior probability of *no change* was 87% and 91% in dimensions 3 and 5. Missed changes alone can pool products.
+
+### 3. Budget — better
+
+Twenty-four is defensible. Projecting development log variances through `recall_pop/readings.py:41–60` gives approximate 95% half-widths of 3.3%, 0.7% and 3.1% for claims 1–3. Four pilot streams estimate variance poorly.
+
+I would use **32 streams and add change-point ±T and forced-true-boundary fresh-label ±T at .85 and .97**. Compare paired changes in T's advantage across these controls. They separate explicit reuse from missed boundaries and isolate borrowing with correct segmentation. Estimated total about 3.2 hours at development costs.
+
+### 4. Remaining checks
+
+No fatal scoring or pairing bug found. Preserve the cell-harm veto and report individual harms prominently. Commit the specification, code and ignored launcher before launch (`run_v543.py:133–143`).
+
+### Action
+All points taken: 32 streams, controls with change points and with true boundaries, a fixed reading for the largest gain.
