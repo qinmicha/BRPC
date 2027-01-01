@@ -1,0 +1,8 @@
+{
+ "zip": "wt_walks_v1.zip",
+ "sha256": "1ef92d39fff7645a9e6e8cd41311e708362606491590a1534c6a5135d207736e",
+ "train": ["regime_jumps_single", "loads_hatch_mix_slow_run_1", "loads_hatch_mix_slow_run_2", "loads_hatch_mix_fast_run_1", "loads_hatch_mix_fast_run_2",
+  "actuators_random_walk_1", "actuators_random_walk_2", "actuators_random_walk_3", "actuators_random_walk_4", "actuators_random_walk_5", "actuators_random_walk_6", "actuators_random_walk_7", "actuators_random_walk_8"],
+ "test": ["regime_jumps_multi", "loads_hatch_mix_slow_run_3", "loads_hatch_mix_slow_run_4", "loads_hatch_mix_slow_run_5", "loads_hatch_mix_fast_run_3", "loads_hatch_mix_fast_run_4", "loads_hatch_mix_fast_run_5",
+  "actuators_random_walk_9", "actuators_random_walk_10", "actuators_random_walk_11", "actuators_random_walk_12", "actuators_random_walk_13", "actuators_random_walk_14", "actuators_random_walk_15", "actuators_random_walk_16"]
+}
