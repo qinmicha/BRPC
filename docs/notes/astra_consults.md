@@ -5854,3 +5854,82 @@ Finer projection checks for `alike`, zero-mass forecast warnings, and deeper mec
 Read-only review using BRPC, with plotting disabled for selected checks. No files changed or study streams run.
 
 Taken: all four errors corrected before the run; setting, limits and verdict unchanged.
+
+## Consultation 99 (2027-01-01): review before the run
+
+Question:
+
+Review study v5.53 (real wind tunnel data) before its freeze: docs/notes/v553_spec.md, docs/notes/wind_tunnel_split.md, tools/recall_tunnel/ (all), figs/recall/logs/s53_v553_run.sh. Train report: /private/tmp/claude-501/s/202570774666/scratchpad/v553b/train_report.md. ABSOLUTE RULE: never open, list the contents of, unpack or stream any test file of ../wind_tunnel/raw/wt_walks_v1.zip; only ../wind_tunnel/train may be read. The proposed method, entrance recall (v5.52's code and frozen setting, simulator rebound by an adapter), is compared with tuned BRPC and POP.
+1. Any leak of test into choices, or a hole by which the test could be opened early or twice by accident? Anything computed on test rows that should come from train (zero, units, truth map)?
+2. Errors that change a number: response, simulator, lag, truth r per segment, EARLY, pairing, change information, BRPC tuning, interval by segments, verdict words.
+3. Is the comparison fair to both sides, and are the claims stated beforehand modest enough for one device and about 30 returns? Is "HOLDS" from three to ten jump returns too easy?
+4. What must change before the freeze, what may wait. No new methods, v5.52's limits stay.
+Errors first with file and line. Short. Change no file; at most one process, a study is running.
+
+Answer:
+
+**Do not freeze yet.** I found no test-to-tuning leak, but there are four issues worth fixing first.
+
+### Must fix before freeze
+
+1. **False returns at recording joins.** `streams.py:88–102,125–143`. I verified that both train square recordings start and finish their scored portions at 45°. Concatenation counts 45°→45° as a true change and return. POP given must leave its current label. This affects EARLY, detection and BRPC tuning. Define the recording-boundary policy and regenerate affected train results.
+
+2. **The gate protects extraction, but allows duplicate experiments.** `gate.py:86–123`, `run_v553.py:74–84,105–118`, `s53_v553_run.sh:25–36`. Concurrent launches can run the same jobs. After opening, direct jobs can use development seeds, overwrite completed records, or generate a partial report. Require exclusive job ownership, exact study seeds, verified freeze and complete records before reporting. Freeze should also verify that choices came from the intended three draws.
+
+3. **BRPC tuning objective differs from scoring.** `run_v553.py:54–71`, `recall_switch/wide.py:51–59`, `recall_several/readings.py:94–106`. Selection uses geometric mean across draws, reporting uses arithmetic mean. Align them or explicitly preregister the difference. Report numerical breakdowns, currently silently scored using carried-forward estimates.
+
+4. **Invalid pairs can disappear silently.** `scores.py:57–61`, `report.py:51–62`. Equal remaining counts do not guarantee identical segment identities. Validate complete, finite, aligned records before issuing a verdict.
+
+### Interpretation and fairness
+
+- `streams.py:78–91` — recording-specific zero is legitimate prospective calibration. Enforce that scored stretches begin after its window. I independently reproduced the train projections and walk map. Pressure sign, causal lag, units, adapter and EARLY indexing look correct.
+- `v553_spec.md:25–32` — \(r\) is an airflow ratio, inversely related to resistance. The simulator also omits A1’s minimum-load floor. Describe this simplification explicitly. [Published models](https://arxiv.org/html/2404.11341v1).
+- `arms.py:46–55` — given BRPC can still restart internally. POP knows changes before forecasting, Entrance afterward. Restore v5.52’s qualification about forecast fairness.
+- `scores.py:15,65–73` — **HOLDS is too easy to overinterpret.** Three jumps correctly produce NO READING. Four already permit a verdict. Ten returns from one run still give that run half the static weight. The projected 91% HOLDS rate is not credible power evidence.
+
+Keep the 1.05 limit. Restrict HOLDS to the prespecified aggregate on these recordings, show both scenes prominently, and avoid attributing success to borrowing. The detected comparison is otherwise reasonable. Additional sensitivity analyses can wait.
+
+No files changed. Train-only checks used BRPC, one process at a time. The archive and test files were untouched.
+
+Taken: the points were fixed before the run; limits unchanged.
+
+## Consultation 100 (2027-01-01): review before the run
+
+Question:
+
+Review, before its run, the small exploratory study v5.54: docs/notes/v554_spec.md, tools/recall_plantold/ (all), figs/recall/logs/s54_v554_run.sh, and calib/recall/dim_screen.py, dim_real.py, dim_borrow.py where the arms come from. Trial report: /private/tmp/claude-501/s/202570774666/scratchpad/v554/trial2/report.md. It runs the theta part of entrance recall, BRPC, Flat, Pooled, Oracle and POP on OLD PlantSim rows that were used for development, for the owner's report; it is not confirmation and v5.52 alone decides between entrance and POP. Questions: (1) errors that change a number (levels, minutes, EARLY, detected restarts, scaling, POP's table of the emulator, leakage of truth or later batches); (2) is BRPC treated fairly, in particular the very large gap under detected changes (B-E restarting one batch late); should the same restart floor or another scoring be shown beside it; (3) are the claims and labels honest (theta part only, not v5.52's whole method). Must fix before the run, then may wait. Short, file and line. No new methods. Change no file; never touch seeds 1090-1092 or split ids 500-529; at most one process.
+
+Answer:
+
+**Fix before running.** I found two definite numerical issues and one material fairness issue.
+
+1. **BRPC restart semantics** — `arms.py:104–106`, `calib/restart_bocpd_hybrid_260319_gpytorch.py:294–307`. Recall resets theta even when B-E reports `delta_only` and retains its theta particles. Save restart modes and use `full` for shared theta restarts. I reproduced both trial B-E traces exactly. This materially affects the interpretation.
+
+2. **POP restart counts** — `arms.py:113`, `tools/recall_pop/pop.py:178`. Initialization counts as a change. Exclude `t == 0`. Trial replay counts should be 25.5 and 26.0, respectively, instead of 26.5 and 27.0.
+
+3. **Oracle definition** — `arms.py:63–66`, `calib/recall/oracle.py:87,112–125`. v5.54 uses absolute distance and nearest-first sampling order. v5.52 uses squared distance and restores response order. The distance alone changed four detected trial selections. Align them or explicitly document the difference.
+
+**BRPC fairness**
+
+Trial detected EARLY MAE, minutes, grouped by B-E's first alarm across 36 returns:
+
+| Alarm | Returns | B-E | Flat | Entrance |
+|---|---:|---:|---:|---:|
+| Immediate full | 19 | 0.730 | 0.734 | 0.621 |
+| One batch late | 11 | 5.503 | 0.632 | 0.613 |
+| Immediate delta-only | 2 | 18.404 | 1.058 | 0.912 |
+| Neither batch | 4 | 1.747 | 0.422 | 0.421 |
+
+Keep BRPC unchanged. Show this breakdown alongside unconditional EARLY and `given`. The 2% uniform particle transition is a genuine estimator difference. Entrance/Flat remains the history comparison.
+
+**May wait until reporting**
+
+- `report.py:49–52,60`, `v554_spec.md:27,33,44–45` — Label Entrance **theta-only adaptation**, explain the different mixture, and distinguish fixed BRPC noise from recall's noise floor. Delete “history can only mislead.” Detected restarts can create same-level history even on the paper stream.
+- `report.py:64` — RMSE FIRST and LATE promised by the spec are omitted.
+- `arms.py:63–66` — Pooled uses distance ordering and gating, unlike v5.52's distance-free Pooled.
+
+**Checked clean:** levels, minutes, EARLY masks, scaling, POP interpolation, and no apparent non-Oracle truth or future-batch leakage. POP's maximum midpoint interpolation error across all rows was 0.0046 noise SD.
+
+Read-only review in BRPC, one process at a time. No study jobs launched or reserved seeds/splits touched.
+
+Taken: the points were fixed before the run; limits unchanged.
