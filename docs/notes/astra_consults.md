@@ -5933,3 +5933,35 @@ Keep BRPC unchanged. Show this breakdown alongside unconditional EARLY and `give
 Read-only review in BRPC, one process at a time. No study jobs launched or reserved seeds/splits touched.
 
 Taken: the points were fixed before the run; limits unchanged.
+
+## Consultation 101 (2027-01-02): review of v5.55 before the run
+
+Question:
+
+Review one study before its run. Read only; change nothing. Repository: /Users/haitongqin/Projects/Online_Bayesian_Experiment/BRPC.
+Study v5.55 asks why the Entrance recall method loses to the baseline POP (v5.52, figs/recall/s52/report.md), by ablations of the two existing methods, and where the order flips over rows per batch and drift. Spec docs/notes/v555_spec.md, code tools/recall_why/, launcher figs/recall/logs/s55_v555_run.sh. It imports tools/recall_matched and older packages, which are finished. A tuned BRPC (16384 particles) is being chosen on trial seeds by running processes; brpc_choice.json may be missing or provisional. No ablation is a candidate method.
+Find defects that could change a conclusion: a switch that changes something other than its cause; readings that do not test what they say; truth leaking into an arm that is not labelled so; unfair comparison of Entrance, POP and the tuned BRPC; seeds, pairing, scores, intervals, or words (supported, refuted) that do not follow from the numbers; 12 streams a cell being too few for a stated word; launcher failures. Do not propose new methods, new arms beyond what is needed to repair a reading, or more safeguards. For every issue: file and line, a concrete case in which it gives a wrong reading, and the smallest repair. Rank them. Say also what you checked and found right. Be brief. Do not run anything longer than a minute; other jobs use the machine.
+
+Answer:
+
+**Do not launch yet.** I found one reproducible run blocker and several defects that could change the diagnosis. Ranked by impact below. File names without directories refer to `tools/recall_why/`.
+
+| Rank | Finding and concrete consequence | Smallest repair |
+|---|---|---|
+| **1 — Blocker** | `streams.py:26,44`, `tools/recall_matched/streams.py:92–107`, launcher `:25–27`. Seed **60008** accepts only five large-drift regimes in 100,000 attempts. All five row counts fail deterministically, preventing the report. | In v5.55’s large-drift maker, discard the incomplete set and continue the same generator. Six were accepted in the next 993 draws. |
+| **2 — High** | `filters.py:32,63–72`. H1b discards the population birth prior and samples variance parameters using weights informed by discarded visits. In a controlled check, identical retained batches produced theta means **2.52 versus 2.04** solely from different earlier posterior weights. | Preserve the original birth prior and variance distribution, apply only the retained visit’s likelihood, and trim before fitting `known()`. |
+| **3 — High** | `docs/notes/v555_spec.md:31–33`, `calib/restart_bocpd_hybrid_260319_gpytorch.py:326–380`. Both restart routes assimilate the triggering batch. The external route also replaces BOCPD’s expert mixture with one expert and changes particle seeds (`theta_fuse_pf.py:385–398`). Identical restart times on trial 60940 produced different stored errors. | Correct the explanation, match particle seeds across routes, and describe H3w as the controller-route effect. |
+| **4 — High** | `report.py:23,100,130–135`. The variance × restart interaction uses `own` where H3 uses `route`. An effect entirely due to changing controller can therefore appear as detector synergy. | Add only the missing `v\|route` comparison and use `route` as both interaction references. |
+| **5 — High** | `report.py:69–81`, spec `:43–58`. A ratio of 1.10 [0.92, 1.32] becomes SMALL. Two such readings yield REFUTED. Conversely, 0.94 [0.92, 0.96] demonstrates a benefit despite permitting “would not help.” | Require the specified upper bound for SMALL. Restrict REFUTED to excluding a 10% improvement. An open LAST result cannot establish compensation. |
+| **6 — High** | `entrance.py:97–105`. H1a replaces an entire posterior with a point mass. Even a perfectly centred posterior changes, potentially hurting adaptation to a shifted return. | Interpret this as the effect of an exact, zero-uncertainty loan. Remove the inference that failure locates the loss downstream. |
+| **7 — Medium** | `filters.py:82–93`. POP’s supposedly fixed variance remains an updated inverse-gamma law. Identical current residuals can receive different likelihoods after different earlier residuals. | Use the exact fixed-variance log likelihood throughout the ruled loop. |
+| **8 — Medium** | `report.py:39–41,145–147`. POP’s reported stored-label error is its mixture estimate and omits the final segment. Two equally weighted labels straddling truth can score zero while both are inaccurate. | Measure the specified label cloud, or rename the statistic accurately and include the final endpoint. |
+| **9 — Medium** | `report.py:164–168`, spec `:69`. The map lists Entrance-winning cells without testing adjacency. An isolated win surrounded by undecided cells establishes no flip. | Report adjacent opposite winners explicitly and distinguish isolated wins. |
+
+**Twelve streams.** Recomputing v5.52’s saved scores, the four-scene 20-row Entrance/POP ratio was **1.053 [0.977, 1.134]** over 60 streams and **0.973 [0.813, 1.165]** over its first 12. Even the direction changes. Describe switch effects separately from explaining an established 20-row loss. Twelve can resolve strongly paired effects, but cannot reliably establish the map’s boundary.
+
+**Checked and correct.** The 288-job count, overlapping cells, seed separation, early-revisit mask, paired log averaging, t intervals, and BRPC tuning objective and particle count. A short BRPC-environment trial reproduced v5.52’s unchanged Entrance, hard, POP and fixed BRPC outputs exactly. I found no unlabelled truth leakage.
+
+Read-only throughout. No study streams were built. The tuned BRPC runtime check was blocked by Torch’s temporary-directory requirement, and the unfinished choice was not evaluated.
+
+Taken: all nine points, with the smallest repair; part A raised from 12 to 30 streams.
